@@ -1,0 +1,920 @@
+import { isDeepStrictEqual } from "node:util";
+import { joined } from "../commands/context.ts";
+import { wasIdle } from "../registry.ts";
+import type { Script } from "../status.ts";
+import type { Checkout, Program, ProjectStatus, StartCommand, Status } from "../types.ts";
+import type { Key } from "./keys.ts";
+import { type Output, openOutput, type Page, scroll } from "./output.ts";
+import {
+  isCurrent,
+  makeMain,
+  moveInSetup,
+  openSetup,
+  type SavedChoice,
+  type Setup,
+  toggle,
+  toSave,
+  withScripts,
+} from "./setup.ts";
+import { clean } from "./text.ts";
+
+export interface StartAction {
+  kind: "start";
+  checkout: Checkout;
+  start: StartCommand & { guessed: boolean };
+}
+
+/** Stops a program that Portmates didn't start, and starts its project in its place. */
+export interface MoveAction {
+  kind: "move";
+  row: ProgramRow;
+  checkout: Checkout;
+  start: StartCommand & { guessed: boolean };
+}
+
+/** What is asked about: this run, program or command, whatever is selected by the time of the answer. */
+export type Question =
+  | StartAction
+  | { kind: "stopProject"; checkout: Checkout }
+  | { kind: "stopProgram"; row: ProgramRow }
+  | MoveAction
+  /** `gone`: its folder isn't there. */
+  | { kind: "forget"; checkout: Checkout; gone?: true }
+  | { kind: "stopAll"; checkouts: Checkout[] }
+  /** Every project whose folder is gone. */
+  | { kind: "forgetGone"; checkouts: Checkout[] };
+
+export type Action =
+  | { kind: "quit" }
+  | { kind: "open"; checkout: Checkout }
+  | { kind: "setDefault"; name: string | null }
+  /** Whether it stays on although nobody uses it. */
+  | { kind: "setKeepOn"; checkout: Checkout; keepOn: boolean }
+  /** Starts these again as they ran last. */
+  | { kind: "resume"; checkouts: Checkout[] }
+  /** `run` is the one that goes on without what was chosen, or null. */
+  | { kind: "saveSetup"; checkout: Checkout; run: Checkout["run"]; choice: SavedChoice }
+  | Question;
+
+export interface Message {
+  text: string;
+  /** What to run first. It goes behind the text. */
+  command?: string;
+  error: boolean;
+  /** What it is the result of, when that can be over while the message is still there. */
+  of?: Action;
+  /** Whether the read that is going, or was the last one, began after the message. */
+  known?: boolean;
+  /** The run or program that such a read showed, from which the message can tell that it ended. */
+  seen?: string;
+  /** It says that these, which were started, have failed since. */
+  failed?: string[];
+}
+
+export interface State {
+  /** Null until the first read is done. */
+  status: Status | null;
+  /** Why the last read failed. */
+  problem: string | null;
+  /** The id of a row. */
+  selected: string | null;
+  /** Where that row was, for when it goes. */
+  index: number;
+  /** Whether all stopped projects are listed, or only the ones used last. */
+  showAll: boolean;
+  /** What was typed after /, or null outside the search. */
+  search: string | null;
+  /** The output that covers the list, or null. */
+  output: Output | null;
+  /** The choice of what starts, which covers the list too, or null. */
+  setup: Setup | null;
+  question: Question | null;
+  message: Message | null;
+  /** Ids of actions that haven't finished. The id of a stop holds the exact process. */
+  busy: string[];
+}
+
+export const initialState: State = {
+  status: null,
+  problem: null,
+  selected: null,
+  index: 0,
+  showAll: false,
+  search: null,
+  output: null,
+  setup: null,
+  question: null,
+  message: null,
+  busy: [],
+};
+
+export interface ProjectRow {
+  kind: "project";
+  id: string;
+  project: ProjectStatus;
+  /** It is shown below its project, by this name. */
+  below?: string;
+}
+
+export interface ProgramRow {
+  kind: "program";
+  id: string;
+  /** As in PortHolder, not cleaned. */
+  name: string;
+  program: Program;
+  /** Every public port it holds. */
+  ports: number[];
+  /** The registered project whose folder it runs in. */
+  project?: string;
+}
+
+export type Row = ProjectRow | ProgramRow;
+
+export interface Group {
+  title: string;
+  rows: Row[];
+}
+
+const SEARCH_LIMIT = 100;
+/** How many stopped projects are listed without asking. */
+const STOPPED_LISTED = 5;
+
+/** "port 3000", "ports 3000 and 3001" */
+export const portWords = (ports: number[]): string =>
+  `port${ports.length === 1 ? "" : "s"} ${joined(ports.map(String))}`;
+
+const programId = (program: Program): string => `program ${program.pid} ${program.startedAt}`;
+
+const stopId = (checkout: Checkout): string =>
+  `stop ${checkout.name} ${checkout.run?.pid} ${checkout.run?.startedAt}`;
+
+/** What is busy while the action goes on: one id, or one for each project it is about. */
+export function actionIds(action: Action): string[] {
+  switch (action.kind) {
+    case "stopProject":
+      return [stopId(action.checkout)];
+    case "stopAll":
+      return action.checkouts.map(stopId);
+    case "stopProgram":
+      return [action.row.id];
+    case "move":
+      return [action.row.id, `start ${action.checkout.name}`];
+    case "open":
+    case "start":
+    case "forget":
+    case "saveSetup":
+    case "setKeepOn":
+      return [`${action.kind} ${action.checkout.name}`];
+    case "resume":
+      return action.checkouts.map(({ name }) => `start ${name}`);
+    case "forgetGone":
+      return action.checkouts.map(({ name }) => `forget ${name}`);
+    default:
+      return [action.kind];
+  }
+}
+
+/** Whether a part of it can fail while the rest was done. */
+export const canHalfFail = (action: Action): boolean =>
+  "checkouts" in action || action.kind === "move";
+
+export const isStopping = (state: State, row: Row): boolean =>
+  state.busy.includes(row.kind === "program" ? row.id : stopId(row.project.checkout));
+
+/** From the key until a read shows how it went. */
+export const isBeingStarted = (state: State, { checkout }: ProjectStatus): boolean =>
+  state.busy.includes(`start ${checkout.name}`);
+
+export const isRunning = ({ state }: ProjectStatus): boolean =>
+  state !== "stopped" && state !== "failed";
+
+export const runningProjects = (status: Status): ProjectStatus[] =>
+  status.projects.filter(isRunning);
+
+export const stoppedProjects = (status: Status): ProjectStatus[] =>
+  status.projects.filter((project) => !isRunning(project));
+
+function programRows(status: Status): ProgramRow[] {
+  const rows: ProgramRow[] = [];
+  for (const { port, holder } of status.ports) {
+    if (holder.kind !== "program") continue;
+    const id = programId(holder.program);
+    const known = rows.find((row) => row.id === id);
+    if (known) known.ports.push(port);
+    else
+      rows.push({
+        kind: "program",
+        id,
+        name: holder.name,
+        program: holder.program,
+        ports: [port],
+        ...(holder.project !== undefined && { project: holder.project }),
+      });
+  }
+  return rows;
+}
+
+const projectRow = (project: ProjectStatus): ProjectRow => ({
+  kind: "project",
+  id: `project ${project.checkout.name}`,
+  project,
+});
+
+/** The ones used last, and the selected one: a search may have found it further down. */
+const listedStopped = ({ showAll, selected }: State, status: Status): ProjectRow[] =>
+  stoppedProjects(status)
+    .map(projectRow)
+    .filter((row, i) => showAll || i < STOPPED_LISTED || row.id === selected);
+
+/** Puts worktrees below their project when that is among these too, where the first of them was. */
+function families(rows: ProjectRow[]): ProjectRow[] {
+  const mains = new Map(rows.map(({ project }) => [project.checkout.dir, project.checkout.name]));
+  const found = new Map<string, ProjectRow[]>();
+  for (const row of rows) {
+    const { name, dir, mainDir } = row.project.checkout;
+    const main = mainDir === undefined || mainDir === dir ? undefined : mains.get(mainDir);
+    const key = main === undefined ? dir : (mainDir as string);
+    const family = found.get(key) ?? [];
+    found.set(key, family);
+    if (main === undefined) family.unshift(row);
+    else
+      family.push({
+        ...row,
+        below: name.startsWith(`${main}-`) ? name.slice(main.length + 1) : name,
+      });
+  }
+  return [...found.values()].flat();
+}
+
+/** How many stopped projects aren't listed. */
+export const moreStopped = (state: State, status: Status): number =>
+  stoppedProjects(status).length - listedStopped(state, status).length;
+
+/** What the search looks for: names have no spaces or capitals. */
+export const searchTerm = (search: string): string => search.trim().toLowerCase();
+
+/** The list as it is shown now. */
+export function groups(state: State): Group[] {
+  const { status, search } = state;
+  if (!status) return [];
+  if (search !== null) {
+    const found = status.projects.filter(({ checkout }) =>
+      checkout.name.toLowerCase().includes(searchTerm(search)),
+    );
+    return [{ title: "Projects", rows: found.map(projectRow) }].filter(hasRows);
+  }
+  return [
+    { title: "Running", rows: families(runningProjects(status).map(projectRow)) },
+    { title: "Started outside Portmates", rows: programRows(status) },
+    { title: "Stopped", rows: families(listedStopped(state, status)) },
+  ].filter(hasRows);
+}
+
+const hasRows = (group: Group): boolean => group.rows.length > 0;
+
+const rowsOf = (state: State): Row[] => groups(state).flatMap((group) => group.rows);
+
+export const selectedRow = (state: State): Row | null =>
+  rowsOf(state).find((row) => row.id === state.selected) ?? null;
+
+/** Keeps the selection on its row. When that went, the one that took its place. */
+function settle(before: State): State {
+  const rows = rowsOf(before);
+  // At first a project, so that enter does something: the first running one, or else the
+  // one that was used last. Not a program from outside, which may be above those.
+  const last = before.status?.projects.find((project) => !isRunning(project));
+  const isIdle = before.status !== null && runningProjects(before.status).length === 0;
+  const first =
+    rows.find((row) => row.kind === "project" && (!isIdle || row.project === last)) ?? rows[0];
+  const state = before.selected === null && first ? { ...before, selected: first.id } : before;
+  const found = rows.findIndex((row) => row.id === state.selected);
+  // An empty list can fill again, when a letter of the search is taken back.
+  if (rows.length === 0 || found === state.index) return state;
+  const index = found >= 0 ? found : Math.min(state.index, rows.length - 1);
+  return { ...state, index, selected: rows[index]?.id ?? null };
+}
+
+/** What the keys do now. The screen shows these, and any other key does nothing. */
+export interface Choices {
+  open: Checkout | null;
+  start: StartAction | null;
+  output: Checkout | null;
+  stop: Question | null;
+  move: MoveAction | null;
+  /** What it would be from then on. */
+  keepOn: { checkout: Checkout; keepOn: boolean } | null;
+  /** Null as the name: gives plain localhost up. */
+  setDefault: { name: string | null } | null;
+  forget: Question | null;
+  /** The project whose setup can be opened. */
+  setup: Checkout | null;
+  stopAll: Question | null;
+  forgetGone: Question | null;
+  resume: { kind: "resume"; checkouts: Checkout[] } | null;
+  search: boolean;
+  toggleStopped: boolean;
+}
+
+/** The projects that run and aren't being stopped already. */
+const stoppable = (state: State, status: Status): Checkout[] =>
+  runningProjects(status)
+    .map(({ checkout }) => checkout)
+    .filter((checkout) => !state.busy.includes(stopId(checkout)));
+
+/** The ones that can only be forgotten, listed or not. */
+const goneOnes = (state: State, status: Status): Checkout[] =>
+  stoppedProjects(status)
+    .filter(({ checkout, gone }) => gone && !state.busy.includes(`forget ${checkout.name}`))
+    .map(({ checkout }) => checkout);
+
+/** The project of a program from outside, when it can run through Portmates instead. */
+function movable(state: State, status: Status, row: ProgramRow): MoveAction | null {
+  const project = status.projects.find(({ checkout }) => checkout.name === row.project);
+  if (!project?.start || project.gone || isRunning(project)) return null;
+  const { checkout, start } = project;
+  const isBusy = ["start", "forget", "saveSetup"].some((kind) =>
+    state.busy.includes(`${kind} ${checkout.name}`),
+  );
+  return isBusy ? null : { kind: "move", row, checkout, start };
+}
+
+/** Whether it is stopped when nobody uses it can be chosen where the screen says something about that. */
+function keepable(status: Status, project: ProjectStatus): Choices["keepOn"] {
+  const { checkout, gone, wrongPort, unusedSince } = project;
+  if (!status.idleHours || gone || wrongPort) return null;
+  const keepOn = checkout.keepOn !== true;
+  const isSaid = isRunning(project)
+    ? checkout.run?.background === true && (!keepOn || unusedSince !== undefined)
+    : wasIdle(checkout);
+  return isSaid ? { checkout, keepOn } : null;
+}
+
+function resumable(state: State, status: Status): Choices["resume"] {
+  const names = new Set(status.resume);
+  if (names.size === 0 || runningProjects(status).length > 0) return null;
+  const waiting = status.projects.filter(({ checkout }) => names.has(checkout.name));
+  // While one of them is on its way, the next read says what is left.
+  if (waiting.length === 0 || waiting.some((project) => isBeingStarted(state, project)))
+    return null;
+  return { kind: "resume", checkouts: waiting.map(({ checkout }) => checkout) };
+}
+
+export function choices(state: State): Choices {
+  const row = selectedRow(state);
+  const { status } = state;
+  const free = (action: Action) => !actionIds(action).some((id) => state.busy.includes(id));
+  const found: Choices = {
+    open: null,
+    start: null,
+    output: null,
+    stop: null,
+    move: null,
+    keepOn: null,
+    setDefault: null,
+    forget: null,
+    setup: null,
+    stopAll: null,
+    forgetGone: null,
+    resume: status && resumable(state, status),
+    search: status !== null && status.projects.length > 0,
+    toggleStopped: status !== null && stoppedProjects(status).length > STOPPED_LISTED,
+  };
+  if (!row || !status) return found;
+  const running = stoppable(state, status);
+  if (running.length > 1) found.stopAll = { kind: "stopAll", checkouts: running };
+  if (row.kind === "program") {
+    if (isStopping(state, row)) return found;
+    found.stop = { kind: "stopProgram", row };
+    found.move = movable(state, status, row);
+    return found;
+  }
+  const { checkout, start, hasOutput, gone, wrongPort } = row.project;
+  const isSaving = state.busy.includes(`saveSetup ${checkout.name}`);
+  if (hasOutput) found.output = checkout;
+  if (!gone && !isSaving) found.setup = checkout;
+  if (isStopping(state, row) || isBeingStarted(state, row.project)) return found;
+  const keep = keepable(status, row.project);
+  if (keep && free({ kind: "setKeepOn", ...keep })) found.keepOn = keep;
+
+  if (!isRunning(row.project)) {
+    const forget: Question = { kind: "forget", checkout, ...(gone && { gone }) };
+    if (gone) {
+      const checkouts = goneOnes(state, status);
+      if (checkouts.length > 1) found.forgetGone = { kind: "forgetGone", checkouts };
+    }
+    if (!free(forget)) return found;
+    found.forget = forget;
+    // What it starts with is only known again once a choice was saved and read.
+    if (start && !gone && !isSaving) found.start = { kind: "start", checkout, start };
+    return found;
+  }
+  // Until it answers, its window would have nothing to show, and nor would plain localhost.
+  const leadsNowhere = wrongPort?.expected.length === checkout.ports.length;
+  if (row.project.state !== "starting" && !leadsNowhere) found.open = checkout;
+  found.stop = { kind: "stopProject", checkout };
+  const name = status.defaultName === checkout.name ? null : checkout.name;
+  if (name !== null && leadsNowhere) return found;
+  if (free({ kind: "setDefault", name })) found.setDefault = { name };
+  return found;
+}
+
+export interface Step {
+  state: State;
+  action: Action | null;
+}
+
+/** The effect of one key. `page` is the part of the screen that shows output. */
+export function press(before: State, key: Key, page: Page): Step {
+  const only = (state: State): Step => ({ state, action: null });
+  if (key.kind === "interrupt") return { state: before, action: { kind: "quit" } };
+  // Pasted text is only for the search. Anywhere else, letters in it would be keys.
+  if (key.kind === "paste" && (before.search === null || before.question)) return only(before);
+
+  const state: State = before.message ? { ...before, message: null } : before;
+  const letter = key.kind === "text" ? key.text : null;
+
+  if (state.question) {
+    if (key.kind === "escape" || letter === "n") return only({ ...state, question: null });
+    if (letter !== "y") return only(state);
+    return begin({ ...state, question: null }, state.question);
+  }
+  if (state.output) return pressInOutput(state, state.output, key, page);
+  if (state.setup) return pressInSetup(state, state.setup, key);
+  if (key.kind === "up") return only(move(state, -1));
+  if (key.kind === "down") return only(move(state, 1));
+  const found = choices(state);
+  const { open, start, output, stop, setDefault, search, toggleStopped } = found;
+  const ask = (question: Question | null) => only(question ? { ...state, question } : state);
+  if (key.kind === "enter") {
+    // Only a command that ran before is started without a question.
+    if (start)
+      return start.start.guessed ? only({ ...state, question: start }) : begin(state, start);
+    if (!open || state.busy.includes(`open ${open.name}`)) {
+      return only(state);
+    }
+    return begin(state, { kind: "open", checkout: open });
+  }
+
+  if (state.search !== null) {
+    if (key.kind === "escape") return only(settle({ ...state, search: null }));
+    if (key.kind === "backspace") {
+      return only(settle({ ...state, search: [...state.search].slice(0, -1).join("") }));
+    }
+    if (key.kind !== "text" && key.kind !== "paste") return only(state);
+    const text = key.text.replace(/\p{Cc}/gu, "");
+    const typed = [...(state.search + clean(text))].slice(0, SEARCH_LIMIT).join("");
+    // The best match is the first one, unless the selected project still matches.
+    return only(settle({ ...state, search: typed, index: 0 }));
+  }
+
+  switch (letter) {
+    case "k":
+      return only(move(state, -1));
+    case "j":
+      return only(move(state, 1));
+    case "x":
+      return ask(stop);
+    case "X":
+      return ask(found.stopAll);
+    case "m":
+      return ask(found.move);
+    case "i":
+      return found.keepOn ? begin(state, { kind: "setKeepOn", ...found.keepOn }) : only(state);
+    case "o":
+      return only(output === null ? state : { ...state, output: openOutput(output) });
+    case "f":
+      return ask(found.forget);
+    case "c":
+      return ask(found.forgetGone);
+    case "e":
+      return only(found.setup ? { ...state, setup: openSetup(found.setup) } : state);
+    case "r":
+      return found.resume ? begin(state, found.resume) : only(state);
+    case "u":
+      return setDefault ? begin(state, { kind: "setDefault", name: setDefault.name }) : only(state);
+    case "/":
+      return only(search ? settle({ ...state, search: "", index: 0 }) : state);
+    case "s":
+      return only(toggleStopped ? settle({ ...state, showAll: !state.showAll }) : state);
+    case "q":
+      return { state, action: { kind: "quit" } };
+    default:
+      return only(state);
+  }
+}
+
+function pressInOutput(state: State, output: Output, key: Key, page: Page): Step {
+  const letter = key.kind === "text" ? key.text : null;
+  if (letter === "q") return { state, action: { kind: "quit" } };
+  if (key.kind === "escape" || letter === "o") {
+    return { state: { ...state, output: null }, action: null };
+  }
+  let by = 0;
+  if (key.kind === "up" || letter === "k") by = -1;
+  if (key.kind === "down" || letter === "j") by = 1;
+  // One row stays, to find the place again.
+  if (key.kind === "pageUp") by = 1 - page.rows;
+  if (key.kind === "pageDown") by = page.rows - 1;
+  return {
+    state: by === 0 ? state : { ...state, output: scroll(output, by, page) },
+    action: null,
+  };
+}
+
+function pressInSetup(state: State, setup: Setup, key: Key): Step {
+  const letter = key.kind === "text" ? key.text : null;
+  const only = (next: Setup | null): Step => ({ state: { ...state, setup: next }, action: null });
+  if (key.kind === "escape") return only(null);
+  const { checkout, choice } = setup;
+  if (choice && key.kind === "enter") {
+    const now = state.status?.projects.find((project) => project.checkout.name === checkout.name);
+    const run = now && isRunning(now) ? now.checkout.run : null;
+    const action: Action = { kind: "saveSetup", checkout, run, choice: toSave(choice) };
+    return begin({ ...state, setup: null }, action);
+  }
+  if (key.kind === "up" || letter === "k") return only(moveInSetup(setup, -1));
+  if (key.kind === "down" || letter === "j") return only(moveInSetup(setup, 1));
+  if (letter === "m") return only(makeMain(setup));
+  if (letter === " ") return only(toggle(setup));
+  return { state, action: null };
+}
+
+/** The state once the scripts for the setup that was opened are known. */
+export function withSetup(state: State, scripts: Script[]): State {
+  if (!state.setup || !state.status) return state;
+  const { name } = state.setup.checkout;
+  if (scripts.length > 0) {
+    const setup = withScripts(state.setup, scripts, state.status);
+    return setup ? { ...state, setup } : { ...state, setup, message: unsaved(name) };
+  }
+  const text =
+    `${clean(name)} has no package.json with scripts to choose from. ` +
+    "Start it once with: portmates run -- <command>. Portmates remembers that.";
+  return { ...state, setup: null, message: { text, error: false } };
+}
+
+const unsaved = (name: string): Message => ({
+  text: `${clean(name)} changed in the meantime, so nothing was saved.`,
+  error: false,
+});
+
+/**
+ * The effect of keys that arrived together. In a terminal that doesn't mark
+ * pasted text, that is what a paste looks like, so it can't do harm: letters
+ * don't answer a question that opened just now and wasn't seen, an enter among
+ * letters starts or saves nothing, and neither do the letters below.
+ */
+export function pressAll(
+  before: State,
+  keys: Key[],
+  page: Page,
+): { state: State; actions: Action[] } {
+  let state = before;
+  const actions: Action[] = [];
+  const letters = keys.filter((key) => key.kind === "text").length;
+  for (const key of keys) {
+    if (state.question && state.question !== before.question && key.kind === "text") continue;
+    if (letters > 1 && key.kind === "text" && isDeliberate(key.text, state)) continue;
+    const acts = state.setup !== null || choices(state).start !== null;
+    if (key.kind === "enter" && letters > 0 && !state.question && acts) continue;
+    const step = press(state, key, page);
+    state = step.state;
+    if (step.action) actions.push(step.action);
+  }
+  return { state, actions };
+}
+
+/** Whether this letter is a key that only counts when it was pressed on its own. */
+function isDeliberate(letter: string, { question, output, setup, search }: State): boolean {
+  if (question || output || search !== null) return false;
+  return (setup ? "m " : "rceXmi").includes(letter);
+}
+
+function move(state: State, by: number): State {
+  const rows = rowsOf(state);
+  const index = Math.max(0, Math.min(rows.length - 1, state.index + by));
+  return { ...state, index, selected: rows[index]?.id ?? state.selected };
+}
+
+function begin(state: State, action: Action): Step {
+  const started = { ...state, busy: [...state.busy, ...actionIds(action)] };
+  if (action.kind !== "open") return { state: started, action };
+  const message = { text: `Opening ${clean(action.checkout.name)}…`, error: false };
+  return { state: { ...started, message }, action };
+}
+
+/** From here on, a read can tell whether the message is still true. An earlier one can't. */
+export const withReadBegun = (state: State): State =>
+  state.message && !state.message.known
+    ? { ...state, message: { ...state.message, known: true } }
+    : state;
+
+/**
+ * The state after a read. `settled` are the actions that had finished before the
+ * read began: from now on the status itself says how those ended.
+ */
+export function withStatus(before: State, status: Status, settled: string[] = []): State {
+  const state: State = {
+    ...before,
+    status,
+    problem: null,
+    busy: before.busy.filter((id) => !settled.includes(id)),
+  };
+  const { question, setup } = state;
+  if (question && !stillThere(question, state, status)) {
+    const text = `${changed(question)} in the meantime, so nothing was ${OUTCOME[question.kind]}.`;
+    state.question = null;
+    state.message = { text, error: false };
+  } else if (setup && !isCurrent(setup, status)) {
+    state.setup = null;
+    state.message = unsaved(setup.checkout.name);
+  } else if (state.message?.known) state.message = stillTrue(state.message, status);
+  // The program that was selected makes place for its project, often before that is up.
+  const left = before.status && programRows(before.status).find(({ id }) => id === state.selected);
+  if (left?.project !== undefined && before.busy.includes(`start ${left.project}`)) {
+    if (!programRows(status).some(({ id }) => id === left.id)) {
+      state.selected = `project ${left.project}`;
+    }
+  }
+  const next = settle(state);
+  const { message } = next;
+  if (!message?.failed) return next;
+  // Written last, since what to press depends on what is selected by now.
+  return { ...next, message: { ...message, text: failedText(next, message.failed, message.of) } };
+}
+
+function changed(question: Question): string {
+  switch (question.kind) {
+    case "stopAll":
+      return "Another project started or one ended";
+    case "forgetGone":
+      return "Which folders are gone changed";
+    case "stopProgram":
+      return `${clean(question.row.name)} ended or changed`;
+    default:
+      return `${clean(question.checkout.name)} ended or changed`;
+  }
+}
+
+const runId = ({ run }: Pick<Checkout, "run">): string => `${run?.pid} ${run?.startedAt}`;
+
+/** The message, or null when this status shows that it no longer holds. */
+function stillTrue(message: Message, status: Status): Message | null {
+  const { of: action, error, seen } = message;
+  const find = (name: string) => status.projects.find(({ checkout }) => checkout.name === name);
+  const runs = (name: string) => {
+    const project = find(name);
+    return project && isRunning(project) ? runId(project.checkout) : null;
+  };
+  /** An error about something that was there, like advice to end it, until that is gone. */
+  const whileThere = (id: string | null) => {
+    if (id !== null) return { ...message, seen: id };
+    return seen === undefined ? message : null;
+  };
+
+  /** An error about several projects, until anything about those is different. */
+  const whileSame = (names: string[]) => {
+    const now = names.map((name) => (find(name) ? `${name} ${runs(name)}` : "")).join("\n");
+    return seen === undefined || seen === now ? { ...message, seen: now } : null;
+  };
+  const names = action && "checkouts" in action ? action.checkouts.map(({ name }) => name) : [];
+
+  switch (action?.kind) {
+    case "start":
+    case "move":
+    case "resume": {
+      if (error && !message.failed && action.kind === "resume") return whileSame(names);
+      if (error && action.kind === "move") {
+        const { id } = action.row;
+        // It is still there, so the message is about why it couldn't be stopped.
+        if (seen === id || programRows(status).some((row) => row.id === id)) {
+          return whileThere(programRows(status).some((row) => row.id === id) ? id : null);
+        }
+      }
+      const started = action.kind === "resume" ? names : [action.checkout.name];
+      const running = started.map(runs);
+      const failed = started.filter((name) => find(name)?.state === "failed");
+      if (message.failed) return failed.length > 0 ? { ...message, failed } : null;
+      // That it runs matters less than that it can't be reached, and takes the room for it.
+      if (!error && started.some((name) => find(name)?.wrongPort)) return null;
+      // Another run isn't the one that was started, and may be in a terminal.
+      if (!running.includes(null)) {
+        const now = running.join("\n");
+        return seen === undefined || seen === now ? { ...message, seen: now } : null;
+      }
+      // It never ran, and the message is the reason.
+      if (error && seen === undefined) return message;
+      return failed.length > 0 ? { ...message, error: true, failed } : null;
+    }
+    case "stopAll":
+      if (error) return whileSame(names);
+      // It says that they can be started again together, which is only so while nothing runs.
+      return runningProjects(status).length === 0 ? message : null;
+    case "forgetGone":
+      if (error) return whileSame(names);
+      return names.some(find) ? null : message;
+    case "saveSetup": {
+      if (error) return message;
+      // It may say that this applies at the next start, which that would have been.
+      return runs(action.checkout.name) === (action.run && runId(action)) ? message : null;
+    }
+    case "stopProject": {
+      const run = runs(action.checkout.name);
+      if (error) return whileThere(run === runId(action.checkout) ? run : null);
+      return run === null ? message : null;
+    }
+    case "stopProgram": {
+      const { id, name, ports } = action.row;
+      if (error) return whileThere(programRows(status).some((row) => row.id === id) ? id : null);
+      const isBack = status.ports.some(
+        ({ port, holder }) =>
+          ports.includes(port) && holder.kind === "program" && holder.name === name,
+      );
+      return isBack ? null : message;
+    }
+    case "forget":
+      if (error) return whileThere(runs(action.checkout.name));
+      return find(action.checkout.name) ? null : message;
+    case "setKeepOn": {
+      if (error) return message;
+      const project = find(action.checkout.name);
+      const isKept = project?.checkout.keepOn === true;
+      return project && isKept === action.keepOn ? message : null;
+    }
+    case "setDefault": {
+      if (error) return message;
+      const { name } = action;
+      const holds = status.defaultName === name && (name === null || runs(name) !== null);
+      return holds ? message : null;
+    }
+    default:
+      return message;
+  }
+}
+
+function failedText(state: State, names: string[], action?: Action): string {
+  const all = joined(names.map(clean));
+  const text =
+    action?.kind === "move"
+      ? `${all} was stopped and started through Portmates, but then ended with an error.`
+      : `${all} ended with an error.`;
+  const [name = "", ...others] = names;
+  if (others.length > 0) return `${text} Their output says why.`;
+  const project = state.status?.projects.find(({ checkout }) => checkout.name === name);
+  if (!project?.hasOutput || state.output?.checkout.name === name) return text;
+  // There, o is a letter, goes back or does nothing.
+  if (state.search !== null || state.output || state.question || state.setup)
+    return `${text} Its output says why.`;
+  const isSelected = state.selected === projectRow(project).id;
+  return `${text} ${isSelected ? "Press" : "Select it and press"} o to see why.`;
+}
+
+const OUTCOME = {
+  start: "started",
+  stopProject: "stopped",
+  stopProgram: "stopped",
+  stopAll: "stopped",
+  move: "moved",
+  forget: "forgotten",
+  forgetGone: "forgotten",
+};
+
+function stillThere(question: Question, state: State, status: Status): boolean {
+  if (question.kind === "stopAll" || question.kind === "forgetGone") {
+    const isStop = question.kind === "stopAll";
+    const idOf = (each: Checkout) => (isStop ? stopId(each) : `${each.name} ${each.dir}`);
+    const ids = (checkouts: Checkout[]) => checkouts.map(idOf).sort();
+    const now = isStop ? stoppable(state, status) : goneOnes(state, status);
+    return isDeepStrictEqual(ids(now), ids(question.checkouts));
+  }
+  if (question.kind === "stopProgram" || question.kind === "move") {
+    const { id, ports } = question.row;
+    const row = programRows(status).find((other) => other.id === id);
+    if (!row || !ports.every((port) => row.ports.includes(port))) return false;
+    if (question.kind === "stopProgram") return true;
+    const { name, dir } = question.checkout;
+    const now = movable(state, status, row);
+    return (
+      now?.checkout.name === name &&
+      now.checkout.dir === dir &&
+      isDeepStrictEqual(now.start, question.start)
+    );
+  }
+  const { name, dir, run } = question.checkout;
+  const now = status.projects.find((project) => project.checkout.name === name);
+  if (!now || now.checkout.dir !== dir) return false;
+  if (question.kind === "forget") return !isRunning(now) && now.gone === question.gone;
+  if (question.kind === "start") {
+    return !isRunning(now) && isDeepStrictEqual(now.start, question.start);
+  }
+  const current = now.checkout.run;
+  return isRunning(now) && current?.pid === run?.pid && current?.startedAt === run?.startedAt;
+}
+
+/** The state after an action. `error` is why it failed, or null, and `command` what to run first. */
+export function withResult(
+  state: State,
+  action: Action,
+  error: string | null,
+  command?: string,
+): State {
+  const message: Message = error
+    ? { text: error, error: true, of: action, ...(command !== undefined && { command }) }
+    : { text: done(action), error: false, of: action };
+  // Until the next read the list still shows how it was, so the action isn't over for it:
+  // what was stopped would look alive again, and `u` would do the opposite. Of several, some
+  // may have worked.
+  if ((!error || canHalfFail(action)) && action.kind !== "open") return { ...state, message };
+  const ids = actionIds(action);
+  return { ...state, message, busy: state.busy.filter((id) => !ids.includes(id)) };
+}
+
+/** What still goes on after quitting: "Stopping shop and opening bakery…" */
+export function goingOn(actions: Action[]): string {
+  const words = joined(actions.map(doing));
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}…`;
+}
+
+function doing(action: Action): string {
+  switch (action.kind) {
+    case "open":
+      return `opening ${clean(action.checkout.name)}`;
+    case "start":
+      return `starting ${clean(action.checkout.name)}`;
+    case "stopProject":
+      return `stopping ${clean(action.checkout.name)}`;
+    case "stopProgram":
+      return `stopping ${clean(action.row.name)}`;
+    case "move":
+      return `moving ${clean(action.checkout.name)} to Portmates`;
+    case "setKeepOn":
+      return `changing whether ${clean(action.checkout.name)} stays on`;
+    case "stopAll":
+      return `stopping ${allOf(action.checkouts)} projects`;
+    case "resume":
+      return `starting ${countOf(action.checkouts)}`;
+    case "forgetGone":
+      return `forgetting ${countOf(action.checkouts)}`;
+    case "saveSetup":
+      return `saving what starts with ${clean(action.checkout.name)}`;
+    case "forget":
+      return `forgetting ${clean(action.checkout.name)}`;
+    case "setDefault":
+      return "changing where plain localhost goes";
+    case "quit":
+      return "quitting";
+  }
+}
+
+/** "both", "all 3" */
+export const allOf = ({ length }: Checkout[]): string => (length === 2 ? "both" : `all ${length}`);
+
+const countOf = ([first, ...others]: Checkout[]): string =>
+  others.length === 0 && first ? clean(first.name) : `${others.length + 1} projects`;
+
+function done(action: Action): string {
+  switch (action.kind) {
+    case "open":
+      return `Opened ${clean(action.checkout.name)}.`;
+    case "start":
+      return `Started ${clean(action.checkout.name)} in the background. It keeps running when you quit.`;
+    case "stopProject":
+      return `Stopped ${clean(action.checkout.name)}.`;
+    case "stopProgram":
+      return `Stopped ${clean(action.row.name)}. It no longer holds ${portWords(action.row.ports)}.`;
+    case "move":
+      return (
+        `Moved ${clean(action.checkout.name)} to Portmates. ` +
+        "It runs in the background, and keeps running when you quit."
+      );
+    case "setKeepOn": {
+      const name = clean(action.checkout.name);
+      if (!action.keepOn) return `${name} stops by itself again when nobody uses it.`;
+      return action.checkout.run
+        ? `${name} stays on until you stop it.`
+        : `${name} stays on from now on, once you start it.`;
+    }
+    case "stopAll":
+      return `Stopped ${allOf(action.checkouts)} projects. r starts them again.`;
+    case "resume":
+      return (
+        `Started ${countOf(action.checkouts)} in the background. ` +
+        `${action.checkouts.length === 1 ? "It keeps" : "They keep"} running when you quit.`
+      );
+    case "forgetGone":
+      return `Forgot ${countOf(action.checkouts)} whose folders are gone.`;
+    case "saveSetup": {
+      const next = action.run ? " It is running, so this applies when it starts next." : "";
+      return `Saved what starts with ${clean(action.checkout.name)}.${next}`;
+    }
+    case "forget":
+      if (action.gone) return `Forgot ${clean(action.checkout.name)}.`;
+      return `Forgot ${clean(action.checkout.name)}. Its own files are still there.`;
+    case "setDefault":
+      return action.name === null
+        ? "Plain localhost now shows the project list."
+        : `Plain localhost now goes to ${clean(action.name)}.`;
+    case "quit":
+      return "";
+  }
+}

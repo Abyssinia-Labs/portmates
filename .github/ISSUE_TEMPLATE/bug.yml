@@ -1,0 +1,55 @@
+name: Something doesn't work
+description: Report a problem with Portmates
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Please don't paste passwords, keys, `.env` files, sign-in codes or
+        output that has tokens in it. Look through everything before you send it.
+
+        A problem that puts sign-ins or projects at risk goes to the **Security** tab instead,
+        where only the maintainers see it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: The command and what it said
+      description: Without secrets. Shown as plain text.
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What `portmates doctor` prints
+      description: It changes nothing. It names your projects, folders and programs, so replace what is private.
+      render: text
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: What these print
+      value: |
+        portmates --version:
+        node --version:
+        sw_vers -productVersion:
+    validations:
+      required: true
+  - type: input
+    id: project
+    attributes:
+      label: What the project runs on
+      description: The dev server, and its start command if it matters.
+      placeholder: Vite, started with npm run dev
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send it
+      options:
+        - label: There are no passwords, keys, tokens or sign-in codes in this report.
+          required: true

@@ -1,0 +1,1044 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  type Action,
+  actionIds,
+  groups,
+  initialState,
+  type State,
+  selectedRow,
+  withReadBegun,
+  withResult,
+  withSetup,
+  withStatus,
+} from "../../src/dashboard/state.ts";
+import type { Checkout, ProjectStatus, Setup, Status } from "../../src/types.ts";
+import {
+  accounting,
+  after,
+  bakery,
+  bothChosen,
+  CONVEX,
+  evening,
+  everyday,
+  gallery,
+  HOME,
+  held,
+  heldBy,
+  idle,
+  idleStopped,
+  inSetup,
+  keptOn,
+  key,
+  manyWorktrees,
+  outside,
+  press,
+  pressAll,
+  program,
+  project,
+  ranBefore,
+  restarted,
+  SCRIPTS,
+  shop,
+  shopFailed,
+  shopStopped,
+  showing,
+  status,
+  travel,
+  unused,
+  withGone,
+  withProject,
+  wrongPort,
+} from "./helpers.ts";
+
+const selected = (state: State): string | null => {
+  const row = selectedRow(state);
+  if (!row) return null;
+  return row.kind === "program" ? `program ${row.program.pid}` : row.project.checkout.name;
+};
+
+const again = ({ checkout }: ProjectStatus, run: Checkout["run"]): ProjectStatus => ({
+  checkout: { ...checkout, run },
+  state: "ready",
+});
+
+describe("choosing", () => {
+  it("moves with arrows and letters, and stops at the ends", () => {
+    assert.equal(selected(after(everyday)), "accounting");
+    assert.equal(selected(after(everyday, "down", "j")), "travel");
+    assert.equal(selected(after(everyday, ..."jjjjj", "down")), "bakery");
+    assert.equal(selected(after(everyday, "down", "k", "up", "up")), "accounting");
+    assert.equal(selected(after(status([]), "down", "up")), null);
+  });
+
+  it("stays on the same project when the list changes around it", () => {
+    const state = after(everyday, "down");
+    const changed = withStatus(state, status([project("new"), travel, shop]));
+    assert.equal(selected(changed), "shop");
+    assert.equal(selected(press(changed, key("up")).state), "travel");
+  });
+
+  it("goes to the one that took its place when it is gone", () => {
+    const state = after(everyday, "down");
+    assert.equal(selected(withStatus(state, status([accounting, travel]))), "travel");
+    assert.equal(selected(withStatus(state, status([accounting]))), "accounting");
+    assert.equal(selected(withStatus(state, status([]))), null);
+  });
+
+  it("begins on the first running project, or else on the one that was used last", () => {
+    assert.equal(selected(after(idle)), "shop");
+    assert.equal(selected(after(status([bakery, gallery], heldBy("travel")))), "bakery");
+    assert.equal(selected(after(status([], heldBy("travel")))), "program 61217");
+  });
+
+  it("s goes through all stopped projects, and the selected one stays when they go", () => {
+    const down = Array(12).fill("j");
+    assert.equal(selected(after(idle, ...down)), "accounting");
+    const all = after(idle, "s", ...down);
+    assert.equal(selected(all), "older-7");
+    const fewer = press(all, key("s")).state;
+    assert.equal(selected(fewer), "older-7");
+    assert.equal(selected(press(fewer, key("k")).state), "accounting");
+    assert.equal(
+      selected(["k", "j"].reduce((s, k) => press(s, key(k)).state, fewer)),
+      "accounting",
+    );
+  });
+});
+
+describe("search", () => {
+  it("looks in all projects, and letters are only text", () => {
+    const state = after(manyWorktrees, "/", ..."xyfuqs");
+    assert.equal(state.search, "xyfuqs");
+    assert.deepEqual([state.question, state.busy, state.showAll], [null, [], false]);
+    assert.equal(
+      selected(after(manyWorktrees, "/", ..."COMPARE")),
+      "shop-compare-all-sizes-8bb141",
+    );
+  });
+
+  it("selects a match, and keeps the selected one while it matches", () => {
+    assert.equal(selected(after(manyWorktrees, "/", ..."par")), "shop-party-supplies-acec8e");
+    const state = after(manyWorktrees, "/", ..."pa", "down", "r");
+    assert.equal(selected(state), "shop-compare-all-sizes-8bb141");
+  });
+
+  it("goes on after a wrong letter is taken back", () => {
+    const wrong = after(manyWorktrees, "/", ..."parz");
+    assert.equal(selected(wrong), null);
+    assert.equal(selected(press(wrong, key("backspace")).state), "shop-party-supplies-acec8e");
+    assert.equal(after(manyWorktrees, "/", "backspace").search, "");
+  });
+
+  it("esc leaves it with the same project selected, also a stopped one", () => {
+    const running = after(manyWorktrees, "/", ..."party", "esc");
+    assert.deepEqual([running.search, running.showAll], [null, false]);
+    assert.equal(selected(running), "shop-party-supplies-acec8e");
+    const stopped = after(manyWorktrees, "/", ..."compare", "esc");
+    assert.equal(stopped.showAll, false);
+    assert.equal(selected(stopped), "shop-compare-all-sizes-8bb141");
+    assert.equal(selected(after(idle, "/", ..."older-6", "esc")), "older-6", "not listed before");
+  });
+
+  it("enter opens or starts the match", () => {
+    const open = press(after(manyWorktrees, "/", ..."party"), key("enter"));
+    assert.equal(open.action?.kind, "open");
+    assert.equal(press(after(manyWorktrees, "/", ..."compare"), key("enter")).action, null);
+    assert.equal(press(after(idle, "/", ..."older-6"), key("enter")).action?.kind, "start");
+  });
+
+  it("pasted text goes in without its control characters", () => {
+    const state = press(after(manyWorktrees, "/"), { kind: "paste", text: "par\r\n\x1b[A" }).state;
+    assert.equal(state.search, "par[A");
+  });
+});
+
+describe("stopping", () => {
+  it("asks first, and only y, esc, n and ctrl-c do something then", () => {
+    const asked = after(everyday, "down", "x");
+    assert.equal(asked.question?.kind, "stopProject");
+    for (const name of ["x", "enter", "down", "q", "/", "s", "u", "f", " ", "Y"]) {
+      const step = press(asked, key(name));
+      assert.deepEqual([step.state, step.action], [asked, null], name);
+    }
+    for (const name of ["esc", "n"]) {
+      const step = press(asked, key(name));
+      assert.deepEqual([step.state.question, step.action], [null, null], name);
+    }
+    assert.deepEqual(press(asked, key("ctrl-c")).action, { kind: "quit" });
+    assert.deepEqual(press(asked, key("y")).action, {
+      kind: "stopProject",
+      checkout: shop.checkout,
+    });
+  });
+
+  it("stops what the question named, not what is selected by then", () => {
+    let state = after(everyday, "down", "x");
+    // The list changes under it, and shop is no longer in the same place.
+    state = withStatus(state, status([travel, project("other"), accounting, shop]));
+    const { action } = press({ ...state, selected: "project other", index: 1 }, key("y"));
+    assert.deepEqual(action, { kind: "stopProject", checkout: shop.checkout });
+  });
+
+  it("the question goes away when the run ended or is another one", () => {
+    const asked = after(everyday, "down", "x");
+    const { run } = shop.checkout;
+    const pid = run?.pid ?? 0;
+    const startedAt = run?.startedAt ?? 0;
+    const changes: ProjectStatus[][] = [
+      [accounting],
+      [accounting, { checkout: { ...shop.checkout, run: null }, state: "stopped" }],
+      [accounting, again(shop, { pid: pid + 1, startedAt })],
+      [accounting, again(shop, { pid, startedAt: startedAt + 1 })],
+    ];
+    for (const projects of changes) {
+      const state = withStatus(asked, status(projects));
+      assert.equal(state.question, null);
+      assert.match(state.message?.text ?? "", /shop .* nothing was stopped/);
+      assert.equal(press(state, key("y")).action, null);
+    }
+    assert.ok(withStatus(asked, structuredClone(everyday)).question, "the same run");
+  });
+
+  it("the question about a program goes away when it is another one", () => {
+    const asked = after(held, "down", "down", "x");
+    assert.equal(asked.question?.kind, "stopProgram");
+    const by = (changes: object) => status(held.projects, heldBy("travel", program(changes)));
+    const changes: Status[] = [
+      by({ pid: 61218 }),
+      by({ startedAt: 5 }),
+      status(held.projects, { kind: "proxy" }),
+      { ...held, ports: [{ port: 3001, holder: heldBy("travel") }] },
+    ];
+    for (const changed of changes) {
+      const state = withStatus(asked, changed);
+      assert.equal(state.question, null);
+      assert.equal(press(state, key("y")).action, null);
+    }
+    assert.ok(withStatus(asked, structuredClone(held)).question, "the same program");
+  });
+
+  it("pasted text never stops anything", () => {
+    const paste = { kind: "paste", text: "xy" } as const;
+    for (const state of [after(everyday), after(everyday, "x")]) {
+      assert.deepEqual(press(state, paste), { state, action: null });
+    }
+  });
+
+  it("a question can't be answered by keys that came with the one that asked it", () => {
+    const pasted = pressAll(after(everyday), [..."xy"].map(key));
+    assert.deepEqual(pasted.actions, []);
+    assert.ok(pasted.state.question);
+    assert.equal(pressAll(pasted.state, [key("y")]).actions.length, 1);
+    assert.deepEqual(pressAll(pasted.state, ["esc", "x", "y"].map(key)).actions, []);
+  });
+
+  it("isn't offered twice, but is for a new run of the same project", () => {
+    const state = after(everyday, "x", "y");
+    assert.equal(press(state, key("x")).state.question, null);
+    assert.equal(press(state, key("enter")).action, null);
+    const restarted = again(accounting, { pid: 9, startedAt: 9 });
+    const next = withStatus(state, status([restarted]));
+    assert.ok(press(next, key("x")).state.question);
+  });
+
+  it("shows Stopping until a read after the end, or until it failed", () => {
+    const state = after(everyday, "x", "y");
+    const action = { kind: "stopProject", checkout: accounting.checkout } as const;
+    const stopped = withResult(state, action, null);
+    assert.equal(stopped.message?.text, "Stopped accounting.");
+    assert.deepEqual(stopped.busy, actionIds(action));
+    assert.deepEqual(withStatus(stopped, everyday).busy, actionIds(action), "an older read");
+    assert.deepEqual(withStatus(stopped, everyday, actionIds(action)).busy, []);
+
+    const failed = withResult(state, action, "It hangs.");
+    assert.deepEqual(failed.message, { text: "It hangs.", error: true, of: action });
+    assert.deepEqual(failed.busy, []);
+  });
+});
+
+describe("the other keys", () => {
+  it("enter opens the selected running project, once at a time", () => {
+    const step = press(after(everyday, "down"), key("enter"));
+    assert.deepEqual(step.action, { kind: "open", checkout: shop.checkout });
+    assert.equal(press(step.state, key("enter")).action, null, "held down");
+    const done = withResult(step.state, step.action ?? { kind: "quit" }, null);
+    assert.equal(press(done, key("enter")).action?.kind, "open");
+  });
+
+  it("u sends plain localhost to a project, or gives that up", () => {
+    const set = press(after(everyday, "down"), key("u")).action;
+    assert.deepEqual(set, { kind: "setDefault", name: "shop" });
+    const given = press(after(everyday), key("u")).action;
+    assert.deepEqual(given, { kind: "setDefault", name: null });
+  });
+
+  it("f forgets a stopped project after asking, unless it started meanwhile", () => {
+    const asked = after(everyday, ..."jjjj", "f");
+    assert.deepEqual(press(asked, key("y")).action, { kind: "forget", checkout: bakery.checkout });
+    const started = withStatus(asked, status([again(bakery, { pid: 1, startedAt: 1 })]));
+    assert.equal(started.question, null);
+    assert.match(started.message?.text ?? "", /nothing was forgotten/);
+  });
+
+  it("do nothing where they aren't offered", () => {
+    const nothing = (state: State, ...names: string[]) => {
+      for (const name of names) {
+        const step = press(state, key(name));
+        assert.deepEqual([step.state, step.action], [state, null], name);
+      }
+    };
+    nothing(after(everyday), "f", "y", "n", "esc", "r", "c", "backspace", "o", "s", "page up");
+    nothing(after(held, "down", "down"), "enter", "u", "f", "o");
+    nothing(after(everyday, ..."jjj"), "u", "x", "o");
+    nothing(after(status([project("new", { state: "stopped" })])), "enter", "u", "x", "o");
+    nothing(after(everyday, ..."jj"), "enter");
+    nothing(after(status([])), "enter", "u", "x", "f", "/", "s", "up");
+    nothing(after(status([shop])), "s");
+    nothing(initialState, "enter", "u", "x", "f", "/", "s", "down");
+  });
+
+  it("q and ctrl-c quit", () => {
+    for (const name of ["q", "ctrl-c"]) {
+      assert.deepEqual(press(after(everyday), key(name)).action, { kind: "quit" });
+    }
+    assert.equal(press(after(everyday, "/"), key("q")).action, null);
+  });
+
+  it("a message stays until the next key", () => {
+    const action = { kind: "setDefault", name: "gallery" } as const;
+    const state = withResult(after(status([shop, gallery])), action, null);
+    assert.equal(state.message?.text, "Plain localhost now goes to gallery.");
+    assert.ok(withStatus(state, everyday).message);
+    assert.equal(press(state, key("z")).state.message, null);
+  });
+});
+
+describe("starting", () => {
+  const { start } = gallery;
+  const toBakery = [..."jjjj"];
+
+  it("a command that ran before starts at once, and only once", () => {
+    const step = press(after(everyday, ..."jjj"), key("enter"));
+    assert.deepEqual(step.action, { kind: "start", checkout: gallery.checkout, start });
+    for (const name of ["enter", "f", "x", "u"]) {
+      assert.deepEqual(press(step.state, key(name)), { state: step.state, action: null }, name);
+    }
+    assert.equal(press(after(status([shopFailed])), key("enter")).action?.kind, "start");
+  });
+
+  it("a guess asks first, and only y starts it", () => {
+    const asked = press(after(everyday, ...toBakery), key("enter"));
+    assert.equal(asked.action, null);
+    assert.equal(asked.state.question?.kind, "start");
+    for (const name of ["enter", "x", "q", "down", " "]) {
+      assert.deepEqual(press(asked.state, key(name)), { state: asked.state, action: null }, name);
+    }
+    assert.equal(press(asked.state, key("n")).state.question, null);
+    assert.deepEqual(press(asked.state, key("y")).action, {
+      kind: "start",
+      checkout: bakery.checkout,
+      start: bakery.start,
+    });
+  });
+
+  it("the question goes away when what it named is no longer so", () => {
+    const asked = after(status([bakery]), "enter");
+    const guess = bakery.start ?? assert.fail();
+    const changes: ProjectStatus[] = [
+      { ...bakery, start: { ...guess, command: ["bun", "run", "start"] } },
+      { ...bakery, start: { ...guess, cwd: "/elsewhere" } },
+      { ...bakery, start: { ...guess, guessed: false } },
+      { checkout: bakery.checkout, state: "stopped" },
+      again(bakery, { pid: 1, startedAt: 1 }),
+      { ...bakery, checkout: { ...bakery.checkout, dir: "/elsewhere" } },
+    ];
+    for (const changed of changes) {
+      const state = withStatus(asked, status([changed]));
+      assert.equal(state.question, null);
+      assert.match(state.message?.text ?? "", /bakery .* nothing was started/);
+      assert.equal(press(state, key("y")).action, null);
+    }
+    assert.ok(withStatus(asked, status([structuredClone(bakery)])).question, "the same command");
+  });
+
+  it("pasted text starts nothing, marked or not", () => {
+    for (const state of [after(idle), after(status([bakery]), "enter")]) {
+      assert.deepEqual(press(state, { kind: "paste", text: "y\r" }), { state, action: null });
+    }
+    assert.deepEqual(pressAll(after(idle), ["l", "s", "enter"].map(key)).actions, []);
+    assert.deepEqual(pressAll(after(status([bakery])), ["enter", "y"].map(key)).actions, []);
+    assert.deepEqual(pressAll(after(idle, "/"), ["o", "enter"].map(key)).actions, []);
+    assert.equal(pressAll(after(idle), ["enter", "enter"].map(key)).actions.length, 1);
+  });
+
+  it("the selection stays on it while it moves to the running ones", () => {
+    const step = press(after(status([accounting, bakery, shopStopped]), "j", "j"), key("enter"));
+    const action = step.action ?? assert.fail();
+    const started = withResult(step.state, action, null);
+    assert.equal(
+      started.message?.text,
+      "Started shop in the background. It keeps running when you quit.",
+    );
+    const read = status([accounting, { ...shop, state: "starting" }, bakery]);
+    const next = withStatus(started, read, actionIds(action));
+    assert.equal(selected(next), "shop");
+    assert.equal(press(next, key("enter")).action, null, "it doesn't answer yet");
+    assert.ok(press(next, key("x")).state.question);
+  });
+
+  it("one that failed can be started again", () => {
+    const step = press(after(idle), key("enter"));
+    const state = withResult(step.state, step.action ?? assert.fail(), "It ended at once.");
+    assert.equal(state.message?.text, "It ended at once.");
+    assert.equal(state.message.error, true);
+    assert.equal(press(state, key("enter")).action?.kind, "start");
+  });
+});
+
+describe("output", () => {
+  const printing = status([{ ...shop, hasOutput: true }, ranBefore("older")]);
+  const numbered = (count: number) => Array.from({ length: count }, (_, i) => `${i}\n`).join("");
+
+  it("o opens it and closes it again, as esc does", () => {
+    const open = after(printing, "o");
+    assert.equal(open.output?.checkout.name, "shop");
+    for (const name of ["o", "esc"]) assert.equal(press(open, key(name)).state.output, null);
+    for (const name of ["q", "ctrl-c"]) {
+      assert.deepEqual(press(open, key(name)).action, { kind: "quit" });
+    }
+  });
+
+  it("the other keys do nothing in it", () => {
+    const open = showing(after(printing, "o"), numbered(100));
+    for (const name of ["x", "y", "f", "u", "s", "/", "enter"]) {
+      assert.deepEqual(press(open, key(name)), { state: open, action: null }, name);
+    }
+    const paste = { kind: "paste", text: "q" } as const;
+    assert.deepEqual(press(open, paste), { state: open, action: null });
+  });
+
+  it("stays open when the project ends or is gone", () => {
+    const open = after(printing, "o");
+    assert.ok(withStatus(open, status([])).output);
+  });
+});
+
+describe("worktrees", () => {
+  const names = (state: State) =>
+    groups(state).map(({ rows }) =>
+      rows.map((row) => (row.kind === "project" ? (row.below ?? row.project.checkout.name) : "")),
+    );
+
+  it("stand below their project, where the first of them would", () => {
+    const old = (name: string, of?: string) => ranBefore(name, of === undefined ? {} : { of });
+    const read = status([
+      project("shop-a", { of: "shop" }),
+      old("solo"),
+      old("bakery-new", "bakery"),
+      old("blog"),
+      old("bakery-old", "bakery"),
+      old("bakery"),
+      old("shop"),
+    ]);
+    assert.deepEqual(names(after(read)), [["shop-a"], ["solo", "bakery", "new", "old", "blog"]]);
+    // Only the five used last are there, so bakery isn't.
+    const without = status([old("solo"), ...read.projects.slice(2, 5), old("x"), old("bakery")]);
+    assert.deepEqual(names(after(without)), [["solo", "bakery-new", "blog", "bakery-old", "x"]]);
+  });
+
+  it("the selection begins on the one used last, also when its project is above it", () => {
+    const read = status([ranBefore("bakery-new", { of: "bakery" }), bakery]);
+    assert.equal(selected(after(read)), "bakery-new");
+    assert.equal(selected(after(read, "up")), "bakery");
+  });
+});
+
+describe("folders that are gone", () => {
+  const asked = after(withGone, "down", "down", "c");
+  const gone = withGone.projects.filter((one) => one.gone).map(({ checkout }) => checkout);
+
+  it("can only be forgotten, all of them after a question", () => {
+    const start = ranBefore("x").start ?? assert.fail();
+    const state = after(status([{ ...ranBefore("lost"), start, gone: true }]));
+    for (const name of ["enter", "e", "c"]) {
+      assert.deepEqual(press(state, key(name)), { state, action: null }, name);
+    }
+    assert.equal(press(after(withGone, "down"), key("c")).state.question, null, "not on another");
+    const step = press(asked, key("y"));
+    assert.deepEqual(step.action, { kind: "forgetGone", checkouts: gone });
+    assert.equal(press(step.state, key("c")).state.question, null, "not twice");
+  });
+
+  it("the question goes away when other folders are gone by then", () => {
+    const back = withProject(withGone, {
+      ...ranBefore("bakery-photo-group"),
+      gone: false,
+    } as never);
+    const more = {
+      ...withGone,
+      projects: [...withGone.projects, project("lost", { state: "stopped", gone: true })],
+    };
+    for (const read of [back, more]) {
+      const state = withStatus(asked, read);
+      assert.equal(state.question, null);
+      assert.match(state.message?.text ?? "", /nothing was forgotten/);
+    }
+    assert.ok(withStatus(asked, structuredClone(withGone)).question);
+    const one = after(withGone, "down", "down", "f");
+    const here = withProject(withGone, { ...ranBefore("bakery-photo-grid"), gone: false } as never);
+    assert.equal(withStatus(one, here).question, null, "also the one about a single project");
+  });
+});
+
+describe("stopping all, and resuming", () => {
+  const running = evening.projects.slice(0, 3).map(({ checkout }) => checkout);
+
+  it("X asks when two or more run, and y stops those", () => {
+    assert.equal(after(status([shop, bakery]), "X").question, null);
+    const step = press(after(evening, "X"), key("y"));
+    assert.deepEqual(step.action, { kind: "stopAll", checkouts: running });
+    assert.equal(press(step.state, key("X")).state.question, null, "not twice");
+    // One that is being stopped already isn't stopped again.
+    assert.deepEqual(after(evening, "x", "y", "X").question, {
+      kind: "stopAll",
+      checkouts: running.slice(1),
+    });
+  });
+
+  it("the question goes away when another set runs", () => {
+    const asked = after(evening, "X");
+    const { projects } = evening;
+    const other = again(projects[0] ?? assert.fail(), { pid: 9, startedAt: 9 });
+    const changes = [
+      projects.slice(1),
+      [project("new"), ...projects],
+      [other, ...projects.slice(1)],
+    ];
+    for (const changed of changes) {
+      const state = withStatus(asked, { ...evening, projects: changed });
+      assert.equal(state.question, null);
+      assert.match(state.message?.text ?? "", /nothing was stopped/);
+    }
+    assert.ok(withStatus(asked, structuredClone(evening)).question);
+  });
+
+  it("r starts what the list names, only while nothing runs", () => {
+    const step = press(after(restarted), key("r"));
+    const checkouts = restarted.projects
+      .map(({ checkout }) => checkout)
+      .filter(({ name }) => restarted.resume?.includes(name));
+    assert.deepEqual(step.action, { kind: "resume", checkouts });
+    assert.equal(step.state.busy.length, 3);
+    assert.equal(press(step.state, key("r")).action, null, "not twice");
+    const busy = { ...restarted, projects: [shop, ...restarted.projects] };
+    assert.equal(press(after(busy), key("r")).action, null);
+    assert.equal(press(after(restarted, "enter"), key("r")).action, null, "one is on its way");
+  });
+
+  it("pasted text does none of it, marked or not", () => {
+    const keys = [..."rceX"];
+    for (const read of [restarted, withGone, evening]) {
+      const state = after(read, "down", "down");
+      for (const each of keys) {
+        assert.deepEqual(press(state, { kind: "paste", text: each }), { state, action: null });
+      }
+      const joined = pressAll(state, keys.map(key));
+      assert.deepEqual(
+        [joined.actions, joined.state.question, joined.state.setup],
+        [[], null, null],
+      );
+    }
+    assert.equal(pressAll(after(restarted), [key("r")]).actions.length, 1, "alone it does");
+  });
+});
+
+describe("setup", () => {
+  const [one] = bothChosen.projects;
+  const chosen = one ?? assert.fail();
+  const saved = (state: State) => {
+    const { action } = press(state, key("enter"));
+    if (action?.kind !== "saveSetup") throw new Error("Nothing is saved");
+    const { start, extras } = action.choice;
+    return { start, extras };
+  };
+  const names = (state: State) => state.setup?.choice?.rows.map(({ name }) => name);
+  const plain = after(status([shopStopped]));
+
+  it("each script is the main one, alongside, or neither", () => {
+    const open = (...keys: string[]) => inSetup(plain, SCRIPTS, ...keys);
+    assert.deepEqual(saved(open()), { start: "dev", extras: [] });
+    assert.deepEqual(saved(open("j", " ")), { start: "dev", extras: ["dev:convex"] });
+    assert.deepEqual(saved(open("j", " ", " ")), { start: "dev", extras: [] });
+    assert.deepEqual(saved(open(" ")), { start: "dev", extras: [] }, "not on the main one");
+    assert.deepEqual(saved(open("j", " ", "m")), { start: "dev:convex", extras: [] });
+    assert.deepEqual(saved(open("j", "m", "k", " ")), { start: "dev:convex", extras: ["dev"] });
+  });
+
+  it("opens with what was chosen, and only enter saves", () => {
+    const state = inSetup(after(bothChosen), SCRIPTS);
+    assert.deepEqual(saved(state), { start: "dev", extras: ["dev:convex"] });
+    const left = press(state, key("esc"));
+    assert.deepEqual([left.state.setup, left.action], [null, null]);
+    for (const name of ["q", "x", "r", "X", "/", "o"]) {
+      assert.deepEqual(press(state, key(name)), { state, action: null }, name);
+    }
+    assert.equal(press(state, key("enter")).state.setup, null);
+    // Until that was read, the old command isn't started.
+    assert.equal(press(press(state, key("enter")).state, key("enter")).action, null);
+  });
+
+  it("a last command that isn't a script is the first row, and can stay the main one", () => {
+    const command = ["bun", "run", "dev", "--port", "3000"];
+    const read = (setup?: Setup) =>
+      status([ranBefore("shop", { lastRun: { command }, ...(setup && { setup }) })]);
+    const state = inSetup(after(read()), SCRIPTS, "j", "j", " ");
+    assert.deepEqual(names(state)?.slice(0, 2), ["as last time", "dev"]);
+    assert.deepEqual(saved(state), { start: undefined, extras: ["dev:convex"] });
+    const [dev] = SCRIPTS;
+    const start = { command: dev?.command ?? [], cwd: `${HOME}/Projects/shop` };
+    const other = inSetup(after(read({ start, extras: [] })), SCRIPTS);
+    assert.equal(names(other)?.[0], "as last time");
+    assert.deepEqual(saved(other), { start: "dev", extras: [] });
+    assert.deepEqual(saved(inSetup(after(read({ start, extras: [] })), SCRIPTS, "k", " ", "m")), {
+      start: undefined,
+      extras: [],
+    });
+  });
+
+  it("a worktree begins without what its project starts alongside", () => {
+    const worktree = ranBefore("shop-fix", { of: "shop" });
+    const state = inSetup(after(status([worktree, chosen])), SCRIPTS);
+    assert.equal(state.setup?.checkout.name, "shop-fix");
+    assert.deepEqual(saved(state).extras, []);
+    const cwd = worktree.checkout.dir;
+    const guess = (from: "main" | "package") => {
+      const start = { command: ["make"], cwd, guessed: true, from };
+      const never = project("shop-new", { of: "shop", state: "stopped", start });
+      return inSetup(after(status([never, chosen])), SCRIPTS);
+    };
+    assert.equal(names(guess("main"))?.[0], "as in shop");
+    assert.equal(names(guess("package"))?.[0], "dev", "a script that has gone since");
+    assert.equal(guess("package").setup?.choice?.main, null);
+  });
+
+  it("does nothing until the scripts are read, and says when there are none", () => {
+    const loading = press(plain, key("e")).state;
+    for (const name of ["enter", "m", " ", "down"]) {
+      assert.deepEqual(press(loading, key(name)), { state: loading, action: null }, name);
+    }
+    const without = withSetup(loading, []);
+    assert.equal(without.setup, null);
+    assert.match(without.message?.text ?? "", /no package\.json with scripts/);
+  });
+
+  it("closes when what it showed changed, and saves nothing", () => {
+    const state = inSetup(after(bothChosen), SCRIPTS, "j", " ");
+    const changes: ProjectStatus[] = [
+      { ...chosen, checkout: { ...chosen.checkout, setup: { extras: [] } } },
+      ranBefore("shop", { setup: { extras: [CONVEX] }, lastRun: { command: ["make"] } }),
+      { ...chosen, gone: true },
+      { ...chosen, checkout: { ...chosen.checkout, dir: "/elsewhere" } },
+      ranBefore("other"),
+    ];
+    for (const changed of changes) {
+      const next = withStatus(state, status([changed]));
+      assert.equal(next.setup, null);
+      assert.match(next.message?.text ?? "", /shop changed .* nothing was saved/);
+    }
+    const same = withStatus(state, structuredClone(bothChosen));
+    assert.deepEqual(saved(same).extras, [], "what was pressed stays");
+    const started = again(chosen, { pid: 1, startedAt: 1 });
+    assert.ok(withStatus(state, status([started])).setup, "running changes nothing about it");
+  });
+
+  it("pasted text changes and saves nothing", () => {
+    const state = inSetup(plain, SCRIPTS, "j");
+    assert.deepEqual(press(state, { kind: "paste", text: " m\r" }), { state, action: null });
+    const joined = pressAll(state, [" ", "m", "enter"].map(key));
+    assert.deepEqual(joined, { state, actions: [] });
+  });
+});
+
+describe("messages that are over", () => {
+  /** What is said after these reads, all begun after the message. */
+  const said = (state: State, ...reads: Status[]): string | null =>
+    reads.reduce((now, read) => withStatus(withReadBegun(now), read), state).message?.text ?? null;
+  const result = (read: Status, action: Action, error: string | null = null, ...keys: string[]) =>
+    withResult(after(read, ...keys), action, error);
+
+  const stopped = {
+    ...shop,
+    checkout: { ...shop.checkout, run: null },
+    state: "stopped",
+  } as const;
+  const restartedOne = again(shop, { pid: 9, startedAt: 9 });
+  const STARTED = "Started shop in the background. It keeps running when you quit.";
+  const start: Action = {
+    kind: "start",
+    checkout: shopFailed.checkout,
+    start: shopFailed.start ?? assert.fail(),
+  };
+  const both = status([accounting, shopFailed]);
+  const runs = status([accounting, shop]);
+
+  it("a start that failed since says so, and what to press for the reason", () => {
+    const FAILED = "shop ended with an error.";
+    const here = result(both, start, null, "down");
+    assert.equal(said(here, runs), STARTED);
+    assert.equal(said(here, runs, both), `${FAILED} Press o to see why.`);
+    assert.equal(said(here, both), `${FAILED} Press o to see why.`, "it never was seen running");
+    assert.equal(withStatus(withReadBegun(here), both).message?.error, true);
+
+    const elsewhere = result(both, start);
+    assert.equal(said(elsewhere, runs, both), `${FAILED} Select it and press o to see why.`);
+    const searching = result(both, start, null, "/", "o");
+    assert.equal(said(searching, both), `${FAILED} Its output says why.`, "o is a letter");
+    const other = status([{ ...accounting, hasOutput: true }, shopFailed]);
+    assert.equal(said(result(other, start, null, "o"), other), `${FAILED} Its output says why.`);
+    assert.equal(said(result(both, start, null, "down", "o"), both), FAILED, "it is on the screen");
+    const silent = status([{ ...shopFailed, hasOutput: false }]);
+    assert.equal(said(result(silent, start), silent), FAILED);
+  });
+
+  it("follows the selection, and goes when the project runs again", () => {
+    const failed = withStatus(withReadBegun(result(both, start)), both);
+    const alone = status([shopFailed]);
+    assert.match(said(failed, alone) ?? "", /error\. Press o/, "the other one is gone");
+    assert.equal(said(failed, both, runs), null);
+    assert.equal(press(failed, key("z")).state.message, null);
+    assert.equal(said(press(failed, key("z")).state, both), null, "it doesn't come back");
+  });
+
+  it("a read that began before the start doesn't count", () => {
+    const started = result(both, start);
+    assert.equal(withStatus(started, both).message?.text, STARTED);
+    assert.equal(withStatus(withReadBegun(after(both)), both).message, null);
+  });
+
+  it("each message goes when it no longer holds, and not before", () => {
+    const { checkout } = shop;
+    const stop: Action = { kind: "stopProject", checkout };
+    const forget: Action = { kind: "forget", checkout };
+    const row = selectedRow(after(held, "down", "down"));
+    const stopProgram: Action = {
+      kind: "stopProgram",
+      row: row?.kind === "program" ? row : assert.fail(),
+    };
+    const freed = status(held.projects);
+    const heldAgain = status(held.projects, heldBy("travel", program({ pid: 5 })));
+    const heldByOther = status(held.projects, heldBy("node", program({ pid: 5 })));
+    const goes = (name: string | null, ...projects: ProjectStatus[]) =>
+      status(projects, { kind: "proxy" }, name);
+    const none = status([accounting]);
+    const gone = status([accounting, stopped]);
+    const other = status([accounting, restartedOne]);
+    const kill = "It hasn't ended. Run: kill -9 4102";
+
+    const cases: [what: string, Action, error: string | null, holds: Status[], over: Status][] = [
+      ["started, then stopped", start, null, [runs, runs], gone],
+      ["started, then forgotten", start, null, [runs], none],
+      ["started, then another run", start, null, [runs], other],
+      ["started without the proxy", start, "Only its window works.", [runs], gone],
+      ["stopped, then started again", stop, null, [gone, none], other],
+      ["didn't stop, then did", stop, kill, [runs, runs], gone],
+      ["didn't stop, then another run", stop, kill, [runs], other],
+      ["program stopped, then back", stopProgram, null, [freed, heldByOther], heldAgain],
+      ["program didn't stop, then did", stopProgram, kill, [held, held], freed],
+      ["program didn't stop, then another", stopProgram, kill, [held], heldAgain],
+      ["forgotten, then back", forget, null, [none], runs],
+      ["not forgotten because it runs", forget, "It runs.", [runs], gone],
+      [
+        "localhost, then elsewhere",
+        { kind: "setDefault", name: "shop" },
+        null,
+        [goes("shop", shop)],
+        goes(null, shop),
+      ],
+      [
+        "localhost, then that ended",
+        { kind: "setDefault", name: "shop" },
+        null,
+        [goes("shop", shop)],
+        goes("shop", stopped),
+      ],
+      [
+        "the list, then a project",
+        { kind: "setDefault", name: null },
+        null,
+        [goes(null, shop)],
+        goes("shop", shop),
+      ],
+    ];
+    for (const [what, action, error, holds, over] of cases) {
+      const state = result(runs, action, error);
+      const text = state.message?.text;
+      for (let i = 1; i <= holds.length; i += 1) {
+        assert.equal(said(state, ...holds.slice(0, i)), text, `${what}: still true`);
+      }
+      assert.equal(said(state, ...holds, over), null, `${what}: over`);
+    }
+  });
+
+  it("one about several projects goes when it no longer holds of them all", () => {
+    const { projects } = evening;
+    const checkouts = projects.slice(0, 3).map(({ checkout }) => checkout);
+    const resume: Action = { kind: "resume", checkouts };
+    const stopAll: Action = { kind: "stopAll", checkouts };
+    const forgetGone: Action = { kind: "forgetGone", checkouts };
+    const ended = (state: "stopped" | "failed", ...which: number[]) => ({
+      ...evening,
+      projects: projects.map((one, i) =>
+        which.includes(i) ? { ...one, checkout: { ...one.checkout, run: null }, state } : one,
+      ),
+    });
+    const stopped = ended("stopped", 0, 1, 2);
+    const kill = "2 of 3 projects were stopped.\nHasn't ended. Run: kill -9 4101";
+    const cases: [what: string, Action, error: string | null, holds: Status, over: Status][] = [
+      ["resumed, then one stopped", resume, null, evening, ended("stopped", 1)],
+      ["resumed in part, then changed", resume, "No.", ended("stopped", 1), evening],
+      ["all stopped, then one runs", stopAll, null, stopped, ended("stopped", 0, 1)],
+      ["one didn't stop, then did", stopAll, kill, ended("stopped", 1, 2), stopped],
+      ["forgotten, then back", forgetGone, null, status([bakery]), stopped],
+      ["one wasn't forgotten, then was", forgetGone, "Open.", stopped, status([bakery])],
+    ];
+    for (const [what, action, error, holds, over] of cases) {
+      const state = result(evening, action, error);
+      assert.equal(said(state, holds, holds), state.message?.text, `${what}: still true`);
+      assert.equal(said(state, holds, over), null, `${what}: over`);
+    }
+
+    const resumed = result(evening, resume);
+    assert.match(resumed.message?.text ?? "", /^Started 3 projects in the background\. They keep/);
+    assert.equal(
+      said(resumed, evening, ended("failed", 0, 2)),
+      "accounting and gallery ended with an error. Their output says why.",
+    );
+    assert.equal(said(resumed, evening, ended("failed", 2)), "gallery ended with an error.");
+  });
+
+  it("saving says when it applies, until the project is started again", () => {
+    const save = (read: Status) => {
+      const step = press(inSetup(after(read), SCRIPTS), key("enter"));
+      return withResult(step.state, step.action ?? assert.fail(), null);
+    };
+    const runs = status([shop]);
+    const state = save(runs);
+    const text = "Saved what starts with shop.";
+    assert.equal(
+      state.message?.text,
+      `${text} It is running, so this applies when it starts next.`,
+    );
+    assert.equal(said(state, runs), state.message?.text);
+    assert.equal(said(state, runs, status([restartedOne])), null);
+    assert.equal(save(bothChosen).message?.text, text);
+  });
+
+  it("a reason that doesn't depend on a run stays", () => {
+    const { checkout } = shop;
+    const cases: [Action, string, Status][] = [
+      [start, "shop didn't start.", both],
+      [
+        { kind: "stopProject", checkout },
+        "shop has ended, but its port is in use.",
+        status([stopped]),
+      ],
+      [{ kind: "open", checkout }, "Chrome was not found.", status([stopped])],
+      [{ kind: "setDefault", name: "shop" }, "No permission.", runs],
+    ];
+    for (const [action, error, read] of cases) {
+      assert.equal(said(result(runs, action, error), read, read), error);
+    }
+    const opened = result(runs, { kind: "open", checkout });
+    assert.equal(said(opened, status([stopped])), "Opened shop.");
+  });
+});
+
+describe("moving a program to Portmates", () => {
+  const asked = () => after(outside, "down", "down", "m");
+  const stray = (more: Parameters<typeof program>[0] = {}) =>
+    program({ pid: 82_999, startedAt: outsideStart, ...more });
+  const [port] = outside.ports;
+  const outsideStart = port?.holder.kind === "program" ? port.holder.program.startedAt : 0;
+  const now = (project: ProjectStatus, holder = heldBy("travel", stray(), "travel")) =>
+    status([accounting, shop, project], holder);
+
+  it("asks first, and only y does it, once", () => {
+    assert.equal(asked().question?.kind, "move");
+    for (const other of ["m", "x", "enter", "Y"]) {
+      assert.equal(press(asked(), key(other)).action, null, other);
+    }
+    for (const no of ["esc", "n"]) {
+      const { state, action } = press(asked(), key(no));
+      assert.deepEqual([state.question, action], [null, null]);
+    }
+    const { state, action } = press(asked(), key("y"));
+    assert.ok(action?.kind === "move");
+    assert.deepEqual(
+      [action.row.program.pid, action.row.ports, action.checkout.name, action.start.command],
+      [82_999, [3000], "travel", ["bun", "run", "dev"]],
+    );
+    assert.deepEqual(state.busy, actionIds(action));
+    for (const again of ["m", "x"]) assert.equal(press(state, key(again)).state.question, null);
+  });
+
+  it("is only there for a project that can be started and doesn't run", () => {
+    const offered = (read: Status) => {
+      const { question } = after(read, ...Array(9).fill("up"), "down", "down", "m");
+      return question?.kind === "move";
+    };
+    const stopped = ranBefore("travel");
+    assert.equal(offered(now(stopped)), true);
+    assert.equal(offered(now(stopped, heldBy("travel", stray()))), false, "no known project");
+    assert.equal(offered(now(stopped, heldBy("x", stray(), "x"))), false, "not registered");
+    assert.equal(offered(now(ranBefore("travel", { gone: true }))), false, "its folder is gone");
+    assert.equal(offered(now(project("travel", { state: "stopped" }))), false, "no command");
+    const runs = status([accounting, travel], heldBy("travel", stray(), "travel"));
+    assert.equal(offered(runs), false, "it runs through Portmates too");
+  });
+
+  it("the question goes away when what it named is no longer so", () => {
+    const stays = (read: Status) => withStatus(asked(), read).question !== null;
+    const stopped = ranBefore("travel");
+    assert.equal(stays(now(stopped)), true);
+    const same = (more: Parameters<typeof program>[0]) => heldBy("travel", stray(more), "travel");
+    assert.equal(stays(now(stopped, same({ pid: 5 }))), false, "another process");
+    assert.equal(stays(now(stopped, same({ startedAt: 7 }))), false, "the same pid, later");
+    assert.equal(stays(now(stopped, { kind: "proxy" } as never)), false, "it ended");
+    const other = { command: ["vite"], cwd: `${HOME}/Projects/travel` };
+    assert.equal(
+      stays(now(ranBefore("travel", { start: { ...other, guessed: false, from: "setup" } }))),
+      false,
+    );
+    assert.equal(stays(now(travel)), false, "it runs");
+  });
+
+  it("then its project is selected, and the message says where it runs", () => {
+    const { state, action } = press(asked(), key("y"));
+    assert.ok(action);
+    const ready = project("travel", { background: true });
+    const read = status([accounting, shop, ready]);
+    const result = withReadBegun(withResult(state, action, null));
+    const done = withStatus(result, read, actionIds(action));
+    assert.equal(selected(done), "travel");
+
+    // The usual order: a read finds that the program ended while its project still starts.
+    const other = { port: 3005, holder: heldBy("gallery", program({ pid: 9 })) };
+    const stopped = status([accounting, shop, ranBefore("travel")]);
+    const between = withStatus(state, { ...stopped, ports: [...stopped.ports, other] });
+    assert.equal(selected(between), "travel");
+    assert.match(done.message?.text ?? "", /^Moved travel to Portmates\./);
+  });
+
+  it("a failure stays with the program while that runs, and else with the project", () => {
+    const { state, action } = press(asked(), key("y"));
+    assert.ok(action);
+    const failed = withReadBegun(withResult(state, action, "It hasn't ended."));
+    assert.deepEqual(failed.busy, actionIds(action), "what became of it isn't read yet");
+    const still = withStatus(failed, outside, actionIds(action));
+    assert.deepEqual(still.busy, []);
+    assert.deepEqual([selected(still), still.message?.text], ["program 82999", "It hasn't ended."]);
+
+    const back = withStatus(withReadBegun(still), status([accounting, shop, travel]));
+    assert.equal(back.message, null, "it ended after all");
+
+    const reason = "It was stopped, but not started.";
+    const stopped = withReadBegun(withResult(state, action, reason));
+    const gone = withStatus(stopped, status([accounting, shop, ranBefore("travel")]));
+    assert.deepEqual([selected(gone), gone.message?.text], ["travel", reason]);
+    const runs = withStatus(gone, status([accounting, shop, travel]));
+    assert.equal(withStatus(runs, status([accounting, ranBefore("travel")])).message, null);
+  });
+
+  it("a project that ends right after it was moved says that, and what to press", () => {
+    const { state, action } = press(asked(), key("y"));
+    assert.ok(action);
+    const failed = { ...ranBefore("travel", { hasOutput: true }), state: "failed" as const };
+    const result = withReadBegun(withResult(state, action, null));
+    const { message } = withStatus(result, status([accounting, shop, failed]), actionIds(action));
+    assert.equal(
+      message?.text,
+      "travel was stopped and started through Portmates, but then ended with an error. " +
+        "Press o to see why.",
+    );
+  });
+
+  it("pasted text neither asks nor moves", () => {
+    const state = after(outside, "down", "down");
+    const pasted = pressAll(state, [key("m"), key("y")]);
+    assert.deepEqual([pasted.state.question, pasted.actions], [null, []]);
+  });
+});
+
+describe("keeping a project on", () => {
+  const kept = (state: State) => {
+    const { action } = press(state, key("i"));
+    return action?.kind === "setKeepOn" ? [action.checkout.name, action.keepOn] : null;
+  };
+
+  it("i is there where the details say something about it", () => {
+    assert.deepEqual(kept(after(unused, "down")), ["gallery", true]);
+    assert.deepEqual(kept(after(keptOn, "down")), ["gallery", false]);
+    assert.deepEqual(kept(after(idleStopped, "down", "down")), ["gallery", true]);
+    assert.equal(kept(after(unused)), null, "used");
+    assert.equal(kept(after(unused, "down", "down", "down")), null, "stopped by hand");
+    for (const read of [unused, keptOn, idleStopped]) {
+      const off = { ...read, idleHours: 0 };
+      assert.equal(kept(after(off, "down", ...(read === idleStopped ? ["down"] : []))), null);
+    }
+  });
+
+  it("does it once, and the message goes when it no longer holds", () => {
+    const { state, action } = press(after(unused, "down"), key("i"));
+    assert.ok(action);
+    assert.equal(kept(state), null);
+    const done = withStatus(withResult(state, action, null), keptOn, actionIds(action));
+    assert.equal(done.message?.text, "gallery stays on until you stop it.");
+    assert.deepEqual(kept(done), ["gallery", false]);
+    assert.equal(withStatus(withReadBegun(done), keptOn).message?.text, done.message?.text);
+    assert.equal(withStatus(withReadBegun(done), unused).message, null);
+  });
+
+  it("isn't among pasted text", () => {
+    assert.deepEqual(pressAll(after(unused, "down"), [key("i"), key("i")]).actions, []);
+  });
+});
+
+describe("a project on another port", () => {
+  it("has no window or address to offer, but can be stopped", () => {
+    const state = after(wrongPort, "down");
+    for (const name of ["enter", "u"]) assert.equal(press(state, key(name)).action, null);
+    assert.equal(press(state, key("x")).state.question?.kind, "stopProject");
+  });
+
+  it("the message that it was started makes room for what is wrong", () => {
+    const [, recipes] = wrongPort.projects;
+    assert.ok(recipes);
+    const { wrongPort: _, ...fine } = recipes;
+    const start = { command: ["vite"], cwd: "/", guessed: false, from: "last" as const };
+    const { state, action } = press(
+      after(status([ranBefore("recipe-book", { start })])),
+      key("enter"),
+    );
+    assert.equal(action?.kind, "start");
+    const result = withReadBegun(withResult(state, action as Action, null));
+    const started = withStatus(result, status([fine]), actionIds(action as Action));
+    assert.match(started.message?.text ?? "", /^Started recipe-book/);
+    assert.equal(withStatus(started, status([recipes])).message, null);
+  });
+
+  it("has them when another of its apps answers", () => {
+    const [, recipes] = wrongPort.projects;
+    assert.ok(recipes);
+    const ports = [
+      { app: "web", publicPort: 3000, privatePort: 42_000 },
+      { app: "admin", publicPort: 3001, privatePort: 42_001 },
+    ];
+    const read = withProject(wrongPort, {
+      ...recipes,
+      state: "silent",
+      checkout: { ...recipes.checkout, ports },
+    });
+    assert.equal(press(after(read, "down"), key("enter")).action?.kind, "open");
+  });
+});

@@ -1,0 +1,51 @@
+{
+  "name": "portmates",
+  "version": "0.1.0",
+  "description": "Run many projects on the same localhost port, with logins that still work.",
+  "license": "MIT",
+  "homepage": "https://github.com/Abyssinia-Labs/portmates#readme",
+  "bugs": "https://github.com/Abyssinia-Labs/portmates/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Abyssinia-Labs/portmates.git"
+  },
+  "keywords": [
+    "localhost",
+    "port",
+    "dev-server",
+    "proxy",
+    "oauth",
+    "git-worktree",
+    "macos",
+    "cli"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "os": [
+    "darwin"
+  ],
+  "bin": {
+    "portmates": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "skill/SKILL.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && mkdir -p dist/hook && cp src/hook/port-hook.cjs dist/hook/ && chmod +x dist/cli.js",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/**/*.test.ts'",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "bun run typecheck && bun run lint && bun run test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

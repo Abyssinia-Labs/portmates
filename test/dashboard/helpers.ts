@@ -1,0 +1,675 @@
+import { readFileSync } from "node:fs";
+import { PassThrough, Writable } from "node:stream";
+import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ReadStream, WriteStream } from "node:tty";
+import type { Key } from "../../src/dashboard/keys.ts";
+import { type Page, withText } from "../../src/dashboard/output.ts";
+import type { SavedChoice } from "../../src/dashboard/setup.ts";
+import * as states from "../../src/dashboard/state.ts";
+import {
+  initialState,
+  type State,
+  type Step,
+  withSetup,
+  withStatus,
+} from "../../src/dashboard/state.ts";
+import { draw, type Line, outputPage } from "../../src/dashboard/view.ts";
+import { type DashboardOptions, runDashboard } from "../../src/dashboard.ts";
+import type { Script } from "../../src/status.ts";
+import type {
+  Checkout,
+  ExtraRun,
+  LastRun,
+  PortHolder,
+  Program,
+  ProjectState,
+  ProjectStatus,
+  Setup,
+  StartCommand,
+  Status,
+  WrongPort,
+} from "../../src/types.ts";
+import { Screen } from "./screen.ts";
+
+export const HOME = "/Users/someone";
+export const NOW = 1_800_000_000_000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+
+interface Settings {
+  state?: ProjectState;
+  /** How long it has been running. */
+  age?: number;
+  ports?: [app: string, publicPort: number, privatePort: number][];
+  dir?: string;
+  pid?: number;
+  background?: boolean;
+  start?: ProjectStatus["start"];
+  lastRun?: Partial<LastRun>;
+  hasOutput?: boolean;
+  /** The project that it is a worktree of, by name. Its folder is where Claude Code puts those. */
+  of?: string;
+  branch?: string;
+  gone?: true;
+  setup?: Setup;
+  /** What runs beside it. */
+  beside?: ExtraRun[];
+  keepOn?: true;
+  wrongPort?: WrongPort;
+  /** For how long nobody has used it. */
+  unused?: number;
+}
+
+export function project(name: string, settings: Settings = {}): ProjectStatus {
+  const { state = "ready", age = MINUTE, ports = [["web", 3000, 42000]] } = settings;
+  const { background, start, lastRun, hasOutput, of, branch, gone, setup, beside } = settings;
+  const { keepOn, wrongPort, unused } = settings;
+  const mainDir = of === undefined ? undefined : `${HOME}/Projects/${of}`;
+  const dir = settings.dir ?? folderOf(name, of);
+  const isStopped = state === "stopped" || state === "failed";
+  const checkout: Checkout = {
+    name,
+    dir,
+    ports: ports.map(([app, publicPort, privatePort]) => ({ app, publicPort, privatePort })),
+    run: isStopped ? null : { pid: settings.pid ?? 4100, startedAt: NOW - age },
+  };
+  if (checkout.run && background !== undefined) checkout.run.background = background;
+  if (checkout.run && beside) checkout.run.extras = beside;
+  if (mainDir !== undefined) checkout.mainDir = mainDir;
+  if (setup) checkout.setup = setup;
+  if (keepOn) checkout.keepOn = keepOn;
+  if (lastRun) {
+    checkout.lastRun = {
+      command: DEV,
+      cwd: dir,
+      startedAt: NOW - 20 * MINUTE,
+      background: true,
+      failed: state === "failed",
+      ...lastRun,
+    };
+  }
+  return {
+    checkout,
+    state,
+    ...(start && { start }),
+    ...(hasOutput && { hasOutput }),
+    ...(branch !== undefined && { branch }),
+    ...(gone && { gone }),
+    ...(wrongPort && { wrongPort }),
+    ...(unused !== undefined && { unusedSince: NOW - unused }),
+  };
+}
+
+const folderOf = (name: string, of?: string): string =>
+  of === undefined
+    ? `${HOME}/Projects/${name}`
+    : `${HOME}/Projects/${of}/.claude/worktrees/${name.slice(of.length + 1)}`;
+
+const DEV = ["bun", "run", "dev"];
+
+/** A stopped project that ran before. */
+export const ranBefore = (name: string, settings: Settings = {}): ProjectStatus =>
+  project(name, {
+    state: "stopped",
+    start: {
+      command: DEV,
+      cwd: settings.dir ?? folderOf(name, settings.of),
+      guessed: false,
+      from: "last",
+    },
+    lastRun: {},
+    ...settings,
+  });
+
+export const program = (settings: Partial<Program> = {}): Program => ({
+  pid: 61217,
+  command: "node",
+  dir: `${HOME}/Projects/travel`,
+  startedAt: NOW - (5 * HOUR + 2 * MINUTE),
+  ...settings,
+});
+
+/** `project`: the registered one whose folder it runs in. */
+export const heldBy = (name: string, by = program(), project?: string): PortHolder => ({
+  kind: "program",
+  name,
+  program: by,
+  ...(project !== undefined && { project }),
+});
+
+export const status = (
+  projects: ProjectStatus[],
+  holder: PortHolder = { kind: "proxy" },
+  defaultName: string | null = null,
+): Status => ({ projects, ports: [{ port: 3000, holder }], defaultName, idleHours: 4 });
+
+/** The status with this project in place of the one with its name. */
+export const withProject = (read: Status, changed: ProjectStatus): Status => ({
+  ...read,
+  projects: read.projects.map((project) =>
+    project.checkout.name === changed.checkout.name ? { ...project, ...changed } : project,
+  ),
+});
+
+// What the examples in docs/dashboard.md show.
+
+export const accounting = project("accounting", { age: 2 * HOUR + 14 * MINUTE, pid: 4101 });
+export const shop = project("shop", {
+  age: 38 * MINUTE,
+  pid: 4102,
+  ports: [["web", 3000, 42003]],
+  background: true,
+  hasOutput: true,
+});
+export const travel = project("travel", { state: "starting", age: 6 * SECOND, pid: 4103 });
+/** Its command is only a guess. */
+export const bakery = project("bakery", {
+  state: "stopped",
+  start: { command: DEV, cwd: `${HOME}/Projects/bakery`, guessed: true, from: "package" },
+});
+export const gallery = ranBefore("gallery", { ports: [["web", 3005, 42009]] });
+export const shopStopped = ranBefore("shop", { ports: [["web", 3000, 42003]] });
+export const shopFailed = ranBefore("shop", {
+  state: "failed",
+  lastRun: { startedAt: NOW - HOUR, endedAt: NOW - 5 * SECOND },
+  hasOutput: true,
+});
+
+export const everyday = status(
+  [accounting, shop, travel, gallery, bakery],
+  { kind: "proxy" },
+  "accounting",
+);
+export const held = status([accounting, shop], heldBy("travel"));
+/** Two run, and shop is this. */
+export const beside = (shop: ProjectStatus): Status =>
+  status(
+    [accounting, project("travel", { age: 12 * MINUTE }), shop, gallery, bakery],
+    { kind: "proxy" },
+    "accounting",
+  );
+/** Two run, and nine are stopped. */
+export const manyStopped = status(
+  [
+    accounting,
+    project("travel", { age: 12 * MINUTE }),
+    shopStopped,
+    ranBefore("bakery-bookings-004196", {
+      of: "bakery",
+      lastRun: { startedAt: NOW - 24 * HOUR },
+    }),
+    ranBefore("bakery-calendar-47b45f", { of: "bakery" }),
+    gallery,
+    bakery,
+    ...Array.from({ length: 4 }, (_, i) => ranBefore(`older-${i + 1}`)),
+  ],
+  { kind: "proxy" },
+  "accounting",
+);
+export const idle = status([
+  shopStopped,
+  gallery,
+  bakery,
+  ranBefore("travel"),
+  ranBefore("accounting"),
+  ...Array.from({ length: 7 }, (_, i) => ranBefore(`older-${i + 1}`)),
+]);
+/** A program of another user, say. */
+export const unseen = status([accounting, shop], { kind: "unknown" });
+export const manyWorktrees = status([
+  accounting,
+  shop,
+  project("shop-party-supplies-acec8e", {
+    age: 12 * MINUTE,
+    of: "shop",
+    ports: [["web", 3000, 42007]],
+  }),
+  travel,
+  project("shop-compare-all-sizes-8bb141", { state: "stopped", of: "shop" }),
+]);
+
+// What the later ones show: worktrees, setup, extras and resuming.
+
+export const bakery2h = project("bakery", { age: 2 * HOUR + 14 * MINUTE, pid: 4110 });
+export const bookings = project("bakery-bookings-004196", {
+  of: "bakery",
+  age: 38 * MINUTE,
+  pid: 4111,
+  ports: [["web", 3000, 42009]],
+  background: true,
+  hasOutput: true,
+  branch: "claude/bookings-split",
+});
+export const worktrees = status(
+  [
+    bakery2h,
+    bookings,
+    project("bakery-calendar-47b45f", {
+      of: "bakery",
+      state: "starting",
+      age: 6 * SECOND,
+      pid: 4112,
+    }),
+    project("gallery-bug-123", { age: 5 * MINUTE, pid: 4113, ports: [["web", 3005, 42011]] }),
+    ranBefore("shop"),
+    ranBefore("shop-party-supplies-acec8e", { of: "shop" }),
+    ranBefore("accounting"),
+  ],
+  { kind: "proxy" },
+  "bakery",
+);
+
+const isGone = { state: "stopped", gone: true, lastRun: {} } as const;
+export const withGone = status([
+  bakery2h,
+  ranBefore("shop"),
+  project("bakery-photo-grid", { of: "bakery", ...isGone }),
+  project("bakery-photo-group", { of: "bakery", ...isGone }),
+  project("gallery-bug-123", { of: "gallery", ...isGone, ports: [["web", 3005, 42011]] }),
+  ranBefore("accounting"),
+]);
+
+export const CONVEX = { name: "dev:convex", command: ["bun", "run", "dev:convex"] };
+/** Those of shop, as readScripts gives them. */
+export const SCRIPTS: Script[] = [
+  ["dev", "bun --filter web dev"],
+  ["dev:convex", "bun --filter web dev:convex"],
+  ["build", "bun --filter web build"],
+  ["test", "bun test"],
+  ["typecheck", "tsc --noEmit"],
+].map(([name = "", text = ""]) => ({ name, text, command: ["bun", "run", name] }));
+
+/** shop starts dev:convex alongside, and so does its worktree, where somebody chose that. */
+export const bothChosen = status([
+  ranBefore("shop", { setup: { extras: [CONVEX] } }),
+  ranBefore("shop-party-supplies-acec8e", { of: "shop", setup: { extras: [CONVEX] } }),
+]);
+
+/** Three run, and shop's dev:convex is in this state. */
+export const besideConvex = (state: ExtraRun["state"]): Status =>
+  status(
+    [
+      accounting,
+      project("shop", {
+        age: 38 * MINUTE,
+        pid: 4102,
+        ports: [["web", 3000, 42003]],
+        background: true,
+        hasOutput: true,
+        beside: [{ name: CONVEX.name, state }],
+      }),
+      project("travel", { age: 12 * MINUTE }),
+      gallery,
+      bakery,
+    ],
+    { kind: "proxy" },
+    "accounting",
+  );
+
+const DAY = 24 * HOUR;
+const start = { command: DEV, cwd: `${HOME}/Projects/accounting`, extras: [CONVEX] };
+/** After a restart of the Mac: three of these ran before. */
+export const restarted: Status = {
+  ...status([
+    ranBefore("accounting", {
+      setup: { extras: [CONVEX] },
+      start: { ...start, guessed: false, from: "last" },
+      lastRun: { ...start, startedAt: NOW - DAY },
+    }),
+    ranBefore("bakery-bookings-004196", { of: "bakery" }),
+    ranBefore("bakery"),
+    gallery,
+    ranBefore("shop"),
+    ...Array.from({ length: 7 }, (_, i) => ranBefore(`older-${i + 1}`)),
+  ]),
+  resume: ["accounting", "bakery-bookings-004196", "gallery"],
+};
+
+export const evening = status(
+  [
+    project("accounting", { age: 2 * HOUR + 14 * MINUTE, pid: 4101, background: true }),
+    bookings,
+    project("gallery", { age: 12 * MINUTE, pid: 4114, ports: [["web", 3005, 42011]] }),
+    ranBefore("shop"),
+    ranBefore("bakery"),
+  ],
+  { kind: "proxy" },
+  "accounting",
+);
+
+// What the last ones show: what goes wrong, and what nobody uses.
+
+const PROXY = { kind: "proxy" } as const;
+
+export const wrongPort = status(
+  [
+    accounting,
+    project("recipe-book", {
+      state: "starting",
+      age: 12 * SECOND,
+      pid: 4120,
+      background: true,
+      hasOutput: true,
+      wrongPort: {
+        expected: [3000],
+        found: [5100],
+        file: `${HOME}/Projects/recipe-book/portmates.json`,
+        config: '{ "apps": { "web": { "port": 5100 } } }',
+        shared: false,
+        isGuess: false,
+      },
+    }),
+    ranBefore("shop"),
+    gallery,
+  ],
+  PROXY,
+  "accounting",
+);
+
+const strayTravel = program({ pid: 82_999, startedAt: NOW - 25 * MINUTE });
+/** travel holds the port, and Portmates knows how to start it. */
+export const outside = status(
+  [accounting, shop, ranBefore("travel")],
+  heldBy("travel", strayTravel, "travel"),
+);
+
+export const BARE = "shop-party-supplies-acec8e";
+const chosen = { command: DEV, cwd: folderOf(BARE, "shop") };
+/** A worktree that has no packages of its own. Its command was chosen, so enter doesn't ask. */
+export const withBare = status(
+  [
+    accounting,
+    ranBefore("shop"),
+    project(BARE, {
+      of: "shop",
+      state: "stopped",
+      branch: "claude/party-supplies",
+      setup: { start: chosen, extras: [] },
+      start: { ...chosen, guessed: false, from: "setup" },
+      hasOutput: true,
+    }),
+    gallery,
+  ],
+  PROXY,
+  "accounting",
+);
+
+const galleryRuns = (settings: Settings) =>
+  project("gallery", {
+    age: 5 * HOUR + 40 * MINUTE,
+    pid: 4121,
+    ports: [["web", 3005, 42001]],
+    background: true,
+    hasOutput: true,
+    branch: "main",
+    ...settings,
+  });
+const withGallery = (settings: Settings) =>
+  status(
+    [accounting, galleryRuns(settings), shop, ranBefore("bakery"), ranBefore("travel")],
+    PROXY,
+    "accounting",
+  );
+export const unused = withGallery({ unused: 3 * HOUR });
+export const keptOn = withGallery({ keepOn: true });
+export const idleStopped = status(
+  [
+    project("accounting", { age: 4 * HOUR + 20 * MINUTE, pid: 4101 }),
+    project("shop", { age: 2 * HOUR + 44 * MINUTE, pid: 4102, background: true }),
+    ranBefore("gallery", {
+      ports: [["web", 3005, 42001]],
+      branch: "main",
+      hasOutput: true,
+      lastRun: { startedAt: NOW - 9 * HOUR, endedAt: NOW - HOUR, idle: true, idleHours: 4 },
+    }),
+    ranBefore("bakery"),
+    ranBefore("travel"),
+  ],
+  PROXY,
+  "accounting",
+);
+
+// Without a terminal
+
+const named: Record<string, Key> = {
+  up: { kind: "up" },
+  down: { kind: "down" },
+  enter: { kind: "enter" },
+  esc: { kind: "escape" },
+  backspace: { kind: "backspace" },
+  "ctrl-c": { kind: "interrupt" },
+  "page up": { kind: "pageUp" },
+  "page down": { kind: "pageDown" },
+};
+export const key = (name: string): Key => named[name] ?? { kind: "text", text: name };
+
+/** The state with the setup of the selected project open, and these keys pressed in it. */
+export const inSetup = (state: State, scripts: Script[], ...keys: string[]): State =>
+  keys.reduce(
+    (now, name) => press(now, key(name)).state,
+    withSetup(press(state, key("e")).state, scripts),
+  );
+
+/** On a screen of 100 × 24. */
+const PAGE = outputPage({ columns: 100, rows: 24 });
+export const press = (state: State, pressed: Key, page: Page = PAGE): Step =>
+  states.press(state, pressed, page);
+export const pressAll = (state: State, keys: Key[]) => states.pressAll(state, keys, PAGE);
+
+/** The state after reading this status and pressing these keys. */
+export const after = (read: Status, ...keys: string[]): State =>
+  keys.reduce((state, name) => press(state, key(name)).state, withStatus(initialState, read));
+
+export const text = ({ spans }: Line): string => spans.map((span) => span.text).join("");
+
+/** The state with this output open, as it was read. */
+export const showing = (state: State, output: string): State => {
+  if (!state.output) throw new Error("No output is open");
+  return { ...state, output: withText(state.output, output) };
+};
+
+export const lines = (state: State, columns = 100, rows = 24): string[] =>
+  draw(state, { columns, rows, homeDir: HOME, now: NOW }).map((line) => text(line).trimEnd());
+
+/** An example from docs/dashboard.md, by its place in the file. */
+export function example(index: number): string[] {
+  const spec = readFileSync(new URL("../../docs/dashboard.md", import.meta.url), "utf8");
+  const blocks = [...spec.matchAll(/```text\n([\s\S]*?)\n```/g)];
+  const block = blocks[index]?.[1];
+  if (block === undefined) throw new Error(`docs/dashboard.md has no example ${index}`);
+  return block.split("\n");
+}
+
+// With a pretended one
+
+const LAST_RUN = { command: DEV, cwd: HOME, startedAt: NOW, background: true, failed: false };
+
+const namesOf = (checkouts: Checkout[]): string[] => checkouts.map(({ name }) => name);
+
+/** The status with the projects of these names changed. */
+const changing = (
+  read: Status,
+  names: string[],
+  change: (checkout: Checkout) => Partial<ProjectStatus>,
+): Status => ({
+  ...read,
+  projects: read.projects.map((project) =>
+    names.includes(project.checkout.name) ? { ...project, ...change(project.checkout) } : project,
+  ),
+});
+
+export type Call = [action: string, ...details: unknown[]];
+
+export interface Dashboard {
+  screen: Screen;
+  /** Every piece that was written. */
+  writes: string[];
+  input: PassThrough & { isRaw: boolean };
+  calls: Call[];
+  /** What the next reads give. */
+  status: Status;
+  reads: number;
+  code: Promise<number>;
+  /** What was written to the stream for errors. */
+  errors: string;
+  /** The codes that the process was ended with. */
+  exits: number[];
+  type(text: string): void;
+  resize(columns: number, rows: number): void;
+  /** Waits until a line on the screen matches. */
+  shows(pattern: RegExp): Promise<void>;
+}
+
+interface Fakes extends Partial<Omit<DashboardOptions, "input" | "output">> {
+  status?: Status;
+  /** What the terminal answers when asked for its colours. */
+  colors?: string;
+}
+
+export function open(t: TestContext, { status: first, colors, ...options }: Fakes = {}): Dashboard {
+  const input = Object.assign(new PassThrough(), {
+    isRaw: false,
+    setRawMode(raw: boolean) {
+      input.isRaw = raw;
+      return input;
+    },
+  });
+  const screen = new Screen(100, 24);
+  const writes: string[] = [];
+  const output = Object.assign(
+    new Writable({
+      decodeStrings: false,
+      write(chunk, _encoding, done) {
+        writes.push(String(chunk));
+        screen.write(String(chunk));
+        if (colors && String(chunk).includes("\x1b]11;?")) input.write(colors);
+        done();
+      },
+    }),
+    { columns: 100, rows: 24 },
+  );
+  const calls: Call[] = [];
+  /** Notes the call, and changes what the next reads give, as the real one does. */
+  const note =
+    <Details extends unknown[]>(
+      action: string,
+      change: (status: Status, ...details: Details) => Partial<Status> = () => ({}),
+    ) =>
+    async (...details: Details) => {
+      calls.push([action, ...details]);
+      const { status } = dashboard;
+      dashboard.status = { ...status, ...change(status, ...details) };
+    };
+  const dashboard: Dashboard = {
+    screen,
+    writes,
+    input,
+    calls,
+    status: first ?? everyday,
+    reads: 0,
+    code: Promise.resolve(0),
+    errors: "",
+    exits: [],
+    type: (text) => input.write(text),
+    resize(columns, rows) {
+      Object.assign(output, { columns, rows });
+      screen.resize(columns, rows);
+      output.emit("resize");
+    },
+    shows: (pattern) => until(String(pattern), () => pattern.test(screen.text()), screen),
+  };
+  dashboard.code = runDashboard({
+    input: input as unknown as ReadStream,
+    output: output as unknown as WriteStream,
+    homeDir: HOME,
+    color: false,
+    async readStatus() {
+      dashboard.reads += 1;
+      return dashboard.status;
+    },
+    openWindow: note("open"),
+    stopProject: note("stopProject", (status, checkout: Checkout) =>
+      withProject(status, { checkout: { ...checkout, run: null }, state: "stopped" }),
+    ),
+    startProject: note("startProject", (status, checkout: Checkout, _: StartCommand) =>
+      withProject(status, {
+        checkout: { ...checkout, run: { pid: 4200, startedAt: Date.now(), background: true } },
+        state: "ready",
+      }),
+    ),
+    async readOutput({ name }) {
+      return `The output of ${name}\n`;
+    },
+    stopProgram: note("stopProgram", ({ ports }, _program: Program, _port: number) => ({
+      ports: ports.map(({ port }) => ({ port, holder: { kind: "proxy" } })),
+    })),
+    moveProject: note(
+      "moveProject",
+      (status, _program: Program, _port: number, checkout: Checkout, _start: StartCommand) => ({
+        ...changing(status, [checkout.name], () => ({
+          checkout: { ...checkout, run: { pid: 4200, startedAt: Date.now(), background: true } },
+          state: "ready",
+        })),
+        ports: status.ports.map(({ port }) => ({ port, holder: { kind: "proxy" } })),
+      }),
+    ),
+    setKeepOn: note("setKeepOn", (status, { name }: Checkout, keepOn: boolean) =>
+      changing(status, [name], ({ keepOn: _, ...checkout }) => ({
+        checkout: { ...checkout, ...(keepOn && { keepOn }) },
+      })),
+    ),
+    setDefault: note("setDefault", (_, defaultName: string | null) => ({ defaultName })),
+    forget: note("forget", ({ projects }, { name }: Checkout) => ({
+      projects: projects.filter(({ checkout }) => checkout.name !== name),
+    })),
+    readScripts: async () => SCRIPTS,
+    saveSetup: note("saveSetup", (status, { name }: Checkout, _: SavedChoice) =>
+      changing(status, [name], (checkout) => ({
+        checkout: { ...checkout, setup: { extras: [CONVEX] } },
+      })),
+    ),
+    resume: note("resume", (status, checkouts: Checkout[]) =>
+      changing({ ...status, resume: [] }, namesOf(checkouts), (checkout) => ({
+        checkout: { ...checkout, run: { pid: 4200, startedAt: Date.now(), background: true } },
+        state: "ready",
+      })),
+    ),
+    stopAll: note("stopAll", (status, checkouts: Checkout[]) =>
+      changing({ ...status, resume: namesOf(checkouts) }, namesOf(checkouts), (checkout) => ({
+        checkout: { ...checkout, run: null, lastRun: LAST_RUN },
+        state: "stopped",
+      })),
+    ),
+    forgetGone: note("forgetGone", ({ projects }, checkouts: Checkout[]) => ({
+      projects: projects.filter(({ checkout }) => !namesOf(checkouts).includes(checkout.name)),
+    })),
+    errors: {
+      write(text) {
+        dashboard.errors += text;
+      },
+    },
+    exit: (code) => dashboard.exits.push(code),
+    ...options,
+  });
+  t.after(async () => {
+    // The terminal goes away, which ends it in every state.
+    input.emit("close");
+    await dashboard.code.catch(() => {});
+  });
+  return dashboard;
+}
+
+/** Waits for a condition; the time limit only decides when a broken test gives up. */
+export async function until(
+  what: string,
+  check: () => boolean,
+  screen?: { text(): string },
+): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Gave up waiting for ${what}\n${screen?.text()}`);
+    await delay(5);
+  }
+}

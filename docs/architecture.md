@@ -1,0 +1,427 @@
+# Architecture
+
+The exact behaviour of each part, and which files it is in. `src/types.ts` and what
+the parts export are the contract between them. If that is wrong or missing something,
+change it there instead of working around it, and look at every part that uses it.
+
+| Part                  | Files                                                                                                 | Tests                         |
+| --------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Registry and commands | `src/registry.ts`, `src/config.ts`, `src/cli.ts`, `src/program.ts`, `src/commands/`, `src/status.ts`  | `test/registry/`, `test/cli/` |
+| Runner and port hook  | `src/runner.ts`, `src/listeners.ts`, `src/stop.ts`, `src/background.ts`, `src/extras.ts`, `src/hook/` | `test/runner/`                |
+| Dashboard             | `src/dashboard.ts`, `src/dashboard/`                                                                  | `test/dashboard/`             |
+| Project window        | `src/window.ts` (and `src/window/` if needed)                                                         | `test/window/`                |
+| Proxy                 | `src/proxy/`                                                                                          | `test/proxy/`                 |
+| Idle servers          | `src/idle.ts`, `src/idle/`                                                                            | `test/idle/`                  |
+| Release               | `README.md`, `CHANGELOG.md`, `package.json`, `.github/`                                               | `test/release/`               |
+| Agent skill           | `skill/`, `src/commands/skill.ts`                                                                     | `test/skill/`                 |
+| All parts together    | everything else in `src/`                                                                             | `test/e2e/`                   |
+
+Each part is tested against small fakes of the others, kept in its own test folder.
+
+## Registry
+
+- One JSON file at `registryFile()`. Folder mode 0700, file 0600, written to a
+  temp file and renamed. Changes hold a lock that survives several processes
+  writing at once and recovers when its holder died.
+- The registry file is the only channel between processes. The proxy reads it;
+  there is no control socket.
+- A checkout is a git top level (a linked worktree is its own), or the folder
+  itself outside git. A folder with its own `portmates.json` wins over both.
+- Name: `name` from the config, else the main repository's folder name; linked
+  worktrees add `-<worktree folder>`. Some tools give every worktree's folder the
+  repository's own name (`~/.codex/worktrees/bug-123/gallery`); then the nearest
+  folder above it with another name is used: `gallery-bug-123`. Made into one valid DNS label. A taken name
+  gets `-2`, `-3`. `portmates` is reserved for the proxy.
+- Private ports: 42000-42999, given out once and kept. Skip any that another
+  checkout holds or that is in use when it is first given out.
+- `portmates.json`, optional:
+  `{ "name": "shop", "apps": { "web": { "port": 3000 }, "admin": { "port": 3001 } } }`.
+  Without it: one app, `web`, port 3000. A config that gains an app keeps the
+  private ports already given out. Public ports are 1024-65535, unique per
+  config, and outside the private range.
+
+## Runner and port hook
+
+- Sets `PORTMATES_PORTS="3000:42000,3001:42001"`, `PORT` to the main private
+  port, and adds `--require <hook>` to any existing `NODE_OPTIONS` (paths with
+  spaces must work).
+- **Listening:** the hook turns every way of calling `listen` on a public port
+  into the private port on 127.0.0.1. A server that asks for its private port
+  directly (through `PORT` or `{3000}`) also ends up on 127.0.0.1, whatever host
+  it names, because that is where windows and the proxy look. Other ports are
+  untouched.
+- **Reported address:** a moved server's `address()` gives the public port it
+  asked for, so the address a dev server prints is one that sign-ins work on. A
+  server that asked for its private port gets the private one.
+- **Connecting:** a connection from the project's own processes to `localhost`,
+  `127.0.0.1` or `::1` on a public or private port goes to the private port on
+  127.0.0.1, so a server
+  calling itself reaches itself. Unix sockets and other hosts are untouched.
+- `{3000}` in the command becomes that private port, for servers that aren't
+  Node (`wrangler dev --port {3000}`).
+- Records the run in the registry, clears it at the end, passes signals on, and
+  leaves no child processes behind. Refuses a second run of the same checkout,
+  and refuses to start when something else already answers on a private port,
+  naming that process. Otherwise the wrong app would look ready.
+- **When the command ends**, in whatever way, what it had started ends too: SIGTERM
+  first, SIGKILL after 2 seconds. A killed command can't do that itself, and its
+  children may have process groups of their own. So the run remembers what is below its
+  commands, by process number and start time: often at first, whenever a port begins to
+  answer, and then every 30 seconds. A daemon that moves away while the command goes on
+  left on purpose, and is forgotten.
+- **After a crash or a kill** (an end with an error that nobody asked for), what had
+  started since the last look ends too. It is found by `PORTMATES_RUN` in its
+  environment, which is different for every run. After a normal stop such a late daemon
+  stays. The CLI removes that variable from its own environment, so that what it starts
+  from inside a project isn't part of that project. Another project that a command
+  started in the background is never ended with it, even while it is below it.
+- **When `portmates run` itself was killed or crashed**, its record stays in the registry
+  and its programs go on (`src/leftovers.ts`). The proxy ends them within seconds, or else
+  the next start does: SIGTERM, then SIGKILL after 2 seconds. Only when the run's process
+  is certainly gone, by number and start time. Only programs with that run's
+  `PORTMATES_RUN` in their environment, or shells between them, since macOS hides theirs.
+  And only what lost its parent and is still in the run's process group
+  (`PORTMATES_GROUP`), or holds the project's private port, with all that is below it: an
+  editor that the project opened has these variables too. What isn't certain stays, and
+  the start then says what holds the port.
+  The project's output says that it happened, or the proxy's log for a run in a terminal.
+- **Messages**, on stderr. In a terminal, `bun --filter` redraws its output in
+  place and wipes as many lines above the cursor as it drew before, ours included.
+  Portmates never moves the cursor or puts a terminal of its own in between, so
+  what matters is said where nothing can wipe it:
+  - Before the command starts: the `open` command, and any public port that
+    another program holds, naming it. Finding that out delays the start by at most
+    3 seconds (usually a fraction of one), and only when something other than the
+    proxy answers there. If its name takes too long, the message goes out without.
+  - While it runs: each named address, once the private port answers and the proxy
+    has the public port. A public port that another program holds after all (the
+    proxy gets 2 seconds). A server that listens on the public port itself, with
+    an explanation of `{3000}`.
+  - After it ended: the warnings from while it ran, once more, only in a terminal.
+    Nothing is repeated when there were none.
+    `run` does the same with its own message that the proxy didn't start.
+
+## Project window
+
+- Chrome, or a browser based on it, with `--user-data-dir` set to `profileDir(name)` (0700) and
+  `--host-resolver-rules` mapping `localhost:<public>` to `127.0.0.1:<private>`
+  for every port of the checkout. Never a remote debugging port.
+- Opening again while it is open adds a tab. If the ports changed since it was
+  launched, say that the browser must be quit with Cmd+Q first (closing the window
+  leaves it running), since it only reads the mapping at launch.
+- Which browser: `PORTMATES_CHROME` (an .app, or a program), else the first one in an
+  Applications folder of Google Chrome, Edge, Brave, Vivaldi, Chromium, Chrome Beta,
+  Dev, Canary and for Testing. One function does this for windows and for `doctor`.
+- A profile only ever opens in the browser that made it. Another one loses its
+  sign-ins for good: measured with Chrome and Chrome for Testing. The app's path is
+  kept in `Portmates Browser` in the profile, and compared by the app's name, so the
+  app may move. A used profile without that file is Google Chrome's. If the browser
+  is gone, or `PORTMATES_CHROME` names another, `open` refuses and says how to go
+  on. A profile that no browser has used yet belongs to none.
+- Arc and Opera are left out: nothing shows that they take both switches on a Mac.
+  Firefox and Safari have no such switches.
+- The browser shows an "unsupported flag" bar in the first tab after each launch. That
+  is accepted: the alternative is a second proxy that must stay up for as
+  long as the window is open.
+
+## Proxy
+
+- Listens on 127.0.0.1 and ::1 only, on each public port of a running checkout.
+  Follows the registry. `proxy.lock` in the home folder makes sure there is one,
+  and holds its pid, ports and build. Exits after a few idle minutes with nothing running.
+  If a port is taken by something else, the other ports still work.
+- `portmates.localhost:<port>/health` identifies it, for `isOurProxy`.
+- **Host:** must be exactly `<name>.localhost:<port>`, `localhost:<port>`,
+  `127.0.0.1:<port>` or `[::1]:<port>`. Anything else gets 421. Rewriting Host
+  bypasses the app's own check, so this one has to hold, for WebSockets too.
+- **Named requests:** Host becomes `localhost:<port>`. `Origin` and `Referer` are
+  translated only when they are this same project's own address. A redirect to
+  `http://localhost:<port>` goes back to the named address. Bodies stream both
+  ways; WebSockets pass through; hop-by-hop headers are dropped.
+- It closes its own unused connections to a project after 10 seconds. A server that
+  never closes them itself would otherwise look used for good.
+- **Learning callbacks:** a redirect, or a JSON reply up to 64 KB, containing a
+  URL with both `state` and a `redirect_uri` on `localhost:<public port>` ties
+  that `state` to the project. In memory only, used once, gone after 10 minutes,
+  at most 1000 kept.
+- **Callback arriving at plain localhost** (`state` plus `code` or `error`):
+  known state, 307 to the project's named address with path and query intact.
+  Unknown state, a page asking which running project it belongs to, even when a
+  default is set. Everything shown is escaped.
+- **Sign-ins started at plain localhost** come back to plain localhost, where their
+  cookies are.
+- **Other requests to plain localhost:** the default project if there is one and
+  it runs, unchanged and without redirects; otherwise the list of projects.
+- The pages send no-store, no-referrer and a strict Content-Security-Policy.
+
+### After an update of Portmates
+
+- When `ensureProxy` finds a proxy of an older build, the new one takes its place.
+  Projects keep running. Opening the dashboard, or a command that needs no proxy, changes
+  nothing.
+- **Build** (`src/proxy/build.ts`): the version, a hash of the program's files, and when the
+  newest of them was written. It is read from the disk each time, because an open
+  dashboard starts whatever is installed by then. Two copies of one build are the same.
+- **Newer** is the later version, as semver orders them. Of the same version, it is the
+  build whose files were written last, which npm and Bun do when they install. No two
+  builds are both newer than each other, so two copies, such as one for each version of
+  Node, never go on replacing each other's proxy. When it can't be told, or the running one
+  is newer, it stays. One without a version or a hash is from before these were kept, so of
+  the same version it is older.
+- **Taking over** (`src/proxy/takeover.ts`): the new process loads and reads the registry
+  first, while the old one still answers. Then it asks the old one to end (SIGTERM, and
+  SIGKILL after 3 seconds), takes the lock and opens the ports. Right before a signal it
+  checks that the pid in `proxy.lock` has that file open, still has the same start time, and
+  that the lock is still held under that pid. When it can't be sure, the old proxy stays.
+- Nothing answers at the projects' addresses in between: usually 10 to 40 ms, more on a busy
+  Mac. Replies under way are cut off, and pages with a live connection connect again.
+- **Sign-ins under way** are forgotten, as they are only in memory. The callback then gets the
+  page that asks which project it belongs to, and choosing goes on with it. One that began at
+  plain localhost has its cookies there, so it has to be started again. Handing them over
+  would take a channel between proxies, or the disk, for something this rare.
+- An older proxy that is kept goes on working. `doctor` mentions it.
+
+## Dashboard, status and stopping
+
+`docs/dashboard.md` has the screens and keys.
+
+- **Status** (`src/status.ts`) reads, never changes anything, and doesn't register
+  a folder. `doctor` and the dashboard share how they decide who holds a port, so
+  they can't disagree.
+  - It runs every 2 seconds while the dashboard is open, so the usual case must be
+    cheap: `lsof` and `ps` are slow (0.4 s of CPU on a busy Mac) and only start for
+    a port where something other than our proxy answers. A second program hidden
+    behind our proxy on the same port is left to `doctor`.
+  - While the same outside program goes on holding a port, its details are kept and
+    only checked again now and then, so that this costs next to nothing too.
+    Stopping always looks afresh.
+  - ready: every private port answers on 127.0.0.1. starting: not yet, in the
+    first 60 seconds. silent: not after that.
+  - A program from outside is named after the project its folder belongs to, as
+    the registry would name it; without one, after its command.
+- **Stopping a project** sends SIGTERM to its `portmates run`, which ends what it
+  started. Never a signal to its children from here. `portmates run` ignores a
+  repeated SIGTERM, so stopping twice doesn't cut its cleaning up short; another
+  Ctrl-C does. If it hasn't ended after 15
+  seconds, that is an error saying what to do.
+- **Stopping a program from outside** sends SIGTERM to that one process, never to
+  its group and never SIGKILL. Right before, it checks that the pid still has the
+  same start time and still listens on that port. Never Portmates itself, its
+  proxy, or a process of a running project. If it hasn't ended after 5 seconds,
+  that is an error giving the `kill -9` command.
+- `portmates stop <name>` stops a project, for scripts. Not running is not an
+  error: it says so and gives 0.
+- After a port was freed, the proxy is started again if a project is running.
+
+## Starting in the background
+
+- `startInBackground` starts `portmates run -- <command>` again, detached, in a
+  session of its own, with stdin closed off. It is an ordinary run in every other
+  way: same registry entry, same stopping, same checks. `PORTMATES_BACKGROUND=1`
+  tells it that it is one; the project itself doesn't get to see that variable.
+- It resolves when the registry holds the new process. If that ends before, the
+  error has the last lines it printed. Starting one that already runs is an error.
+- The environment is that of the program that asks. Variables typed in front of
+  an earlier `portmates run` are not kept, because they often hold secrets.
+- **Output** goes to `outputFile(name)`, folder 0700 and file 0600, at most about
+  2 MB: the oldest part goes first, while the project runs on. It can hold
+  anything the project prints, so it never leaves this Mac, is replaced at the
+  next background start, and goes with `forget`. Nothing else copies it, and
+  error messages quote at most its last 3 lines. A run in a terminal has none.
+- **Shortening the output:** the project writes to the file itself, so what it
+  writes in the instant in which the rest is cut off is lost. A line can lose its
+  beginning or its end there, but pieces of different lines are never joined. The
+  first line of the output can lack its beginning, and then also an extra's name.
+- The file holds marks (`NEW_LINE` in `src/background.ts`), so it is only read
+  through `readOutput`.
+- **What is remembered:** `run` records its command and folder, and the registry
+  keeps them as `lastRun`. A `portmates run` that failed before its command could
+  start, for example because of a typing mistake, doesn't replace a good one.
+  Entries without `lastRun`, or with one that makes no sense, are still valid.
+- **Without an earlier run**, status looks in the project's `package.json`: its
+  `dev` script, else `start`, through the package manager whose lock file is there
+  (`bun`, `pnpm`, `yarn`, else `npm`), as `<manager> run dev`. This is a guess, so
+  the dashboard asks before running it. Never anything from outside the
+  project's own folder. No start when the folder is gone.
+- `portmates start [name]` does the same for scripts, and says which command it
+  runs and how to see the output. Already running is not an error: it says so and
+  gives 0. `portmates output [name]` prints the output. Without a name, both mean
+  the current folder's project.
+
+## Worktrees
+
+- `ensure` records `mainDir` for a linked worktree, also for one that was already
+  registered. Names that were given out never change.
+- **Config:** a worktree without a `portmates.json` of its own uses the one in the
+  same place in the main checkout, because many people don't commit it. Without
+  this a project on port 3005 would get 3000 in its worktrees, and every sign-in
+  there would fail. Only read, never copied.
+- **How to start** (`findStart`), the first of these that there is:
+  1. what the person chose for this checkout (`setup.start`);
+  2. as it was started last (`lastRun`);
+  3. as the main checkout is started, its `setup.start` or else its `lastRun`,
+     with the folder translated into the worktree. A command that names the main
+     checkout's folder is skipped;
+  4. the package.json guess.
+     3 and 4 are guesses: the dashboard asks first.
+- **Extras** come only from this checkout's own `setup`, never from the main one.
+  Reason in docs/plan.md. If the main checkout has some, `setup` and the skill may
+  mention it.
+- **Branch:** read from the worktree's `HEAD` file, without running `git`. Missing
+  when detached.
+- **Gone:** the folder isn't there (ENOENT), as opposed to unreadable. Never
+  forgotten without asking, since the folder may be on a disk that isn't plugged in.
+- Status reads all of this every 2 seconds, for well over a hundred checkouts, so
+  it must stay cheap: a few small files each, and no programs.
+
+## Setup and extras
+
+- `setup` is kept in the registry, not in the project's files: it is one person's
+  choice, and Portmates doesn't write into repositories.
+- What can be chosen is the scripts in the package.json of the checkout's folder
+  (`readScripts` in `src/status.ts`: name and text), started through the package
+  manager as in the guess. A script is one of: the main command, an extra, or
+  neither. Choosing is what a person confirms, so a chosen command isn't a guess.
+- `setSetup` with neither a start nor extras removes the entry.
+- **Only in the background.** `portmates run -- <command>` in a terminal runs
+  exactly that command. `startInBackground` hands the extras to its run in
+  `PORTMATES_EXTRAS`, which the project doesn't get to see.
+- **Running them:** started with the main command, in the checkout's folder, with
+  the port hook, but without `PORT`, which belongs to the main one. Their stdin
+  stays open and empty, as for the main one.
+- **Output:** the main command writes as before. Each whole line of an extra gets
+  `<name> │ ` in front. An extra's lines are never mixed with others. When the main
+  command writes a line in several pieces, whole lines of an extra can come in
+  between, and the rest of its own line then follows on a new one.
+- **Ending:** when the main command ends, for whatever reason, the extras are
+  stopped too, and only then is the run over. An extra that ends doesn't end the
+  project: the output says so, and `run.extras` has its state. One that can't be
+  started at all counts as failed. The run's `failed` is about the main command.
+- Stopping leaves no process behind, extras and what they started included.
+- `run.extras` lists all extras from the moment the run is recorded with `start`.
+
+## Stopping all, and resuming
+
+- Whoever stops a project through Portmates calls `noteStop` first: `"one"`, or
+  `"all"` when everything is stopped together.
+- The runner reports `interrupted` when a signal ended the run that isn't Ctrl-C.
+  At the end of a run the registry sets `lastRun.resume` when `run.stop` is
+  `"all"`, or when it was interrupted and nobody noted a stop. `failed` runs and
+  ones that a person stopped alone don't get it.
+- A run that is still recorded although its process is gone was cut off, by a
+  power cut for example. It counts as interrupted.
+- **What resumes:** those checkouts, last used within 7 days, whose folder is
+  there. Background or not: they all start in the background. Status lists them
+  in `resume` only while nothing runs, which is when somebody comes back.
+  `portmates resume` starts the ones that don't run, at any time.
+- It starts exactly what ran, extras included (`lastRun`), so without asking. One
+  that fails doesn't keep the others from starting. The exit code is then 1.
+- Starting a project in any way takes it off the list.
+
+## For scripts and agents
+
+- `start --wait` resolves when every port answers (`ready`), and prints one line
+  per app: `<name> is ready at http://<name>.localhost:3000`. If it ends first, or
+  after 120 seconds (`--timeout <seconds>`), the exit code is 1 and the message has
+  its last lines of output. A timeout doesn't stop it. When it already runs, it
+  only waits.
+- **Only our proxy leads to it.** That line is printed only for a port that our proxy
+  has: anything else that answers there would be taken for the project. For the others,
+  stderr says who has the port, how to stop that, and that `portmates open <name>` still
+  works. The same when the proxy didn't start; one that has ended is started again. The
+  exit code is then 1, and the project isn't stopped. The proxy gets 10 seconds to open a
+  port that is free, because it tries one that was taken again only after 5.
+- `list --json`: `{ "version": 1, "idleHours": 4, "projects": [ … ] }`, with 0 for never
+  stopping unused projects. Each project has `name`, `state`
+  (as in ProjectState), `dir`, `branch`, `gone`, `worktreeOf` (the main checkout's
+  registered name, or null), `apps` (`app`, `port`, `url`, `privatePort`),
+  `background`, `extras`, `start` (`command` as typed, `guessed`), `elsewhere` (the
+  ports it answers on instead of its own), `keepOn` (never stopped for being unused)
+  and `idleStopped` (its last run was). Values that don't apply are null, never left out. Fields may be added, not changed.
+- `portmates skill` prints `skill/SKILL.md`. `portmates skill install` writes it to
+  where Claude Code and Codex look for a person's skills. It says where, asks
+  first unless `--yes`, and replaces only a file that Portmates wrote.
+
+## A project on another port than expected
+
+- Portmates takes 3000 for granted without a `portmates.json`. When a project
+  listens somewhere else, it says so within about 10 seconds, not after 120.
+- **Runner:** while one of the project's ports doesn't answer, it looks now and then
+  at what its main command's processes listen on. A port counts when it answers "/"
+  with a page, a redirect or a browser login, and is none of the project's public or
+  private ports. Things that aren't the app must not count: a local backend and its
+  dashboard, an API, Vite's WebSocket port, the Node inspector, a port that `wrangler`
+  opens for itself. While another program, or a script of the project that started the
+  server, may still start the app, it waits 90 seconds. When in doubt, nothing is said:
+  a slow start is no wrong port. So a server whose "/" shows no page isn't found.
+- It then says which port that is, and gives the `portmates.json` to add, complete,
+  keeping the name and the other apps of the one that is there. It notes the ports in
+  `run.elsewhere`, and an empty list once every port answers after all.
+- **`start --wait`** ends at once with code 1 and the same explanation. As with a
+  timeout, the project isn't stopped, and the message says how to.
+- The status has the same in parts (`wrongPort`), and the dashboard shows it.
+- Portmates never writes the file itself.
+
+## Started outside Portmates
+
+- The holder of a port has `project` when its folder belongs to a registered project.
+- The dashboard offers to move it with `m`: after asking, it stops that program, with the
+  same checks as always, and starts the project through Portmates. If it can't be stopped,
+  nothing is started. Without a known way to start it, nothing is offered. What would keep
+  the project from being started, missing dependencies, is looked for before the stop.
+- `portmates start` of a project whose own folder also has such a program on its port
+  says so, with the command that stops it. It doesn't stop it.
+
+## Dependencies that aren't installed
+
+- A worktree inside the main checkout without a `node_modules` of its own silently
+  gets the main checkout's packages. So before a start (`missingDependencies`,
+  `src/dependencies.ts`) Portmates looks whether the
+  checkout has a lockfile and dependencies, but no `node_modules` in its top folder.
+  Yarn's Plug'n'Play (`.pnp.cjs`) has none on purpose.
+- **In a linked worktree**, `start`, `resume` and the dashboard refuse, and give the
+  install command for its lockfile, one that leaves the lockfile as it is.
+- **Elsewhere, and for `portmates run`**, it is only a warning: there the project
+  fails by itself, or a person is looking at it.
+- Portmates never installs anything itself. No programs are started to find this out.
+
+## Stopping what nobody uses
+
+- A background run that nobody used for `idleHours` (4 unless changed) is stopped,
+  extras included, as if somebody had stopped it, with `run.stop` "idle". It then has
+  `lastRun.idle`, never `failed` or `resume`, and starts again like any stopped one.
+  Runs in a terminal are never stopped.
+- **Used** means: something outside the project's own processes connects to one of its
+  private ports, or has such a connection open. That covers the proxy, project windows,
+  `curl` and agents' browsers, and an open page with a live connection. Portmates' own
+  checks whether a port answers don't count, or nothing would ever be idle.
+- Starting counts as use. So does output of an extra, since somebody works on what it
+  watches.
+- **Who does what:** the background proxy watches (`watchIdle`), because there is one for
+  all projects. It stops a project with `stopProject(checkout, "idle")`. The runner notes
+  `usedAt` for output of an extra, and says why at the end. The registry is all that they
+  share: a `usedAt` that the proxy didn't write itself counts as use.
+- **How:** every 20 seconds, one look at the kernel's list of TCP connections (`sysctl`).
+  It keeps a closed one for 30 seconds, with the process and the bytes sent, so a single
+  `curl` is seen, whatever the server is written in. A connection on which the client sent
+  nothing is a check. So Portmates never sends anything when it checks a private port.
+- **When it can't tell, it counts as used:** stopping something in use is much worse than
+  leaving something on. The count starts again when the proxy starts, the Mac slept, there
+  was no look for 30 seconds, or one failed or took longer than 10. A project that listens
+  on none of its private ports, or that has `run.elsewhere`, isn't stopped.
+- Requests only ever count as use. No request can cause a stop or bring one closer.
+- Right before stopping, the registry is read again and the connections are looked at once
+  more.
+- Without a proxy nothing is stopped. That a public port is taken doesn't matter.
+- **Since when** a project is unused, the proxy writes to `proxy.lock` (`unused`, by name)
+  once that is an hour, or half of `idleHours` when that is less. The dashboard shows it.
+  Only the proxy's own count is right: a guess from `usedAt` would be too early after the
+  Mac slept. A proxy without `unused` doesn't tell, and one without `version` stops nothing.
+- `lastRun.idleHours` keeps after how long it was stopped, since the setting can change.
+- `run.usedAt` is written every few minutes at most, and only for runs that are watched.
+- It must cost next to nothing: about 0.1% of one core for 30 projects together.
+- `portmates idle` shows the setting; `portmates idle <hours>` changes it and
+  `portmates idle off` ends it, for all; `portmates idle keep [name]` and
+  `portmates idle allow [name]` are for one project. Changes count for running
+  projects too, within a few minutes. `i` in the dashboard is `keep` and `allow`.
+- The output's last line says that and why it was stopped, and how to start it again.

@@ -1,0 +1,99 @@
+# What Portmates is for
+
+The goal, how Portmates decides, and what it leaves out on purpose. The exact behaviour is in
+[architecture.md](architecture.md), and the README says how to use it.
+
+## Goal
+
+Run any number of projects and git worktrees at once. Each keeps believing it is at its usual
+address, such as `http://localhost:3000`, and nothing changes in the consoles of sign-in
+providers, in `SITE_URL`, in storage rules or in the app's code.
+
+It is for people who work on several web projects, or on several worktrees of one, and for the
+coding agents that work beside them.
+
+## Two ways to reach a project
+
+**Project window (main way).** `portmates open shop` opens a browser with a profile of its own, in
+which `localhost:3000` _is_ shop. Sign-ins, uploads, passkeys and hardcoded URLs need no
+special handling, and no proxy is involved.
+
+**Named address (light way).** `http://shop.localhost:3000` works in Chrome and browsers based on
+it, in `curl` and in agents' browsers. The proxy routes by name and sends each OAuth callback to
+the project that started that sign-in. The browser's origin differs here, so passkeys, and uploads
+to storage that allows only `http://localhost:3000`, don't work. That is expected.
+
+## How it decides
+
+1. **The project stays as it is.** Portmates never writes into a project's folder. When a
+   `portmates.json` is needed, it shows the file, and a person adds it. What somebody chose for
+   themselves is kept outside, in Portmates' own folder.
+2. **It asks before it guesses.** A command that ran here before starts at once. One that comes
+   from `package.json`, or from the main checkout, is a guess, so the dashboard asks first.
+3. **Ready means reachable.** `start --wait` prints an address only when it leads to this
+   project. Otherwise a person or an agent would test the wrong app and not notice.
+4. **It ends only what it knows.** Portmates stops what it started. A program from outside is
+   only stopped after a question, one process at a time, after checking that it is still the
+   same one, and never by force.
+5. **When it can't tell whether something is in use, it is in use.** Stopping what somebody
+   needs is much worse than leaving something on.
+6. **Nothing shared changes by itself.** See the next section.
+7. **It keeps little and sends nothing.** No query strings, cookies, codes, tokens or bodies are
+   logged or stored. The one exception is what a project in the background prints, which
+   stays on this Mac.
+8. **It has no dependencies.** It sits between people and their sign-ins, so what runs should be
+   short enough to read: Node's own library and this repository.
+
+## Worktrees and extras
+
+A worktree has an address of its own, and takes over the ports and the start command of its
+main checkout.
+
+**An extra never starts in a worktree by itself.** An extra is a second command that starts with
+the project, such as `convex dev`. That one pushes the functions of the folder it runs in to the
+backend that the folder is set up for. Two worktrees with the same `.env.local` would
+overwrite each other's. So a worktree takes over the main checkout's start command, never its
+extras.
+
+Portmates separates addresses, not data. [backends.md](backends.md) shows how a project can give
+each worktree a backend of its own. Portmates knows nothing about particular backends, so that
+any of them works.
+
+## Known limits
+
+- A project started in the background has no terminal: it can't ask questions, and it gets the
+  environment of the terminal that `portmates` runs in.
+- With `portmates use`, plain `localhost:3000` in an ordinary browser is shared: each project
+  that takes it sees the cookies, storage and service workers that earlier ones left there.
+  Project windows and named addresses keep them apart.
+- Private ports can be reached directly by anything on this Mac, as any dev server can. The
+  app's own Host and Origin checks apply there.
+- Code that isn't Node can't be redirected. A Cloudflare Worker that calls its own
+  `http://localhost:3000` during development reaches the proxy, so it gets the project list,
+  or the default project if `portmates use` set one.
+- A provider's address must be the one the app is set up for. If a project's `SITE_URL` names
+  another port than its dev command, `portmates.json` and the command have to use the
+  `SITE_URL` one.
+
+## Left out on purpose
+
+- **HTTPS.** The point is to keep the `http://localhost:3000` that projects and sign-in
+  providers are set up for. Another scheme would be another address, and would need a
+  certificate that this Mac trusts.
+- **Sign in with Apple**, for the same reason: Apple
+  [doesn't accept localhost](https://developer.apple.com/forums/thread/758513) as an address
+  to return to, with or without Portmates.
+- **Access from other devices.** Everything listens on this Mac only. Dev servers aren't made
+  to be reached by others, and the proxy rewrites the header that many of them check to
+  protect themselves.
+- **Project windows in Safari and Firefox.** The window relies on a switch that leads one address
+  to another port, which only Chrome and browsers based on it have.
+- **Windows and Linux.** They aren't supported now. Portmates uses macOS itself in several
+  places: to find who holds a port, to see whether a project is used, to lock its files and to
+  open the browser.
+- **A graphical app.** The dashboard is in the terminal, where dev servers are started anyway.
+- **Starting by itself after a restart of the Mac.** `portmates resume`, or one key in the
+  dashboard, starts what ran. Nothing is installed that runs all the time.
+- **Installing packages.** Portmates says which command installs what is missing. Running a
+  project's install scripts is somebody's decision.
+- **Telemetry and accounts.** There is nothing to send, and nobody to send it to.

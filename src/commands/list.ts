@@ -1,0 +1,122 @@
+import { wasIdle } from "../registry.ts";
+import { readProjects } from "../status.ts";
+import { type Checkout, IDLE_HOURS, type ProjectState } from "../types.ts";
+import { address, asTyped, type Context, printable } from "./context.ts";
+
+export async function list(context: Context, json: boolean): Promise<number> {
+  if (json) {
+    context.out(JSON.stringify(await forScripts(context), null, 2));
+    return 0;
+  }
+  const { checkouts, defaultName } = await context.registry.read();
+  const sorted = checkouts.toSorted((a, b) => (a.name < b.name ? -1 : 1));
+  const running = sorted.filter((checkout) => context.isRunning(checkout));
+  const stopped = sorted.filter((checkout) => !running.includes(checkout));
+  if (context.columns === null) {
+    for (const checkout of running) context.out(row(checkout, "running"));
+    for (const checkout of stopped) context.out(row(checkout, "stopped"));
+    return 0;
+  }
+
+  const { out } = context;
+  const bold = (text: string) => (context.color ? `\x1b[1m${text}\x1b[22m` : text);
+  const dim = (text: string) => (context.color ? `\x1b[2m${text}\x1b[22m` : text);
+
+  if (running.length === 0) {
+    out("No project is running. Start one with `portmates run -- <command>` in its folder.");
+  }
+  for (const [i, checkout] of running.entries()) {
+    if (i > 0) out("");
+    out(bold(checkout.name) + (checkout.name === defaultName ? dim("  plain localhost") : ""));
+    for (const { app, publicPort } of checkout.ports) {
+      const label = checkout.ports.length > 1 ? dim(`  ${app}`) : "";
+      out(`  ${address(checkout, publicPort)}${label}`);
+    }
+    out(dim(`  ${shortPath(checkout.dir, context.homeDir, context.columns - 2)}`));
+  }
+  if (stopped.length > 0) {
+    out("");
+    out(dim("Not running:"));
+    for (const line of wrap(
+      stopped.map((checkout) => checkout.name),
+      context.columns - 2,
+    )) {
+      out(`  ${line}`);
+    }
+  }
+  return 0;
+}
+
+/** docs/architecture.md promises this shape: fields may be added, but not changed. */
+async function forScripts(context: Context) {
+  const [{ projects }, { idleHours = IDLE_HOURS }] = await Promise.all([
+    readProjects(context),
+    context.registry.read(),
+  ]);
+  const nameOf = new Map(projects.map(({ checkout }) => [checkout.dir, checkout.name]));
+  return {
+    version: 1,
+    // 0: unused projects aren't stopped.
+    idleHours,
+    projects: projects.map(({ checkout, state, branch, gone, start }) => ({
+      name: checkout.name,
+      state,
+      dir: checkout.dir,
+      branch: branch ?? null,
+      gone: gone === true,
+      worktreeOf: (checkout.mainDir !== undefined && nameOf.get(checkout.mainDir)) || null,
+      apps: checkout.ports.map(({ app, publicPort, privatePort }) => ({
+        app,
+        port: publicPort,
+        url: address(checkout, publicPort),
+        privatePort,
+      })),
+      // About the run that is going on, so null for one that doesn't run.
+      background: isUp(state) ? checkout.run?.background === true : null,
+      extras: isUp(state) ? (checkout.run?.extras ?? []) : null,
+      // It answers on these instead of its own ports, so its portmates.json may be wrong.
+      elsewhere: isUp(state) ? (checkout.run?.elsewhere ?? []) : null,
+      keepOn: checkout.keepOn === true,
+      // About the last run, so null for one that runs.
+      idleStopped: isUp(state) ? null : wasIdle(checkout),
+      // About the next one, so null for one that runs.
+      start: start
+        ? {
+            command: asTyped(start.command),
+            guessed: start.guessed,
+            extras: (start.extras ?? []).map(({ name }) => name),
+          }
+        : null,
+    })),
+  };
+}
+
+const isUp = (state: ProjectState): boolean => state !== "stopped" && state !== "failed";
+
+/** For scripts: name, state, addresses and folder, separated by tabs. */
+const row = (checkout: Checkout, state: string): string =>
+  [
+    checkout.name,
+    state,
+    checkout.ports.map((mapping) => address(checkout, mapping.publicPort)).join(" "),
+    printable(checkout.dir),
+  ].join("\t");
+
+/** Keeps the end of a path that is too long, since worktrees differ there. */
+function shortPath(dir: string, homeDir: string, width: number): string {
+  const path = printable(dir.startsWith(`${homeDir}/`) ? `~${dir.slice(homeDir.length)}` : dir);
+  return path.length <= width ? path : `…${path.slice(path.length - Math.max(width - 1, 1))}`;
+}
+
+function wrap(words: string[], width: number): string[] {
+  const lines: string[] = [];
+  for (const word of words) {
+    const last = lines.at(-1);
+    if (last !== undefined && last.length + 2 + word.length <= width) {
+      lines[lines.length - 1] = `${last}, ${word}`;
+    } else {
+      lines.push(word);
+    }
+  }
+  return lines;
+}

@@ -1,0 +1,251 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { exists, findProject } from "../config.ts";
+import { type MissingDependencies, missingDependencies } from "../dependencies.ts";
+import { explainElsewhere } from "../elsewhere.ts";
+import { startOf } from "../registry.ts";
+import { findOutside, findStart, silentApps } from "../status.ts";
+import { type Checkout, PortmatesError, type StartCommand } from "../types.ts";
+import {
+  asTyped,
+  type Context,
+  errorText,
+  findByName,
+  joined,
+  lastLines,
+  printable,
+  proxyWarning,
+  withExtras,
+} from "./context.ts";
+import { sayWhere } from "./reach.ts";
+
+/** How often to look whether a project answers. */
+const LOOK_EVERY_MS = 100;
+
+export interface StartOptions {
+  /** How many seconds it may take to answer, or null not to wait. */
+  wait: number | null;
+  /** What to start this time, or null for what Portmates knows. */
+  command: string[] | null;
+}
+
+export async function start(
+  context: Context,
+  name: string | undefined,
+  { wait, command }: StartOptions,
+): Promise<number> {
+  const { registry, out, err } = context;
+  const known = await findKnown(context, name);
+  if (known && context.isRunning(known)) {
+    const outside = lookOutside(context, known);
+    out(
+      command
+        ? `${known.name} is already running, so the command you gave was not used. ` +
+            `To use it, run \`portmates stop ${known.name}\` first.`
+        : `${known.name} is already running.`,
+    );
+    for (const message of await outside) err(message);
+    if (wait !== null) await untilReady(context, known.name, wait);
+    return 0;
+  }
+  // Looked up before a new folder is registered, so that one without a command never is.
+  const project = known ?? (await findProject(context.cwd));
+  const { dir } = project;
+  if (known && !(await exists(dir))) {
+    throw new PortmatesError(
+      `${known.name} can't be started, because its folder is gone: ${printable(dir)}`,
+    );
+  }
+  const { checkouts } = await registry.read();
+  const usual = await findStart(known ?? { dir }, checkouts);
+  const given =
+    command &&
+    startOf({
+      command,
+      cwd: name === undefined ? context.cwd : dir,
+      extras: known?.setup?.extras ?? [],
+    });
+  const found = given ?? usual;
+  if (!found) {
+    const port = ("ports" in project ? project.ports : project.apps)[0]?.publicPort;
+    const words = name === undefined ? "start" : `start ${known?.name}`;
+    throw new PortmatesError(
+      `Portmates doesn't know how to start ${known?.name ?? "this project"}: no earlier run is ` +
+        "known, and its folder has no package.json with a dev or start script. " +
+        `Give it the command once: portmates ${words} -- <command>\n` +
+        "If its server isn't a Node program, write its usual port in braces where the command " +
+        `takes it, for example: portmates ${words} -- wrangler dev --port {${port}}`,
+    );
+  }
+  // Before a new folder is registered, too.
+  await refuseWithoutDependencies(project);
+  const checkout = known ?? (await registry.ensure(context.cwd));
+  const warning = await dependenciesWarning(checkout);
+  if (warning !== null) err(warning);
+
+  if (!given && usual?.guessed) {
+    const source = usual.from === "main" ? "how its main checkout is started" : "its package.json";
+    out(
+      `There is no earlier run of ${checkout.name} to repeat, so this is a guess from ` +
+        `${source}: ${asTyped(usual.command)}`,
+    );
+  }
+  // This takes a moment, so it doesn't hold up the start. What it finds can explain a failed one.
+  const outside = lookOutside(context, checkout);
+  let proxyFailure: string | null;
+  try {
+    proxyFailure = await startWithProxy(context, checkout, found);
+  } finally {
+    for (const message of await outside) err(message);
+  }
+  const place = found.cwd === checkout.dir ? "" : `, in ${printable(found.cwd)}`;
+  out(
+    `Started ${checkout.name} in the background with: ${withExtras(found)}${place}\n` +
+      `See what it prints with \`portmates output ${checkout.name}\`, ` +
+      `and stop it with \`portmates stop ${checkout.name}\`.`,
+  );
+  if (given && usual?.from === "setup" && asTyped(usual.command) !== asTyped(given.command)) {
+    out(
+      `Without a command, \`portmates start ${checkout.name}\` still uses the one chosen in ` +
+        `\`portmates setup\`: ${asTyped(usual.command)}`,
+    );
+  }
+  if (wait !== null) await untilReady(context, checkout.name, wait, true, proxyFailure);
+  else if (proxyFailure !== null) err(proxyWarning(checkout, proxyFailure));
+  return 0;
+}
+
+type Named = Pick<Checkout, "name" | "dir">;
+
+const installing = ({ dir, install }: MissingDependencies): string =>
+  `${asTyped(["cd", dir])} && ${asTyped(install)}`;
+
+/** What to say when a project's dependencies aren't installed, or null when they are. */
+export async function dependenciesWarning({ name, dir }: Named): Promise<string | null> {
+  const missing = await missingDependencies({ dir });
+  if (!missing) return null;
+  const effect = missing.worktree
+    ? "it can silently use the main checkout's, which may be other versions"
+    : "it may not work";
+  return `The dependencies of ${name} aren't installed, so ${effect}. Install them with:\n${installing(missing)}`;
+}
+
+/**
+ * What keeps a worktree from being started: its dependencies aren't installed. Null when
+ * nothing does. Elsewhere the project fails by itself.
+ */
+export async function findRefusal({
+  dir,
+}: Pick<Named, "dir">): Promise<MissingDependencies | null> {
+  const missing = await missingDependencies({ dir });
+  return missing?.worktree ? missing : null;
+}
+
+/** Refuses to start a worktree without its dependencies. */
+export async function refuseWithoutDependencies({ name, dir }: Named): Promise<void> {
+  const missing = await findRefusal({ dir });
+  if (!missing) return;
+  throw new PortmatesError(
+    `${name} wasn't started, because its dependencies aren't installed. A worktree needs its ` +
+      "own: without them it can silently use the main checkout's, which may be other versions. " +
+      `Install them, then start it again:\n${installing(missing)}`,
+  );
+}
+
+/** What to say about programs in the project's folder that Portmates didn't start. */
+async function lookOutside(context: Context, { name, dir, ports }: Checkout): Promise<string[]> {
+  const now = Date.now();
+  try {
+    const running = (await context.registry.read()).checkouts.filter(context.isRunning);
+    const publicPorts = ports.map(({ publicPort }) => publicPort);
+    const found = await findOutside(dir, publicPorts, running, context);
+    // Never what is only starting now. When a program began is known to the second.
+    const earlier = found.filter(({ program }) => program.startedAt + 1000 <= now);
+    return earlier.map(({ program: { command, pid }, ports }) => {
+      const those = joined(ports.map(String));
+      return (
+        `${name} also runs outside Portmates: ${printable(command)} (process ${pid}), started ` +
+        `in its folder, has port ${those}. So its address there may not work, or show that one ` +
+        `instead. Stop it with: kill ${pid}`
+      );
+    });
+  } catch {
+    return []; // It is only a hint.
+  }
+}
+
+/**
+ * Waits until every app answers, and says where. Throws when it ended, took too long,
+ * answers on another port than it should, or when its address doesn't lead to it.
+ * `background`: whether it is known to be a run in the background.
+ */
+async function untilReady(
+  context: Context,
+  name: string,
+  seconds: number,
+  background = false,
+  proxyFailure: string | null = null,
+): Promise<void> {
+  const deadline = performance.now() + seconds * 1000;
+  let checkout: Checkout;
+  for (;;) {
+    // Each time anew: it may have ended, and a start can change its ports.
+    checkout = findByName(await context.registry.read(), name);
+    if (!context.isRunning(checkout)) {
+      // What is kept after a run in a terminal is from an earlier one.
+      const output = background ? await said(context, name) : "";
+      throw new PortmatesError(`${name} ended before it was ready.${output}`);
+    }
+    background = checkout.run?.background === true;
+    const silent = await silentApps(checkout);
+    if (silent.length === 0) break;
+    const elsewhere = checkout.run?.elsewhere ?? [];
+    if (elsewhere.length > 0) {
+      throw new PortmatesError(
+        `${await explainElsewhere(checkout, silent, elsewhere)}\n` +
+          `${name} was not stopped. With that file in place, run \`portmates stop ${name}\` and ` +
+          "start it again.",
+      );
+    }
+    if (performance.now() > deadline) {
+      const output = background ? await said(context, name) : "";
+      throw new PortmatesError(
+        `${name} still doesn't answer on every port after ${seconds} seconds. ` +
+          `It was not stopped.${output}`,
+      );
+    }
+    await sleep(LOOK_EVERY_MS);
+  }
+
+  await sayWhere(context, checkout, proxyFailure);
+}
+
+/** The end of what it printed, to go after a message. */
+async function said(context: Context, name: string): Promise<string> {
+  const lines = lastLines(await context.readOutput(name));
+  return lines && `\nThe last it printed:\n${lines}`;
+}
+
+/**
+ * Starts a project, and the proxy beside it. Prints nothing. Throws when the
+ * project didn't start; gives the reason when only the proxy didn't, or null.
+ */
+export async function startWithProxy(
+  context: Context,
+  checkout: Checkout,
+  start: StartCommand,
+): Promise<string | null> {
+  const proxy = context.ensureProxy().then(() => null, errorText);
+  await context.startInBackground(checkout, startOf(start));
+  return proxy;
+}
+
+/** The project with this name, or else the current folder's, if that one is registered. */
+export async function findKnown(
+  context: Context,
+  name: string | undefined,
+): Promise<Checkout | undefined> {
+  const state = await context.registry.read();
+  if (name !== undefined) return findByName(state, name);
+  const { dir } = await findProject(context.cwd);
+  return state.checkouts.find((checkout) => checkout.dir === dir);
+}

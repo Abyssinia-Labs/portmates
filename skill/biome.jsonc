@@ -1,0 +1,6 @@
+{
+  // Biome takes the front matter of SKILL.md for a line and a heading, and would break it.
+  "root": false,
+  "extends": "//",
+  "formatter": { "enabled": false }
+}

@@ -1,0 +1,349 @@
+# Portmates
+
+**Run all your web projects at once, each on `localhost:3000`, with sign-ins that still work.**
+
+```sh
+cd ~/code/shop && portmates start --wait -- npm run dev
+cd ~/code/blog && portmates start --wait -- npm run dev
+```
+
+```text
+shop is ready at http://shop.localhost:3000
+blog is ready at http://blog.localhost:3000
+```
+
+Most web projects expect to be at `http://localhost:3000`, and only one program can have that
+port. So you run one project at a time, or you move the others to 3001 and 3002. Then sign-ins
+break, because Google, GitHub and your auth library only accept the address you registered
+with them.
+
+With Portmates, each project keeps believing it is at its usual address. You change no callback
+addresses, no `SITE_URL` and no code.
+
+It is a command line tool for macOS, for people who
+
+- work on several web projects, or on several git worktrees of one
+- let coding agents work in worktrees, each with a dev server of its own
+- are tired of "port 3000 is already in use"
+
+To try it: [install it](#install), then start [the first project](#the-first-project). To get rid
+of it again: [uninstall](#uninstall). It changes nothing in your projects.
+
+## Install
+
+You need:
+
+- a Mac
+- Node 22.18 or newer. The tests have passed on Node 22.18, 24 and 26. Your projects may
+  use another version: the part that runs inside them works in Node 18 and newer
+- Any package manager for your projects. Tried with Bun, npm, pnpm 10 and 12, Yarn 1, and Yarn 4
+  with and without `node_modules`
+- Google Chrome, or a browser based on it such as Microsoft Edge or Brave, for project
+  windows. Everything else works without one
+
+```sh
+npm install -g portmates
+```
+
+With nvm, a global package belongs to one version of Node. After you switch to another,
+install Portmates there too.
+
+To update, run `npm install -g portmates@latest`. Projects that run keep running. The next one
+you start also puts the new version's proxy in place of the old one, and named addresses are
+gone for a moment. If you were just signing in somewhere, Portmates may ask which project that
+was for, or you may have to start the sign-in again.
+
+## The first project
+
+```sh
+cd ~/code/shop
+portmates start --wait -- npm run dev
+portmates open
+```
+
+The second line starts your usual dev command in the background and says where the project
+is:
+
+```text
+shop is ready at http://shop.localhost:3000
+```
+
+The third opens a browser window in which `http://localhost:3000` is this project. Do the
+same in the next project's folder, and both run.
+
+Portmates remembers the command, so from then on `portmates start` is enough. If you
+rather have the project in your terminal, with Ctrl-C to stop it, use
+`portmates run -- npm run dev`.
+
+`portmates` without a command opens a dashboard with all projects, where you can start,
+open and stop them with one key each. The keys that work are at the bottom.
+
+**If your project isn't on port 3000**, tell Portmates before the first start. See
+[portmates.json](#portmatesjson).
+
+**If its server isn't a Node program**, it can't be moved by itself. If it reads the `PORT`
+variable, that is enough. Otherwise write its usual port in braces where the command takes
+it, and Portmates fills in the real one:
+
+```sh
+portmates start --wait -- wrangler dev --port {3000}
+```
+
+## Sign-ins, and the two ways to reach a project
+
+|                                                      | Project window                  | Named address                                     |
+| ---------------------------------------------------- | ------------------------------- | ------------------------------------------------- |
+| How                                                  | `portmates open shop`           | `http://shop.localhost:3000`                      |
+| What the page sees as its address                    | `http://localhost:3000`         | `http://shop.localhost:3000`                      |
+| OAuth sign-in                                        | works                           | works                                             |
+| Passkeys                                             | work                            | don't work                                        |
+| Uploads to storage that only allows `localhost:3000` | work                            | don't work                                        |
+| Browser                                              | a window of its own             | your usual one, if it is Chrome or based on it    |
+| Good for                                             | working on a project for longer | a quick look, `curl`, and coding agents' browsers |
+
+**A project window** is a browser with a profile of its own for each project. Sign-ins and
+cookies of different projects never mix, and you stay signed in. It has none of your usual
+extensions or passwords. The browser shows a bar about an "unsupported command-line flag" in the
+first tab. That flag is what leads `localhost:3000` to this project, and nothing is wrong.
+
+Portmates takes Google Chrome if you have it, else Edge, Brave, Vivaldi, Chromium or an early
+version of Chrome. Only Google Chrome and Chrome for Testing have been tried so far. The others
+are built on the same code. To choose one yourself, set `PORTMATES_CHROME` to its `.app`, for
+example `/Applications/Brave Browser.app`. A project stays with the browser that first opened its
+window, since another one would lose its sign-ins. `portmates forget` ends that.
+
+**At a named address**, Portmates' proxy passes requests on to the project. The sign-in
+provider sends you back to plain `localhost:3000`, and the proxy knows which project
+started that sign-in and brings you there. If it didn't see the sign-in start, it asks you
+which project it was for.
+
+**Plain `localhost:3000`** in your usual browser shows the list of running projects. For
+tools that can't use another address, `portmates use shop` sends it to one project. Projects
+that take turns there see each other's cookies.
+
+## Worktrees
+
+Start a git worktree like any other project, in its folder. It gets a name and an address of
+its own, made from the repository's name and the worktree's folder: `shop-fix-login`.
+
+- It uses the `portmates.json` of the main checkout if it has none itself.
+- It starts with the main checkout's command until you give it another one. The dashboard
+  asks before it does that the first time.
+- It has an address of its own, but not a database of its own. Worktrees of one project usually
+  share a dev backend. [A backend for each worktree](docs/backends.md) shows how to change that.
+- Install its dependencies first. Portmates refuses to start a worktree that has none, and
+  gives you the command. Otherwise a worktree inside the main checkout would use the main
+  checkout's packages without saying so.
+- Read what the dev command does before you start it. Something like `convex dev && vite`
+  uploads the worktree's code to the backend in its `.env.local`, which may be the one your
+  main checkout uses.
+
+## Coding agents
+
+```sh
+portmates skill install
+```
+
+This tells Claude Code and Codex to start dev servers through Portmates, instead of taking
+port 3000 or picking another one. It shows which files it writes and asks first:
+`~/.claude/skills/portmates-dev-server/SKILL.md` and
+`~/.agents/skills/portmates-dev-server/SKILL.md`, each only if you use that tool. For other
+tools, `portmates skill` prints the same text.
+
+`portmates start --wait` and `portmates list --json` are made for scripts and agents.
+
+## portmates.json
+
+You only need this file if your project isn't on port 3000, has several servers, or should
+have another name than its folder. Put it in the project's top folder:
+
+```json
+{
+  "name": "shop",
+  "apps": {
+    "web": { "port": 3000 },
+    "admin": { "port": 3001 }
+  }
+}
+```
+
+- `name` becomes the address, `http://shop.localhost:3000`. Without it, that is the folder's
+  name.
+- `apps` lists the ports that the start command opens, the main one first. Without it, that
+  is one app, `web`, on port 3000. Use the port that your sign-in callback names.
+
+You don't have to commit it.
+
+If a project answers on another port than Portmates expects, it says so and shows the file to
+add. It never writes the file itself.
+
+## Choosing what starts
+
+Some projects need a second command beside the dev server. Choose both by the names of their
+scripts in `package.json`:
+
+```sh
+portmates setup shop --start dev --with dev:convex
+```
+
+They start and stop together, and share one output. `portmates setup shop` shows what is
+chosen, and `--none` takes it back.
+
+This counts for starts in the background. `portmates run` runs exactly the command you give
+it. A choice is only for that folder and never carries over to worktrees, because two
+folders that push to the same backend overwrite each other's work.
+
+## Commands
+
+Without a name, commands with `[name]` mean the project of the current folder.
+`portmates <command> --help` says more about each.
+
+| Command                        | What it does                                                      |
+| ------------------------------ | ----------------------------------------------------------------- |
+| `portmates`                    | Opens the dashboard                                               |
+| `portmates run -- <command>`   | Starts this folder's project in the terminal                      |
+| `portmates start [name]`       | Starts a project in the background, as it was started last        |
+| `portmates start --wait`       | Also waits until it answers, and says where                       |
+| `portmates start -- <command>` | Starts it with this command, and remembers it                     |
+| `portmates setup [name]`       | Shows or chooses what starts for a project                        |
+| `portmates output [name]`      | Shows what a project in the background prints                     |
+| `portmates stop [name]`        | Stops a project and everything it started                         |
+| `portmates stop --all`         | Stops every project                                               |
+| `portmates resume`             | Starts again what ran before `stop --all` or a restart of the Mac |
+| `portmates open [name]`        | Opens the project's own browser window                            |
+| `portmates idle [hours]`       | Shows or chooses when unused projects are stopped. `off`: never   |
+| `portmates idle keep [name]`   | Never stops this project for that. `allow` undoes it              |
+| `portmates list`               | Shows the projects and their addresses. `--json` for scripts      |
+| `portmates use <name>`         | Sends plain `localhost` to a project                              |
+| `portmates use --none`         | Stops doing that                                                  |
+| `portmates doctor`             | Looks for port conflicts and other problems, and changes nothing  |
+| `portmates skill`              | Prints the instructions for coding agents                         |
+| `portmates skill install`      | Installs them for Claude Code and Codex                           |
+| `portmates forget <name>`      | Removes a project's record, kept output and browser profile       |
+| `portmates forget --gone`      | Does that for every project whose folder is gone                  |
+
+A project in the background that nobody used for 4 hours is stopped. Using it means that
+something connects to it, or stays connected, as an open page with live reload does. It starts
+again like any other. Projects in a terminal are never stopped. After an hour without use, the
+dashboard says when a project will stop, and `i` keeps it on.
+
+## When something doesn't work
+
+- **"Port 3000 is in use"**: another program was started without Portmates. Projects still
+  run, and their windows work, but named addresses on that port lead to the other program.
+  `portmates doctor` names it. Stop it, or start it through Portmates: when it is one
+  of your projects, `m` in the dashboard does both. The addresses work a few seconds later.
+- **A project doesn't become ready**: `portmates output` shows what it printed. If its
+  server is on another port than 3000, it needs a [portmates.json](#portmatesjson), and
+  Portmates shows you which one.
+- **A project stopped by itself**: nobody had used it for a while. The last line of
+  `portmates output` says so. Start it again. In the dashboard, `i` keeps it on from
+  then on. See also `portmates idle`.
+- **Portmates itself was killed**, by `kill -9` for example: what the project had left running
+  is ended within seconds, or at its next start. `portmates output` says so.
+- **A project window still uses old ports**: quit that browser with Cmd+Q and open it again.
+  Closing the window isn't enough.
+
+## What it can't do
+
+- It only runs on macOS.
+- Project windows need Chrome or a browser based on it. Firefox and Safari can't do what they need.
+- There is no HTTPS, and no access from other devices such as your phone. Sign in with Apple
+  doesn't work, because Apple doesn't accept `localhost`.
+- Passkeys, and uploads to storage that only allows `localhost:3000`, don't work at named
+  addresses. Use the project window.
+- It separates addresses, not data. Two worktrees with the same backend see and change the same
+  data.
+- Only the ports in `portmates.json` are moved, or 3000 without one. If two projects both insist
+  on another port, a debugger's for example, they still get in each other's way.
+- Servers that aren't Node programs have to take their port from `PORT` or from the command.
+- Code that isn't Node and calls its own `http://localhost:3000`, such as a Cloudflare Worker
+  during development, doesn't reach itself there.
+- Each folder runs once. For a second copy of a project, use a git worktree.
+- A project in the background can't ask you questions. Start it with `portmates run` then.
+- Nothing starts by itself after a restart of the Mac. `portmates resume` starts what ran.
+- It is young: until version 1.0, commands and files may still change. The
+  [changelog](CHANGELOG.md) says what did.
+
+[What Portmates is for](docs/plan.md#left-out-on-purpose) says which of these are on purpose, and why.
+
+## Privacy and security
+
+**Nothing leaves your Mac.** Portmates has no telemetry, no update check and no account, and
+only ever connects to this Mac itself. It has no dependencies: what runs is Node's own library and
+the code in this repository. Project windows are your ordinary browser, which talks to its
+maker as it always does.
+
+**What it stores**, all in `~/.portmates`, which only your user can open:
+
+| What            | Holds                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `registry.json` | Each project's name, folder, ports, and the command it was started with, exactly as you typed it   |
+| `profiles/`     | The browser profile of each project window, with its cookies and sign-ins                          |
+| `output/`       | Everything that projects in the background print, about 2 MB of each at most, until the next start |
+| `proxy.log`     | When the proxy and projects started and stopped, and errors. Nothing of what was in a request      |
+
+Two more files there, `registry.json.lock` and `proxy.lock`, keep processes out of each
+other's way.
+
+Don't type secrets into the start command, since that is kept. Variables you set in front of it
+aren't.
+
+**What Portmates itself never stores or logs:** the pages you open, query strings, cookies,
+sign-in codes, tokens, and what requests and replies contain. To bring a sign-in back to the
+right project, the proxy keeps a hash of its `state` value in memory, for 10 minutes at most.
+
+**What it does to your projects:** it sets `PORT` and `PORTMATES_PORTS`, and adds a small file to
+`NODE_OPTIONS` that every Node process of the project loads. That file moves servers from
+the usual port to a private one, between 42000 and 42999, and leads the project's own calls to
+its usual port there too. It does nothing else, and Portmates never changes your project's
+files.
+
+**Who can reach your projects:** the proxy, and the Node servers it moved, only listen on this
+Mac, even if a server asks for every network interface. For other servers, `portmates doctor`
+tells you when one is open to other devices. The proxy only answers to addresses that end in
+`localhost` and to this Mac's own `127.0.0.1` and `[::1]`, so that a website can't reach your
+projects through a name of its own. Any program on this Mac can reach them, as with any dev server.
+
+## Uninstall
+
+1. Stop all projects first, because running ones use Portmates' files:
+
+   ```sh
+   portmates stop --all
+   ```
+
+2. Quit every project window with Cmd+Q.
+3. Remove the program:
+
+   ```sh
+   npm uninstall -g portmates
+   ```
+
+4. Remove what it stored. This also deletes the sign-ins in your project windows:
+
+   ```sh
+   rm -rf ~/.portmates
+   ```
+
+5. If you installed the skill, remove it from both places:
+
+   ```sh
+   rm -rf ~/.claude/skills/portmates-dev-server ~/.agents/skills/portmates-dev-server
+   ```
+
+The proxy ends by itself about three minutes after the last project. A `portmates.json` in your
+projects is the only other thing left, and it is yours: delete it if you don't need it.
+
+## Help, and working on Portmates
+
+- **Something doesn't work:** open an issue with what `portmates doctor` prints. Look through it
+  first, and never paste tokens or keys. [CONTRIBUTING.md](CONTRIBUTING.md) says what helps.
+- **A security problem:** please report it [privately](SECURITY.md).
+- **Changing Portmates:** [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the rules for tests.
+  [docs/plan.md](docs/plan.md) says what it is for, and
+  [docs/architecture.md](docs/architecture.md) how it behaves.
+
+## Licence
+
+[MIT](LICENSE)

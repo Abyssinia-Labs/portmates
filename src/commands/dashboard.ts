@@ -1,0 +1,275 @@
+import { basename, join } from "node:path";
+import type { ReadStream, WriteStream } from "node:tty";
+import { isDeepStrictEqual } from "node:util";
+import { exists } from "../config.ts";
+import type { SavedChoice } from "../dashboard/setup.ts";
+import { CommandFirst } from "../dashboard.ts";
+import type { Status as ProxyStatus } from "../proxy/lock.ts";
+import { startOf } from "../registry.ts";
+import { readScripts, watchStatus } from "../status.ts";
+import {
+  type Checkout,
+  PortmatesError,
+  type Program,
+  type StartCommand,
+  type Status,
+} from "../types.ts";
+import { asTyped, type Context, errorText, findByName, printable } from "./context.ts";
+import { forgetNow, isGone } from "./forget.ts";
+import { choose } from "./setup.ts";
+import { findRefusal, refuseWithoutDependencies, startWithProxy } from "./start.ts";
+
+/**
+ * Opens the dashboard. It owns the screen while it is open, so nothing given to
+ * it may print: results show in the dashboard itself, and failures are thrown.
+ */
+export function dashboard(
+  context: Context,
+  terminal: { input: ReadStream; output: WriteStream },
+): Promise<number> {
+  const { registry, isRunning, isOurProxy, findListeners, findProgram, parents } = context;
+  const status = watchStatus(
+    { registry, isRunning, isOurProxy, findListeners, findProgram, parents },
+    () => context.proxyPorts(),
+  );
+  /** What was remembered may be wrong once this ended, however it ended. */
+  const changing = async (change: Promise<void>) => {
+    try {
+      await change;
+    } finally {
+      status.forget();
+    }
+  };
+  return context.runDashboard({
+    ...terminal,
+    homeDir: context.homeDir,
+    color: context.color,
+    readStatus: explained(async () => withUnused(await status.read(), context.proxyStatus())),
+    openWindow: explained((checkout) => context.openWindow(checkout)),
+    startProject: explained((checkout, start) => changing(startProject(context, checkout, start))),
+    readOutput: explained(({ name }) => context.readOutput(name)),
+    stopProject: explained((checkout) => changing(context.stopProject(checkout, "one"))),
+    stopProgram: explained(async (program, port) => {
+      await changing(context.stopProgram(program, port));
+      await restoreProxy(context, port);
+    }),
+    moveProject: explained((...what) => changing(moveProject(context, ...what))),
+    setKeepOn: explained(({ name }, keepOn) => registry.setKeepOn(name, keepOn)),
+    setDefault: explained((name) => registry.setDefault(name)),
+    forget: explained(({ name }) => changing(forgetNow(context, name))),
+    readScripts: explained(({ dir }) => readScripts(dir)),
+    saveSetup: explained((checkout, choice) => saveSetup(context, checkout, choice)),
+    resume: explained((checkouts) => changing(resume(context, checkouts))),
+    stopAll: explained((checkouts) =>
+      changing(eachOf(checkouts, "stopped", (checkout) => context.stopProject(checkout, "all"))),
+    ),
+    forgetGone: explained((checkouts) => {
+      // One after the other, as `portmates forget --gone` does it.
+      let before: Promise<unknown> = Promise.resolve();
+      const inTurn = (checkout: Checkout) => {
+        const forgotten = before.then(() => forgetIfGone(context, checkout));
+        before = forgotten.catch(() => {});
+        return forgotten;
+      };
+      return changing(eachOf(checkouts, "forgotten", inTurn));
+    }),
+  });
+}
+
+/** Adds since when nobody uses a project, which only the proxy knows: it is what stops them. */
+function withUnused(status: Status, proxy: ProxyStatus | null): Status {
+  // One from before this was there never stops anything.
+  if (proxy && proxy.version === undefined) return { ...status, idleHours: 0 };
+  const projects = status.projects.map((project) => {
+    const { name, run } = project.checkout;
+    const since = proxy?.unused?.[name];
+    // It can still be about an earlier run.
+    return run && typeof since === "number" && since >= run.startedAt
+      ? { ...project, unusedSince: since }
+      : project;
+  });
+  return { ...status, projects };
+}
+
+/** Does it for all of them at once. Those for which it fails don't stop the others. */
+async function eachOf(
+  checkouts: Checkout[],
+  done: string,
+  act: (checkout: Checkout) => Promise<void>,
+): Promise<void> {
+  const reasons = await Promise.all(
+    checkouts.map(async (checkout) => {
+      try {
+        await act(checkout);
+        return [];
+      } catch (error) {
+        // Not every message has the project's name.
+        const reason = errorText(error);
+        return [reason.includes(checkout.name) ? reason : `${checkout.name}: ${reason}`];
+      }
+    }),
+  );
+  const failed = reasons.flat();
+  if (failed.length === 0) return;
+  const { length } = checkouts;
+  const counted =
+    length === 1 ? [] : [`${length - failed.length} of ${length} projects were ${done}.`];
+  throw new PortmatesError([...counted, ...failed].join("\n"));
+}
+
+/** Starts them exactly as they ran last, and the proxy once. */
+async function resume(context: Context, checkouts: Checkout[]): Promise<void> {
+  const proxy = context.ensureProxy().then(() => null, errorText);
+  await eachOf(checkouts, "started", async (checkout) => {
+    const { lastRun } = findByName(await context.registry.read(), checkout.name);
+    if (!lastRun || !isDeepStrictEqual(lastRun, checkout.lastRun)) {
+      throw new PortmatesError(
+        `${checkout.name} changed in the meantime, so it was not started. ` +
+          "Start it on its own if you still want it.",
+      );
+    }
+    await refuseWithoutDependencies(checkout);
+    await context.startInBackground(checkout, startOf(lastRun));
+  });
+  const proxyFailure = await proxy;
+  if (proxyFailure === null) return;
+  throw new PortmatesError(
+    "The projects were started, but Portmates' proxy could not be, so only their project " +
+      `windows work: ${proxyFailure}`,
+  );
+}
+
+/** The disk that has the folder may have been connected while the question was open. */
+async function forgetIfGone(context: Context, checkout: Checkout): Promise<void> {
+  if (!(await isGone(checkout))) {
+    throw new PortmatesError(`${checkout.name} was kept, because its folder is there again.`);
+  }
+  await forgetNow(context, checkout.name);
+}
+
+/** Saves what the screen showed, unless that isn't so any more. */
+async function saveSetup(
+  { registry }: Context,
+  { name, dir, setup }: Checkout,
+  { start, extras, scripts }: SavedChoice,
+): Promise<void> {
+  const [now, state] = await Promise.all([readScripts(dir), registry.read()]);
+  const checkout = findByName(state, name);
+  if (checkout.dir !== dir || !isDeepStrictEqual(checkout.setup, setup)) {
+    throw new PortmatesError(`${name} changed in the meantime, so nothing was saved.`);
+  }
+  const chosen = (from: typeof now) =>
+    from.filter((script) => script.name === start || extras.includes(script.name));
+  if (!isDeepStrictEqual(chosen(now), chosen(scripts))) {
+    throw new PortmatesError(
+      `The scripts of ${name} changed in the meantime, so nothing was saved. ` +
+        "Open its setup again to see them.",
+    );
+  }
+  const isNothing = start === undefined && extras.length === 0;
+  await registry.setSetup(name, isNothing ? { extras: [] } : choose(dir, now, start, extras));
+}
+
+async function startProject(
+  context: Context,
+  checkout: Checkout,
+  start: StartCommand,
+): Promise<void> {
+  await refuse(context, checkout, "started");
+  sayProxyFailure(checkout, await startWithProxy(context, checkout, start));
+}
+
+function sayProxyFailure({ name }: Checkout, reason: string | null): void {
+  if (reason === null) return;
+  throw new PortmatesError(
+    `${name} was started, but Portmates' proxy could not be, so only its project ` +
+      `window works: ${reason}`,
+  );
+}
+
+/** Refuses what `portmates start` refuses too, in fewer words and with the command apart. */
+async function refuse(
+  context: Context,
+  checkout: Checkout,
+  done: "started" | "moved",
+): Promise<void> {
+  const missing = await findRefusal(checkout);
+  if (!missing) return;
+  const { name, dir, mainDir } = checkout;
+  const isEmpty = await exists(join(missing.dir, "node_modules"));
+  let effect = "it can’t run as it should";
+  // Only from inside the main checkout does it find the packages there.
+  if (mainDir !== undefined && missing.dir.startsWith(join(mainDir, "/"))) {
+    if (await exists(join(mainDir, "node_modules"))) {
+      const { checkouts } = await context.registry.read();
+      const main = checkouts.find((other) => other.dir === mainDir)?.name ?? basename(mainDir);
+      effect = `it would run with ${printable(main)}’s packages`;
+    }
+  }
+  const where = missing.dir === dir ? "in its folder" : `in ${printable(missing.dir)}`;
+  throw new CommandFirst(
+    name,
+    `It was not ${done}: ${isEmpty ? "its node_modules has no packages" : "it has no node_modules"}, ` +
+      `so ${effect}.\nRun this ${where} first:`,
+    asTyped(missing.install),
+  );
+}
+
+/** Stops what somebody started without Portmates, and starts the same project through it. */
+async function moveProject(
+  context: Context,
+  program: Program,
+  port: number,
+  checkout: Checkout,
+  start: StartCommand,
+): Promise<void> {
+  const { name } = checkout;
+  // Whatever keeps it from being started has to come up before anything is stopped.
+  await refuse(context, checkout, "moved");
+  if (context.isRunning(findByName(await context.registry.read(), name))) {
+    throw new PortmatesError(
+      `${name} runs through Portmates by now, so nothing was stopped. Stop the other one with x.`,
+    );
+  }
+  await context.stopProgram(program, port);
+  let proxyFailure: string | null;
+  try {
+    proxyFailure = await startWithProxy(context, checkout, start);
+  } catch (error) {
+    // "{3000}" is only for Portmates to fill in.
+    const command = start.command.map((part) => part.replace(/\{(\d+)\}/g, "$1"));
+    throw new PortmatesError(
+      `${name} was stopped, but it could not be started through Portmates, so it isn't running ` +
+        `now. Select it and press enter to try again, or run it yourself: ` +
+        `${asTyped(["cd", start.cwd])} && ${asTyped(command)}\n${errorText(error)}`,
+    );
+  }
+  sayProxyFailure(checkout, proxyFailure);
+}
+
+/** After a program was stopped, so that the port goes to the running projects. */
+async function restoreProxy(context: Context, port: number): Promise<void> {
+  try {
+    const { checkouts } = await context.registry.read();
+    if (checkouts.some((checkout) => context.isRunning(checkout))) await context.ensureProxy();
+  } catch (error) {
+    throw new PortmatesError(
+      `The program was stopped and port ${port} is free, but Portmates' proxy could not be ` +
+        `started again: ${errorText(error)}`,
+    );
+  }
+}
+
+/** The dashboard shows a PortmatesError's message, so every failure becomes one. */
+function explained<Args extends unknown[], Result>(
+  action: (...args: Args) => Promise<Result>,
+): (...args: Args) => Promise<Result> {
+  return async (...args) => {
+    try {
+      return await action(...args);
+    } catch (error) {
+      if (error instanceof PortmatesError) throw error;
+      throw new PortmatesError(errorText(error), { cause: error });
+    }
+  };
+}

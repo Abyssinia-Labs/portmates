@@ -1,0 +1,102 @@
+import type { Checkout, Registry } from "../types.ts";
+import { isProjectName } from "./hosts.ts";
+
+/** What the proxy needs to know about a checkout. */
+export interface Project {
+  name: string;
+  /** Tells apart two checkouts that had the same name one after the other. */
+  dir: string;
+  running: boolean;
+  /** Public port to private port. */
+  ports: ReadonlyMap<number, number>;
+}
+
+/** The registry as last read. Requests to a named project use this without waiting. */
+export class Projects {
+  #byName: ReadonlyMap<string, Project> = new Map();
+  #defaultName: string | null = null;
+  #reading: Promise<void> | null = null;
+  #failing = false;
+  /** The runs seen alive at the last read, as "pid startedAt". */
+  #alive: ReadonlySet<string> = new Set();
+  readonly #registry: Registry;
+  readonly #isRunning: (checkout: Checkout) => boolean;
+  readonly #log: (message: string) => void;
+
+  constructor(
+    registry: Registry,
+    isRunning: (checkout: Checkout) => boolean,
+    log: (message: string) => void,
+  ) {
+    this.#registry = registry;
+    this.#isRunning = isRunning;
+    this.#log = log;
+  }
+
+  /** Reads the registry again. Callers that arrive during a read share it. */
+  refresh(): Promise<void> {
+    this.#reading ??= this.#read().finally(() => {
+      this.#reading = null;
+    });
+    return this.#reading;
+  }
+
+  get(name: string): Project | undefined {
+    return this.#byName.get(name);
+  }
+
+  running(): Project[] {
+    return [...this.#byName.values()].filter((project) => project.running);
+  }
+
+  /** The project for plain localhost on this port, if it is set and running. */
+  defaultFor(port: number): Project | undefined {
+    const project = this.#defaultName === null ? undefined : this.#byName.get(this.#defaultName);
+    return project?.running && project.ports.has(port) ? project : undefined;
+  }
+
+  async #read(): Promise<void> {
+    try {
+      const state = await this.#registry.read();
+      const byName = new Map<string, Project>();
+      const alive = new Set<string>();
+      for (const checkout of state.checkouts) {
+        // Names end up in redirects and links, so one that isn't a DNS label is no project.
+        if (!isProjectName(checkout.name)) continue;
+        const running = this.#stillRuns(checkout);
+        if (running) alive.add(runKey(checkout));
+        byName.set(checkout.name, {
+          name: checkout.name,
+          dir: checkout.dir,
+          running,
+          ports: new Map(checkout.ports.map((port) => [port.publicPort, port.privatePort])),
+        });
+      }
+      this.#byName = byName;
+      this.#alive = alive;
+      this.#defaultName = state.defaultName;
+      this.#failing = false;
+    } catch {
+      // Keep what we knew: one unreadable moment shouldn't cut off every project.
+      if (!this.#failing) this.#log("could not read the registry; using what was last read");
+      this.#failing = true;
+    }
+  }
+
+  /**
+   * isRunning may have to ask `ps` whether a pid was given to another process
+   * since, which holds everything up for some milliseconds. For a run we saw
+   * alive a second ago, it is enough that the process still exists.
+   */
+  #stillRuns(checkout: Checkout): boolean {
+    if (!checkout.run || !this.#alive.has(runKey(checkout))) return this.#isRunning(checkout);
+    try {
+      process.kill(checkout.run.pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+  }
+}
+
+const runKey = ({ run }: Checkout): string => `${run?.pid} ${run?.startedAt}`;
