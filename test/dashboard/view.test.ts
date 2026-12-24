@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { initialState, type State, withResult, withStatus } from "../../src/dashboard/state.ts";
 import { ago, duration, shellPath, typed, width } from "../../src/dashboard/text.ts";
-import { draw, paint, tintCode } from "../../src/dashboard/view.ts";
+import { draw, paint, showsArt, tintCode } from "../../src/dashboard/view.ts";
 import type { Status, WrongPort } from "../../src/types.ts";
 import {
   after,
@@ -27,6 +28,7 @@ import {
   manyStopped,
   manyWorktrees,
   NOW,
+  opened,
   outside,
   press,
   program,
@@ -51,6 +53,34 @@ import {
 const SIZES = [40, 41, 47, 59, 60, 79, 80, 81, 100, 133, 200].flatMap((columns) =>
   [10, 11, 13, 16, 20, 24, 50].map((rows) => [columns, rows] as const),
 );
+
+describe("the opening art", () => {
+  const boats = (state: State, columns: number) =>
+    lines(state, columns).join("\n").split("\\____/").length - 1;
+
+  it("has a boat for each running project, as many as fit", () => {
+    assert.equal(boats(opened(everyday), 100), 3);
+    assert.equal(boats(opened(everyday), 61), 2);
+    assert.equal(boats(opened(everyday), 60), 0);
+    assert.equal(boats(opened(status([], { kind: "nobody" })), 100), 0);
+  });
+
+  it("is only there when everything else fits as well", () => {
+    for (const read of [everyday, held, manyStopped, manyWorktrees, evening, wrongPort, unused]) {
+      for (const [columns, rows] of SIZES) {
+        const screen = { columns, rows, homeDir: HOME, now: NOW };
+        const [title, ...plain] = lines(after(read), columns, rows);
+        const shown = lines(opened(read), columns, rows);
+        if (!showsArt(opened(read), screen)) {
+          assert.deepEqual(shown, [title, ...plain]);
+          continue;
+        }
+        const filled = (all: string[]) => all.filter((line) => line !== "");
+        assert.deepEqual(filled(shown.slice(4)), filled(plain), `${columns} × ${rows}`);
+      }
+    }
+  });
+});
 
 function assertFits(state: State, what: string) {
   for (const [columns, rows] of SIZES) {
@@ -203,6 +233,12 @@ describe("the screens in docs/dashboard.md", () => {
     assert.deepEqual(lines(after(keptOn, "down")), example(27));
     assert.deepEqual(lines(after(idleStopped, "down", "down")), example(28));
   });
+
+  it("the opening, here and in the README", () => {
+    assert.deepEqual(lines(opened(everyday)), example(29));
+    const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
+    assert.ok(readme.includes(`\`\`\`text\n${lines(opened(everyday), 80).join("\n")}\n\`\`\`\n`));
+  });
 });
 
 /** What enter gives for a worktree without packages. */
@@ -277,6 +313,8 @@ describe("other sizes", () => {
       defaultName: "a".repeat(63),
     };
     assertFits(initialState, "before the first read");
+    assertFits(opened(worst), "the opening");
+    assertFits(opened(everyday), "the opening, with art");
     assertFits(after(worst), "a project");
     assertFits(after(worst, "x"), "its question");
     assertFits(after(idle, "s", "down"), "everything");

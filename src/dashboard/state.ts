@@ -74,6 +74,8 @@ export interface Message {
 export interface State {
   /** Null until the first read is done. */
   status: Status | null;
+  /** Whether the art may still be shown. It is only for the opening, and doesn't come back. */
+  opening: boolean;
   /** Why the last read failed. */
   problem: string | null;
   /** The id of a row. */
@@ -96,6 +98,7 @@ export interface State {
 
 export const initialState: State = {
   status: null,
+  opening: true,
   problem: null,
   selected: null,
   index: 0,

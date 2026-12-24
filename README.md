@@ -75,8 +75,41 @@ Portmates remembers the command, so from then on `portmates start` is enough. If
 rather have the project in your terminal, with Ctrl-C to stop it, use
 `portmates run -- npm run dev`.
 
-`portmates` without a command opens a dashboard with all projects, where you can start,
-open and stop them with one key each. The keys that work are at the bottom.
+## The dashboard
+
+`portmates` without a command shows all your projects. Start, open and stop them with one key
+each. The keys that work are at the bottom:
+
+```text
+   ___         _              _                                        3 running
+  | _ \___ _ _| |_ _ __  __ _| |_ ___ ___        |\      |\      |\
+  |  _/ _ \ '_|  _| '  \/ _` |  _/ -_|_-<        |_\     |_\     |_\
+  |_| \___/_|  \__|_|_|_\__,_|\__\___/__/    ~~\____/~~\____/~~\____/~~~~~~~~~~~
+
+  localhost:3000  goes to accounting
+
+  Running                                 Port      Status          Running for
+› ● accounting                            3000      Ready           2h 14m
+  ● shop                                  3000      Ready           38m
+  ◌ travel                                3000      Starting        6s
+
+  Stopped
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
+────────────────────────────────────────────────────────────────────────────────
+  accounting
+  Window    localhost:3000, with its own sign-ins
+  Address   http://accounting.localhost:3000
+  Folder    ~/Projects/accounting
+  Server    127.0.0.1:42000, in a terminal
+────────────────────────────────────────────────────────────────────────────────
+  enter open window   x stop   u stop sending localhost here   e setup
+  / search   X stop all   q quit
+```
+
+Every running project has a boat in the port. The art makes way when your list needs the room.
+
+## Other ports and servers
 
 **If your project isn't on port 3000**, tell Portmates before the first start. See
 [portmates.json](#portmatesjson).

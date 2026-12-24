@@ -18,7 +18,7 @@ import {
   withStatus,
 } from "./dashboard/state.ts";
 import { takeTerminal } from "./dashboard/terminal.ts";
-import { draw, isTooSmall, outputPage, paint, tintCode } from "./dashboard/view.ts";
+import { draw, isTooSmall, outputPage, paint, showsArt, tintCode } from "./dashboard/view.ts";
 import type { Script } from "./status.ts";
 import {
   type Checkout,
@@ -170,7 +170,9 @@ function run(
   let tint: string | null = null;
   const show = () => {
     const { columns, rows } = terminal;
-    const lines = draw(state, { columns, rows, homeDir, now: Date.now() });
+    const screen = { columns, rows, homeDir, now: Date.now() };
+    if (state.opening && !showsArt(state, screen)) state = { ...state, opening: false };
+    const lines = draw(state, screen);
     terminal.show(lines.map((line) => paint(line, columns, color, tint)));
   };
   const update = (next: State) => {

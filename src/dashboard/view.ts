@@ -2,6 +2,7 @@ import { address, joined, localhosts } from "../commands/context.ts";
 import { either } from "../elsewhere.ts";
 import { wasIdle } from "../registry.ts";
 import type { Checkout, LastRun, PortStatus, ProjectStatus, Status, WrongPort } from "../types.ts";
+import { ART_COLUMNS, artLines } from "./art.ts";
 import type { Rgb } from "./keys.ts";
 import { type Output, type Page, plain, visible } from "./output.ts";
 import { can, isWorktree, mainName, mainOf, type ScriptRow, type Setup } from "./setup.ts";
@@ -95,10 +96,14 @@ export function draw(state: State, screen: Screen): Line[] {
       ? outputLines(state.output, state, screen)
       : state.setup
         ? setupLines(state.setup, state, screen)
-        : layOut(state, screen);
+        : layOut(state, screen).lines;
   while (lines.length < screen.rows) lines.push(BLANK);
   return lines.slice(0, screen.rows).map((each) => clip(each, screen.columns));
 }
+
+/** Whether the opening art is on the screen. Once it isn't, it shouldn't come back. */
+export const showsArt = (state: State, screen: Screen): boolean =>
+  !isTooSmall(screen) && !state.output && !state.setup && layOut(state, screen).art;
 
 const needsRoom = (): Line[] => [
   line(bold("Portmates needs more room")),
@@ -118,7 +123,7 @@ function clip({ spans, selected = false }: Line, columns: number): Line {
   return { spans: kept, selected };
 }
 
-function layOut(state: State, screen: Screen): Line[] {
+function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
   const { columns, rows } = screen;
   const rule = line(faint("─".repeat(columns)));
   const problem: Message | null =
@@ -139,17 +144,19 @@ function layOut(state: State, screen: Screen): Line[] {
   };
   let details = describeRow(true);
 
-  const running = state.status ? `${runningProjects(state.status).length} running` : "";
-  const title = titleLine("Portmates", [faint(running)], screen);
+  const count = state.status ? runningProjects(state.status).length : 0;
+  const running = state.status ? `${count} running` : "";
+  const title = [titleLine("Portmates", [faint(running)], screen)];
   const tops = state.search === null ? portLines(state, screen) : [searchLine(state, screen)];
   const body = bodyLines(state, screen);
 
   // What there is no room for goes in this order, until the list has a few lines.
-  const parts = { details: details !== null, air: true, tops: tops.length, rule: true };
+  const parts = { details: details !== null, air: true, tops: tops.length, rule: true, art: false };
   const above = () => {
     const shown = tops.slice(0, parts.tops);
     const between = parts.air ? [BLANK] : [];
-    return [title, ...between, ...shown, ...(shown.length > 0 ? between : [])];
+    const top = parts.art ? artLines(count, running, columns) : title;
+    return [...top, ...between, ...shown, ...(shown.length > 0 ? between : [])];
   };
   const below = () => [
     ...(parts.details && details ? [rule, ...details] : []),
@@ -158,6 +165,9 @@ function layOut(state: State, screen: Screen): Line[] {
     ...keyLines(state, screen, parts.details),
   ];
   const room = () => rows - above().length - before.length - below().length;
+  // The art is only for looks, so nothing at all makes way for it.
+  parts.art = state.opening && state.search === null && columns >= ART_COLUMNS;
+  if (room() < body.lines.length) parts.art = false;
   const enough = Math.min(LIST_LINES, body.lines.length);
   if (room() < enough && !question) details = describeRow(false);
   // What puts a wrong port right stands nowhere else, so there the details go last.
@@ -175,7 +185,7 @@ function layOut(state: State, screen: Screen): Line[] {
 
   const list = listLines(body, Math.max(0, room()));
   while (list.length < room()) list.push(BLANK);
-  return [...above(), ...before, ...list, ...below()];
+  return { lines: [...above(), ...before, ...list, ...below()], art: parts.art };
 }
 
 function titleLine(title: string, right: Span[], { columns }: Screen): Line {

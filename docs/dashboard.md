@@ -813,6 +813,46 @@ Portmates                                                                       
   X stop all   q quit
 ```
 
+## Opening
+
+The first screen has art in place of the title. It is one port, in which each running project
+has its boat, as many as fit beside the name:
+
+```text
+   ___         _              _                                                            3 running
+  | _ \___ _ _| |_ _ __  __ _| |_ ___ ___        |\      |\      |\
+  |  _/ _ \ '_|  _| '  \/ _` |  _/ -_|_-<        |_\     |_\     |_\
+  |_| \___/_|  \__|_|_|_\__,_|\__\___/__/    ~~\____/~~\____/~~\____/~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  localhost:3000  goes to accounting
+
+  Running                                           Port      Status              Running for
+› ● accounting                                      3000      Ready               2h 14m
+  ● shop                                            3000      Ready               38m
+  ◌ travel                                          3000      Starting            6s
+
+  Stopped
+  ○ gallery                                         3005      Stopped
+  ○ bakery                                          3000      Stopped
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  accounting
+  Window    localhost:3000, with its own sign-ins
+  Address   http://accounting.localhost:3000
+  Folder    ~/Projects/accounting
+  Server    127.0.0.1:42000, in a terminal
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter open window   x stop   u stop sending localhost here   e setup   / search
+  X stop all   q quit
+```
+
+- It takes three lines more than the title, and only when nothing else has to make way: the
+  whole list, the details and the keys fit too. From 61 columns.
+- It is there from the start, before the first read, and the boats come and go with the
+  projects.
+- It goes when the search, the output or the setup opens, or when something needs the room,
+  and doesn't come back. So the list never jumps down again.
+- It is plain ASCII, to look the same in every font. The name is bold, the water faint cyan.
+
 ## Layout
 
 - Three parts: the top, the list, and the details with the keys fixed to the

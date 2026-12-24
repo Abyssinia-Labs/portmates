@@ -458,9 +458,15 @@ export const press = (state: State, pressed: Key, page: Page = PAGE): Step =>
   states.press(state, pressed, page);
 export const pressAll = (state: State, keys: Key[]) => states.pressAll(state, keys, PAGE);
 
-/** The state after reading this status and pressing these keys. */
+/** The state right after the first read. */
+export const opened = (read: Status): State => withStatus(initialState, read);
+
+/** The state after reading this status and pressing these keys, with the opening art gone. */
 export const after = (read: Status, ...keys: string[]): State =>
-  keys.reduce((state, name) => press(state, key(name)).state, withStatus(initialState, read));
+  keys.reduce<State>((state, name) => press(state, key(name)).state, {
+    ...opened(read),
+    opening: false,
+  });
 
 export const text = ({ spans }: Line): string => spans.map((span) => span.text).join("");
 

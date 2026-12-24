@@ -60,6 +60,28 @@ describe("the dashboard", { concurrency: true }, () => {
     assert.equal(dashboard.writes.length, length, "nothing is written afterwards");
   });
 
+  it("opens with art, which doesn't come back once something else was open", async (t) => {
+    const dashboard = open(t, { status: everyday });
+    await dashboard.shows(/● accounting/);
+    assert.match(dashboard.screen.text(), /~~\\____\/~~\\____\/~~\\____\/~/);
+    dashboard.type("j");
+    assert.match(dashboard.screen.text(), /~~\\____\//, "moving in the list keeps it");
+    dashboard.type("/");
+    await dashboard.shows(/^Portmates +3 running/);
+    dashboard.type("\x1b");
+    await dashboard.shows(/\/ search/);
+    assert.match(dashboard.screen.text(), /^Portmates +3 running/);
+  });
+
+  it("opens with art, which doesn't come back once there was no room for it", async (t) => {
+    const dashboard = open(t, { status: everyday });
+    await dashboard.shows(/~~\\____\//);
+    dashboard.resize(100, 23);
+    await dashboard.shows(/^Portmates +3 running/);
+    dashboard.resize(100, 40);
+    await dashboard.shows(/^Portmates +3 running/);
+  });
+
   it("before the first read it doesn't say that there are no projects", async (t) => {
     const first = pending<Status>();
     const dashboard = open(t, { readStatus: () => first.promise });
@@ -732,7 +754,7 @@ describe("colours", { concurrency: true }, () => {
     assert.equal(dashboard.screen.extentOf("› ● accounting"), 100);
     assert.match(dashboard.screen.styleOf("accounting       "), /^1;48;/);
     assert.equal(dashboard.screen.styleOf("shop"), "");
-    assert.equal(dashboard.screen.styleOf("Portmates"), "1");
+    assert.equal(dashboard.screen.styleOf("| _ \\___"), "1", "the name in the art");
   });
 
   it("an answer that comes too late is neither a tint nor keys", async (t) => {
