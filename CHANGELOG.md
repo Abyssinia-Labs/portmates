@@ -3,7 +3,7 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.4.0
 
 - A project that starts when you log in now also stays on when nobody uses it.
 - The dashboard shows how much memory and CPU each project uses, with everything it started.

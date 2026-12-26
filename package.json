@@ -1,6 +1,6 @@
 {
   "name": "portmates",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Run many projects on the same localhost port, with logins that still work.",
   "license": "MIT",
   "homepage": "https://github.com/Abyssinia-Labs/portmates#readme",
