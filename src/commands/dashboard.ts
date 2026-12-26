@@ -3,17 +3,20 @@ import type { ReadStream, WriteStream } from "node:tty";
 import { isDeepStrictEqual } from "node:util";
 import { exists } from "../config.ts";
 import type { SavedChoice } from "../dashboard/setup.ts";
+import { type DashboardStatus, isRunning as isUp, type PortAction } from "../dashboard/state.ts";
 import { CommandFirst } from "../dashboard.ts";
 import type { Status as ProxyStatus } from "../proxy/lock.ts";
-import { startOf } from "../registry.ts";
-import { readScripts, watchStatus } from "../status.ts";
+import { startOf, wantsResume } from "../registry.ts";
+import { findStart, readProjects, readScripts, watchStatus } from "../status.ts";
 import {
   type Checkout,
   PortmatesError,
   type Program,
+  type ProjectStatus,
   type StartCommand,
   type Status,
 } from "../types.ts";
+import { dontStartAtLogin, startAtLogin } from "./autostart.ts";
 import { asTyped, type Context, errorText, findByName, printable } from "./context.ts";
 import { forgetNow, isGone } from "./forget.ts";
 import { choose } from "./setup.ts";
@@ -41,11 +44,14 @@ export function dashboard(
       status.forget();
     }
   };
+  const login = watchLogin(context);
   return context.runDashboard({
     ...terminal,
     homeDir: context.homeDir,
     color: context.color,
-    readStatus: explained(async () => withUnused(await status.read(), context.proxyStatus())),
+    readStatus: explained(async () =>
+      login.addTo(withUnused(await status.read(), context.proxyStatus())),
+    ),
     openWindow: explained((checkout) => context.openWindow(checkout)),
     startProject: explained((checkout, start) => changing(startProject(context, checkout, start))),
     readOutput: explained(({ name }) => context.readOutput(name)),
@@ -56,6 +62,16 @@ export function dashboard(
     }),
     moveProject: explained((...what) => changing(moveProject(context, ...what))),
     setKeepOn: explained(({ name }, keepOn) => registry.setKeepOn(name, keepOn)),
+    setAutostart: explained(async (checkout, autostart) => {
+      try {
+        if (autostart) return (await startAtLogin(context, checkout)).problems;
+        await dontStartAtLogin(context, checkout.name);
+        return [];
+      } finally {
+        login.forget();
+      }
+    }),
+    setPort: explained((change) => changing(setPort(context, change))),
     setDefault: explained((name, ports) => sendLocalhost(context, name, ports)),
     forget: explained(({ name }) => changing(forgetNow(context, name))),
     readScripts: explained(({ dir }) => readScripts(dir)),
@@ -90,6 +106,62 @@ function withUnused(status: Status, proxy: ProxyStatus | null): Status {
       : project;
   });
   return { ...status, projects };
+}
+
+/** How long an answer about starting at login counts while nothing else changes. */
+const LOGIN_ANSWER_MS = 60_000;
+
+/**
+ * Adds what only matters to somebody who has projects start at login. Finding that out starts
+ * a program or looks into folders, so it isn't done anew for each read.
+ */
+function watchLogin(context: Context) {
+  const { registry, isRunning, loginItem } = context;
+  const isOff = remembered(async (marked: string[]) =>
+    // The only place that says so is what `doctor` tells about it.
+    (await loginItem.problems(marked)).some((text) => /\bis turned off\b/.test(text)),
+  );
+  // The status leaves these out while anything runs, and what starts at login always does.
+  const toResume = remembered(async () => (await readProjects({ registry, isRunning })).resume);
+  return {
+    forget() {
+      isOff.forget();
+      toResume.forget();
+    },
+    async addTo(status: Status): Promise<DashboardStatus> {
+      const some = (which: (project: ProjectStatus) => boolean | undefined) =>
+        status.projects.filter(which).map(({ checkout }) => checkout.name);
+      const marked = some(({ checkout }) => checkout.autostart);
+      if (marked.length === 0) return status;
+      const running = some(isUp);
+      const waiting = some((project) => !isUp(project) && wantsResume(project.checkout));
+      const isOnlyLogin = running.length > 0 && running.every((name) => marked.includes(name));
+      const [off, resume] = await Promise.all([
+        isOff.ask(marked, marked),
+        isOnlyLogin && waiting.length > 0 ? toResume.ask([running, waiting]) : null,
+      ]);
+      return { ...status, ...(resume && { resume }), ...(off && { loginItemOff: true }) };
+    },
+  };
+}
+
+/** Asks again when `about` is different, or after a while. Null when it can't be found out. */
+function remembered<Args extends unknown[], Answer>(find: (...args: Args) => Promise<Answer>) {
+  let known: { about: unknown; until: number; answer: Promise<Answer | null> } | null = null;
+  return {
+    forget() {
+      known = null;
+    },
+    ask(about: unknown, ...args: Args): Promise<Answer | null> {
+      const now = performance.now();
+      if (!known || now > known.until || !isDeepStrictEqual(known.about, about)) {
+        // The rest of the dashboard is worth more than this, so a failure isn't passed on.
+        const answer = find(...args).catch(() => null);
+        known = { about, until: now + LOGIN_ANSWER_MS, answer };
+      }
+      return known.answer;
+    },
+  };
 }
 
 /** Does it for all of them at once. Those for which it fails don't stop the others. */
@@ -192,7 +264,7 @@ function sayProxyFailure({ name }: Checkout, reason: string | null): void {
 async function refuse(
   context: Context,
   checkout: Checkout,
-  done: "started" | "moved",
+  done: "started" | "moved" | "changed",
 ): Promise<void> {
   const missing = await findRefusal(checkout);
   if (!missing) return;
@@ -246,6 +318,53 @@ async function moveProject(
     );
   }
   sayProxyFailure(checkout, proxyFailure);
+}
+
+/** Sets the port on which it answers, and starts it again so that it counts. */
+async function setPort(
+  context: Context,
+  { checkout, port, owner, isSet }: PortAction,
+): Promise<void> {
+  const { registry } = context;
+  const { name, run } = checkout;
+  // Whatever keeps it from being started has to come up before anything is changed.
+  if (run?.background) await refuse(context, checkout, "changed");
+  if (!isSet) await registry.setPort(owner, port);
+  if (!run?.background) return;
+
+  const set = `${owner} is set to port ${port}`;
+  const state = await registry.read();
+  const known = await findStart(findByName(state, name), state.checkouts);
+  // As it runs now, since that is what turned out to answer there.
+  const start = run.start ?? (known?.guessed === false ? known : undefined);
+  if (!start) {
+    throw new PortmatesError(
+      `${set}, but Portmates doesn't know how to start ${name} again. Stop it with x, and start it ` +
+        `once with: portmates start ${name} -- <command>`,
+    );
+  }
+  try {
+    await context.stopProject(checkout, "one");
+  } catch (error) {
+    throw new PortmatesError(`${set}, but it still runs as before: ${errorText(error)}`);
+  }
+  let proxyFailure: string | null;
+  try {
+    proxyFailure = await startWithProxy(context, checkout, withPort(start, checkout, port));
+  } catch (error) {
+    throw new PortmatesError(
+      `${set}, but ${name} could not be started again, so it isn't running now. ` +
+        `Select it and press enter to try again.\n${errorText(error)}`,
+    );
+  }
+  sayProxyFailure(checkout, proxyFailure);
+}
+
+/** The command with the new port in the braces that had the old one. */
+function withPort(start: StartCommand, { ports }: Checkout, port: number): StartCommand {
+  const old = ports[0]?.publicPort;
+  const command = start.command.map((part) => part.replaceAll(`{${old}}`, `{${port}}`));
+  return { ...startOf(start), command };
 }
 
 /** After a program was stopped, so that the port goes to the running projects. */

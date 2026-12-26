@@ -6,7 +6,13 @@ What changes for people who use Portmates. Versions follow
 ## Unreleased
 
 - A project that starts when you log in now also stays on when nobody uses it.
-- Portmates measures how much memory and CPU each running project uses, with everything it started.
+- The dashboard shows how much memory and CPU each project uses, with everything it started.
+- `l` in the dashboard starts a project when you log in, or no longer. After a restart, `r` still
+  offers the other projects that ran, while only those from login run.
+- When a project turns out to be on another port, `enter` in the dashboard sets that port and starts
+  the project again, after a question.
+- The dashboard says for each port where plain `localhost` goes, and `u` names the port it changes.
+- Projects whose folder is gone share one line in the dashboard, and `c` forgets them from any row.
 - `portmates doctor` names all projects whose folder is gone in one line, with the one command that
   forgets them: `portmates forget --gone`.
 

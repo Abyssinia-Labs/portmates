@@ -92,26 +92,32 @@ each. The keys that work are at the bottom:
 
   localhost:3000  goes to accounting
 
-  Running                                 Port      Status          Running for
-› ● accounting                            3000      Ready           2h 14m
-  ● shop                                  3000      Ready           38m
-  ◌ travel                                3000      Starting        6s
+  Running                       Port      Status           Memory   Running for
+› ● accounting                  3000      Ready            412 MB   2h 14m
+  ● shop                        3000      Ready            1.2 GB   38m
+  ◌ travel                      3000      Starting          96 MB   6s
 
   Stopped
-  ○ gallery                               3005      Stopped
-  ○ bakery                                3000      Stopped
+  ○ gallery                     3005      Stopped
+  ○ bakery                      3000      Stopped
 ────────────────────────────────────────────────────────────────────────────────
   accounting
   Window    localhost:3000, with its own sign-ins
-  Address   http://accounting.localhost:3000
+  Address   http://accounting.localhost:3000, and plain localhost:3000
   Folder    ~/Projects/accounting
   Server    127.0.0.1:42000, in a terminal
 ────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u stop sending localhost here   e setup
-  / search   X stop all   q quit
+  enter open window   x stop   u stop sending localhost:3000 here   e setup
+  l start at login   / search   X stop all   q quit
 ```
 
 Every running project has a boat in the port. The art makes way when your list needs the room.
+
+- **Memory and CPU** are those of the project with everything it started. 100% is one whole core.
+- **`u`** sends plain `localhost` to a project, only on the ports that it has.
+- **`l`** starts a project when you log in to the Mac, or no longer.
+- **`enter`** also sets the port of a project that turns out to be on another one. It asks first.
+- **`c`** forgets the projects whose folder is gone, such as worktrees that you removed.
 
 ## Other ports and servers
 
@@ -294,10 +300,10 @@ something connects to it, or stays connected, as an open page with live reload d
 again like any other. Projects in a terminal are never stopped. After an hour without use, the
 dashboard says when a project will stop, and `i` keeps it on.
 
-**To have a project after a restart of the Mac**, mark it with `portmates autostart on shop`. It then
-starts in the background each time you log in, and stays on when nobody uses it. None does unless
-you say so. If one doesn't start, the dashboard shows it as failed, and `portmates output shop` says
-why.
+**To have a project after a restart of the Mac**, press `l` in the dashboard, or run
+`portmates autostart on shop`. It then starts in the background each time you log in, and stays on
+when nobody uses it. None does unless you say so. If one doesn't start, the dashboard shows it as
+failed, and `portmates output shop` says why.
 
 ## When something doesn't work
 
@@ -307,7 +313,7 @@ why.
   of your projects, `m` in the dashboard does both. The addresses work a few seconds later.
 - **A project doesn't become ready**: `portmates output` shows what it printed. If its
   server is on another port than 3000, set that with `portmates setup --port <port>`. Portmates
-  gives you the exact command when it finds the port.
+  gives you the exact command when it finds the port. In the dashboard, `enter` sets it.
 - **It ended, but its server was listening**: the start command launches the server and then ends,
   and a project ends with its command. Portmates names the program and its port. Start the
   command that keeps running instead, often called `serve`.
@@ -339,7 +345,7 @@ why.
   during development, doesn't reach itself there.
 - Each folder runs once. For a second copy of a project, use a git worktree.
 - A project in the background can't ask you questions. Start it with `portmates run` then.
-- After a restart of the Mac, only projects marked with `portmates autostart on` start, once you log
+- After a restart of the Mac, only projects that you chose for it start, once you log
   in. `portmates resume` starts the others that ran.
 - It is young: until version 1.0, commands and files may still change. The
   [changelog](CHANGELOG.md) says what did.
@@ -366,7 +372,7 @@ your ordinary browser, which talks to its maker as it always does.
 | `proxy.log`     | When the proxy and projects started and stopped, and errors. Nothing of what was in a request      |
 | `hook/`         | The small file that your projects load, see below                                                  |
 
-If you marked a project with `portmates autostart on`, there is also `portmates-login`, the script
+If you had a project start at login, there is also `portmates-login`, the script
 that macOS runs when you log in, and one file outside that folder that tells macOS to:
 `~/Library/LaunchAgents/com.portmates.login.plist`. The script runs once and ends. It opens your own
 shell to find your programs, and has none of your variables in it. Both files go when no project
@@ -410,7 +416,7 @@ projects through a name of its own. Any program on this Mac can reach them, as w
    ```
 
 4. Remove what it stored. This also deletes the sign-ins in your project windows. The second file
-   is only there if you used `portmates autostart`:
+   is only there if you had a project start at login:
 
    ```sh
    rm -rf ~/.portmates

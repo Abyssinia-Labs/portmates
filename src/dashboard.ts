@@ -8,8 +8,10 @@ import {
   type Action,
   actionIds,
   canHalfFail,
+  type DashboardStatus,
   goingOn,
   initialState,
+  type PortAction,
   pressAll,
   type State,
   withReadBegun,
@@ -20,13 +22,7 @@ import {
 import { takeTerminal } from "./dashboard/terminal.ts";
 import { draw, isTooSmall, outputPage, paint, showsArt, tintCode } from "./dashboard/view.ts";
 import type { Script } from "./status.ts";
-import {
-  type Checkout,
-  PortmatesError,
-  type Program,
-  type StartCommand,
-  type Status,
-} from "./types.ts";
+import { type Checkout, PortmatesError, type Program, type StartCommand } from "./types.ts";
 
 /** An action failed because something has to be run first. The dashboard makes that stand out. */
 export class CommandFirst extends PortmatesError {
@@ -46,7 +42,7 @@ export interface DashboardOptions {
   /** Shown as ~. */
   homeDir: string;
   color: boolean;
-  readStatus(): Promise<Status>;
+  readStatus(): Promise<DashboardStatus>;
   openWindow(checkout: Checkout): Promise<void>;
   stopProject(checkout: Checkout): Promise<void>;
   /** In the background, so it goes on after the dashboard is closed. */
@@ -67,6 +63,10 @@ export interface DashboardOptions {
   ): Promise<void>;
   /** Whether it is left running when nobody uses it. */
   setKeepOn(checkout: Checkout, keepOn: boolean): Promise<void>;
+  /** Whether it starts when the person logs in. Resolves with what may still keep it from that. */
+  setAutostart(checkout: Checkout, autostart: boolean): Promise<string[]>;
+  /** Sets the port, and starts the project again when it runs in the background. */
+  setPort(change: PortAction): Promise<void>;
   /** Where plain localhost goes on these ports. Null: to the list of projects. */
   setDefault(name: string | null, ports: number[]): Promise<void>;
   /** Removes the record and the browser profile. The question was already asked. */
@@ -267,7 +267,7 @@ function run(
 
   // The actions
 
-  const perform = (action: Action): Promise<void> => {
+  const perform = (action: Exclude<Action, { kind: "setAutostart" }>): Promise<void> => {
     switch (action.kind) {
       case "open":
         return options.openWindow(action.checkout);
@@ -283,6 +283,8 @@ function run(
       }
       case "setKeepOn":
         return options.setKeepOn(action.checkout, action.keepOn);
+      case "setPort":
+        return options.setPort(action);
       case "setDefault":
         return options.setDefault(action.name, action.ports);
       case "forget":
@@ -299,32 +301,43 @@ function run(
         return Promise.resolve();
     }
   };
+  /** Resolves with what there is to say about it although it was done. */
+  const performAny = async (action: Action): Promise<string[]> => {
+    if (action.kind === "setAutostart") {
+      return options.setAutostart(action.checkout, action.autostart);
+    }
+    await perform(action);
+    return [];
+  };
   const going = new Set<Action>();
   let noticeTimer: NodeJS.Timeout | undefined;
   let failed = false;
 
-  const showResult = guarded((action: Action, error: string | null, cause?: unknown) => {
-    if (error === null || canHalfFail(action)) settled.push(...actionIds(action));
-    const first = cause instanceof CommandFirst ? cause : null;
-    update(withResult(state, action, first?.reason ?? error, first?.command));
-    read();
-  });
+  const showResult = guarded(
+    (action: Action, error: string | null, cause: unknown, problems: string[]) => {
+      if (error === null || canHalfFail(action)) settled.push(...actionIds(action));
+      const first = cause instanceof CommandFirst ? cause : null;
+      update(withResult(state, action, first?.reason ?? error, first?.command, problems));
+      read();
+    },
+  );
   const start = (action: Action) => {
     going.add(action);
-    const ended = (error: string | null, cause?: unknown) => {
+    const ended = (error: string | null, cause: unknown, problems: string[]) => {
       going.delete(action);
-      if (phase === "open") showResult(action, error, cause);
+      if (phase === "open") showResult(action, error, cause, problems);
       if (phase !== "finishing") return;
+      for (const problem of problems) errors.write(`${plain(problem)}\n`);
       if (error !== null) {
         failed = true;
         errors.write(`${plain(error)}\n`);
       }
       if (going.size === 0) finish(() => resolve(failed ? 1 : 0));
     };
-    attempt(() => perform(action)).then(
-      () => ended(null),
+    performAny(action).then(
+      (problems) => ended(null, undefined, problems),
       (error) =>
-        ended(errorText(error) || "That didn’t work, and there is no reason given.", error),
+        ended(errorText(error) || "That didn’t work, and there is no reason given.", error, []),
     );
   };
 

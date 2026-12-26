@@ -8,7 +8,9 @@ import { type Page, withText } from "../../src/dashboard/output.ts";
 import type { SavedChoice } from "../../src/dashboard/setup.ts";
 import * as states from "../../src/dashboard/state.ts";
 import {
+  type DashboardStatus,
   initialState,
+  type PortAction,
   type State,
   type Step,
   withSetup,
@@ -28,6 +30,7 @@ import type {
   Setup,
   StartCommand,
   Status,
+  Usage,
   WrongPort,
 } from "../../src/types.ts";
 import { Screen } from "./screen.ts";
@@ -37,6 +40,7 @@ export const NOW = 1_800_000_000_000;
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
+const MB = 1024 ** 2;
 
 interface Settings {
   state?: ProjectState;
@@ -57,6 +61,10 @@ interface Settings {
   /** What runs beside it. */
   beside?: ExtraRun[];
   keepOn?: true;
+  /** It starts at login. */
+  autostart?: true;
+  /** Of a running one. Null: it wasn't measured. */
+  usage?: Usage | null;
   wrongPort?: WrongPort;
   /** For how long nobody has used it. */
   unused?: number;
@@ -65,7 +73,8 @@ interface Settings {
 export function project(name: string, settings: Settings = {}): ProjectStatus {
   const { state = "ready", age = MINUTE, ports = [["web", 3000, 42000]] } = settings;
   const { background, start, lastRun, hasOutput, of, branch, gone, setup, beside } = settings;
-  const { keepOn, wrongPort, unused } = settings;
+  const { keepOn, autostart, wrongPort, unused } = settings;
+  const { usage = uses(240, 1) } = settings;
   const mainDir = of === undefined ? undefined : `${HOME}/Projects/${of}`;
   const dir = settings.dir ?? folderOf(name, of);
   const isStopped = state === "stopped" || state === "failed";
@@ -80,11 +89,13 @@ export function project(name: string, settings: Settings = {}): ProjectStatus {
   if (mainDir !== undefined) checkout.mainDir = mainDir;
   if (setup) checkout.setup = setup;
   if (keepOn) checkout.keepOn = keepOn;
-  if (lastRun) {
+  if (autostart) checkout.autostart = autostart;
+  // A run is the last one from its start on.
+  if (lastRun || checkout.run) {
     checkout.lastRun = {
       command: DEV,
       cwd: dir,
-      startedAt: NOW - 20 * MINUTE,
+      startedAt: checkout.run?.startedAt ?? NOW - 20 * MINUTE,
       background: true,
       failed: state === "failed",
       ...lastRun,
@@ -97,10 +108,14 @@ export function project(name: string, settings: Settings = {}): ProjectStatus {
     ...(hasOutput && { hasOutput }),
     ...(branch !== undefined && { branch }),
     ...(gone && { gone }),
+    ...(usage && !isStopped && { usage }),
     ...(wrongPort && { wrongPort }),
     ...(unused !== undefined && { unusedSince: NOW - unused }),
   };
 }
+
+/** `memory` in MB, `cpu` in percent of one core. */
+export const uses = (memory: number, cpu: number | null): Usage => ({ memory: memory * MB, cpu });
 
 const folderOf = (name: string, of?: string): string =>
   of === undefined
@@ -161,15 +176,26 @@ export const withProject = (read: Status, changed: ProjectStatus): Status => ({
 
 // What the examples in docs/dashboard.md show.
 
-export const accounting = project("accounting", { age: 2 * HOUR + 14 * MINUTE, pid: 4101 });
+export const accounting = project("accounting", {
+  age: 2 * HOUR + 14 * MINUTE,
+  pid: 4101,
+  usage: uses(412, 2),
+});
 export const shop = project("shop", {
   age: 38 * MINUTE,
   pid: 4102,
   ports: [["web", 3000, 42003]],
   background: true,
   hasOutput: true,
+  usage: uses(1240, 14),
 });
-export const travel = project("travel", { state: "starting", age: 6 * SECOND, pid: 4103 });
+/** Its CPU is only known once it was measured twice. */
+export const travel = project("travel", {
+  state: "starting",
+  age: 6 * SECOND,
+  pid: 4103,
+  usage: uses(96, null),
+});
 /** Its command is only a guess. */
 export const bakery = project("bakery", {
   state: "stopped",
@@ -365,6 +391,7 @@ export const wrongPort = status(
         config: '{ "apps": { "web": { "port": 5100 } } }',
         shared: false,
         isGuess: false,
+        choose: { name: "recipe-book", port: 5100, isMain: false },
       },
     }),
     ranBefore("shop"),
@@ -373,6 +400,89 @@ export const wrongPort = status(
   PROXY,
   "accounting",
 );
+const [, recipes] = wrongPort.projects;
+/** With other things true of that project, and of its port. */
+export const wrongWith = (
+  {
+    choose,
+    ...port
+  }: Omit<Partial<WrongPort>, "choose"> & { choose?: WrongPort["choose"] | null } = {},
+  background = true,
+): Status => {
+  if (!recipes?.wrongPort || !recipes.checkout.run) throw new Error("It has no wrong port");
+  const { choose: before, ...rest } = recipes.wrongPort;
+  const chosen = choose === undefined ? before : choose;
+  return withProject(wrongPort, {
+    ...recipes,
+    checkout: { ...recipes.checkout, run: { ...recipes.checkout.run, background } },
+    wrongPort: { ...rest, ...(chosen && { choose: chosen }), ...port },
+  });
+};
+/** Its portmates.json names the port, so that has to be changed. */
+export const inFile = wrongWith({ choose: null });
+
+/** Six ports have a project, and shop has two of them. */
+export const manyPorts: Status = {
+  ...status([
+    accounting,
+    project("shop", {
+      age: 38 * MINUTE,
+      pid: 4102,
+      ports: [
+        ["web", 3001, 42003],
+        ["admin", 3002, 42004],
+      ],
+      background: true,
+      hasOutput: true,
+      usage: uses(1240, 14),
+    }),
+    project("docs", { age: 26 * HOUR, pid: 4130, ports: [["web", 4321, 42005]] }),
+    project("notes", { age: 5 * MINUTE, pid: 4131, ports: [["web", 5173, 42006]] }),
+    project("tickets", { age: 3 * MINUTE, pid: 4132, ports: [["web", 8787, 42007]] }),
+    bakery,
+  ]),
+  ports: [3000, 3001, 3002, 4321, 5173, 8787].map((port) => ({ port, holder: { kind: "proxy" } })),
+  plainLocalhost: [
+    { port: 3000, name: "accounting" },
+    { port: 3001, name: "shop" },
+    { port: 4321, name: "docs" },
+    { port: 5173, name: "notes" },
+  ],
+};
+
+const accountingAtLogin = project("accounting", {
+  age: 2 * HOUR + 14 * MINUTE,
+  pid: 4101,
+  background: true,
+  hasOutput: true,
+  usage: uses(412, 2),
+  autostart: true,
+});
+/** Two start at login, and one of those doesn't run. */
+export const atLogin = status(
+  [
+    accountingAtLogin,
+    shop,
+    ranBefore("gallery", { ports: [["web", 3005, 42009]], autostart: true }),
+    bakery,
+  ],
+  PROXY,
+  "accounting",
+);
+/** Only what starts at login runs. Two others ran before the Mac was restarted. */
+export const backAtLogin: Status = {
+  ...status(
+    [
+      accountingAtLogin,
+      ranBefore("shop", { lastRun: { startedAt: NOW - 24 * HOUR } }),
+      ranBefore("bakery", { lastRun: { startedAt: NOW - 24 * HOUR } }),
+      gallery,
+    ],
+    PROXY,
+    "accounting",
+  ),
+  resume: ["shop", "bakery"],
+};
 
 const strayTravel = program({ pid: 82_999, startedAt: NOW - 25 * MINUTE });
 /** travel holds the port, and Portmates knows how to start it. */
@@ -468,7 +578,7 @@ export const pressAll = (state: State, keys: Key[]) => states.pressAll(state, ke
 export const opened = (read: Status): State => withStatus(initialState, read);
 
 /** The state after reading this status and pressing these keys, with the opening art gone. */
-export const after = (read: Status, ...keys: string[]): State =>
+export const after = (read: DashboardStatus, ...keys: string[]): State =>
   keys.reduce<State>((state, name) => press(state, key(name)).state, {
     ...opened(read),
     opening: false,
@@ -574,6 +684,11 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
       const { status } = dashboard;
       dashboard.status = { ...status, ...change(status, ...details) };
     };
+  const setAutostart = note("setAutostart", (status, { name }: Checkout, autostart: boolean) =>
+    changing(status, [name], ({ autostart: _, ...checkout }) => ({
+      checkout: { ...checkout, ...(autostart && { autostart }) },
+    })),
+  );
   const dashboard: Dashboard = {
     screen,
     writes,
@@ -632,8 +747,26 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
         checkout: { ...checkout, ...(keepOn && { keepOn }) },
       })),
     ),
-    setDefault: note("setDefault", (_, name: string | null, ports: number[]) => ({
-      plainLocalhost: name === null ? [] : ports.map((port) => ({ port, name })),
+    async setAutostart(checkout, autostart) {
+      await setAutostart(checkout, autostart);
+      return [];
+    },
+    setPort: note("setPort", (status, { checkout, port }: PortAction) =>
+      changing(status, [checkout.name], () => ({
+        checkout: {
+          ...checkout,
+          ports: checkout.ports.map((each) => ({ ...each, publicPort: port })),
+          run: { pid: 4200, startedAt: Date.now(), background: true },
+        },
+        state: "ready",
+        wrongPort: undefined as never,
+      })),
+    ),
+    setDefault: note("setDefault", (status, name: string | null, ports: number[]) => ({
+      plainLocalhost: [
+        ...(status.plainLocalhost ?? []).filter(({ port }) => !ports.includes(port)),
+        ...(name === null ? [] : ports.map((port) => ({ port, name }))),
+      ],
     })),
     forget: note("forget", ({ projects }, { name }: Checkout) => ({
       projects: projects.filter(({ checkout }) => checkout.name !== name),

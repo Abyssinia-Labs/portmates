@@ -126,6 +126,14 @@ export function duration(ms: number): string {
   return `${Math.floor(hours / 24)}d ${two(hours % 24)}h`;
 }
 
+/** "96 MB", "1.2 GB", "12 GB", as Activity Monitor counts them. */
+export function memory(bytes: number): string {
+  const mb = bytes / 1024 ** 2;
+  if (mb < 999.5) return `${Math.round(mb)} MB`;
+  const gb = Math.max(1, mb / 1024);
+  return `${gb < 9.95 ? gb.toFixed(1) : Math.round(gb)} GB`;
+}
+
 const count = (value: number, unit: string): string => `${value} ${unit}${value === 1 ? "" : "s"}`;
 
 /** "3 hours": as many as have passed whole, or minutes in the first hour. */

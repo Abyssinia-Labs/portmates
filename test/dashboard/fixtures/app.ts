@@ -140,6 +140,15 @@ const code = await runDashboard({
   async setKeepOn() {
     throw new Error("Nothing is ever offered here.");
   },
+  async setAutostart({ name }, autostart) {
+    const found = find(name);
+    if (found && autostart) found.checkout.autostart = true;
+    else delete found?.checkout.autostart;
+    return [];
+  },
+  async setPort() {
+    throw new Error("Nothing is ever offered here.");
+  },
   async setDefault(name, ports) {
     status.plainLocalhost = name === null ? [] : ports.map((port) => ({ port, name }));
   },

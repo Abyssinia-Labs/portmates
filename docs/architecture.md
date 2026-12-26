@@ -483,9 +483,13 @@ Each part is tested against small fakes of the others, kept in its own test fold
     dashboard shows that already. It isn't unmarked: the disk may be connected next time.
   - One that begins and then fails is an ordinary failed run.
 - **With `resume`:** a marked project that starts at login is taken off its list, like any that is
-  started. The others stay there for the command. The dashboard offers them only while nothing
-  runs, so not while a project from login does.
-- **Idle:** these projects are stopped like others when nobody uses them. `on` says so.
+  started. The others stay there for the command. The dashboard offers them while nothing runs but
+  projects that start at login. The status has them only while nothing runs at all, so the
+  dashboard's command looks for them itself then, at most once a minute while nothing changes.
+- **Idle:** these projects stay on when nobody uses them (`staysOn`). `on` says so.
+- **In the dashboard**, `l` does what `on` and `off` do, through the same functions. Whether the
+  login item is turned off in macOS comes from its `problems`, asked at most once a minute, and
+  only while a project is marked. If that can't be found out, the rest is shown without it.
 - **`login.log`** in Portmates' folder has what the last login start said (0600, replaced each
   time). It ends with "Finished." when Portmates did its part.
 - **`doctor`** looks at this only while a project is marked: whether the item is there, and is
@@ -548,8 +552,11 @@ Each part is tested against small fakes of the others, kept in its own test fold
   `run.elsewhere`, and an empty list once every port answers after all.
 - **`start --wait`** ends at once with code 1 and the same explanation. As with a
   timeout, the project isn't stopped, and the message says how to.
-- The status has the same in parts (`wrongPort`). The dashboard shows the file, which always
-  works; `choose` and `isSet` are there for it to offer the port instead.
+- The status has the same in parts (`wrongPort`). With `choose`, the dashboard offers to set the
+  port, and else shows the file. After the question it looks for missing dependencies, sets the
+  port, stops the project and starts it as that run was started, with the new port in place of
+  the old one in braces. One in a terminal isn't stopped. When a step fails, the port stays set
+  and the message says what became of the project.
 - Portmates never writes the file itself.
 
 ## Started outside Portmates

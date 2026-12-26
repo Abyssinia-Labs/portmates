@@ -7,6 +7,8 @@ import { draw, paint, showsArt, tintCode } from "../../src/dashboard/view.ts";
 import type { Status, WrongPort } from "../../src/types.ts";
 import {
   after,
+  atLogin,
+  backAtLogin,
   bakery,
   beside,
   besideConvex,
@@ -21,10 +23,12 @@ import {
   heldBy,
   idle,
   idleStopped,
+  inFile,
   inSetup,
   keptOn,
   key,
   lines,
+  manyPorts,
   manyStopped,
   manyWorktrees,
   NOW,
@@ -43,11 +47,13 @@ import {
   status,
   unseen,
   unused,
+  uses,
   withBare,
   withGone,
   withProject,
   worktrees,
   wrongPort,
+  wrongWith,
 } from "./helpers.ts";
 
 const SIZES = [40, 41, 47, 59, 60, 79, 80, 81, 100, 133, 200].flatMap((columns) =>
@@ -56,13 +62,24 @@ const SIZES = [40, 41, 47, 59, 60, 79, 80, 81, 100, 133, 200].flatMap((columns) 
 
 describe("the opening art", () => {
   const boats = (state: State, columns: number) =>
-    lines(state, columns).join("\n").split("\\____/").length - 1;
+    lines(state, columns, 26).join("\n").split("\\____/").length - 1;
 
   it("has a boat for each running project, as many as fit", () => {
     assert.equal(boats(opened(everyday), 100), 3);
     assert.equal(boats(opened(everyday), 61), 2);
     assert.equal(boats(opened(everyday), 60), 0);
     assert.equal(boats(opened(status([], { kind: "nobody" })), 100), 0);
+  });
+
+  it("doesn't go when what the projects use is measured", () => {
+    const projects = everyday.projects.map(({ usage: _, ...project }) => project);
+    const [before, after] = [{ ...everyday, projects }, everyday].map((read) =>
+      lines(opened(read), 80),
+    );
+    assert.match(after?.join("\n") ?? "", /\\____\//);
+    assert.deepEqual(after?.slice(0, 6), before?.slice(0, 6));
+    assert.doesNotMatch(after?.join("\n") ?? "", /Uses/);
+    assert.match(lines(opened(everyday), 80, 25).join("\n"), /\\____\/[\s\S]*Uses/);
   });
 
   it("is only there when everything else fits as well", () => {
@@ -75,7 +92,7 @@ describe("the opening art", () => {
           assert.deepEqual(shown, [title, ...plain]);
           continue;
         }
-        const filled = (all: string[]) => all.filter((line) => line !== "");
+        const filled = (all: string[]) => all.filter((line) => !/^$|^ {2}Uses /.test(line));
         assert.deepEqual(filled(shown.slice(4)), filled(plain), `${columns} × ${rows}`);
       }
     }
@@ -147,7 +164,7 @@ describe("the screens in docs/dashboard.md", () => {
     assert.deepEqual(lines(after(manyStopped, ..."jjjj")), example(6));
     const all = lines(after(manyStopped, ..."jjjj", "s")).join("\n");
     assert.doesNotMatch(all, /more stopped/);
-    assert.match(all, /s show fewer {3}X stop all {3}q quit$/);
+    assert.match(all, /s show fewer\s+X stop all {3}q quit$/);
   });
 
   it("nothing registered yet", () => {
@@ -186,9 +203,10 @@ describe("the screens in docs/dashboard.md", () => {
     assert.deepEqual(lines(after(worktrees, "down")), example(13));
   });
 
-  it("a worktree whose folder is gone, and forgetting all of those", () => {
-    assert.deepEqual(lines(after(withGone, "down", "down")), example(14));
-    assert.deepEqual(lines(after(withGone, "down", "down", "c")), example(15));
+  it("projects whose folder is gone, and forgetting all of those", () => {
+    assert.deepEqual(lines(after(withGone)), example(14));
+    assert.deepEqual(lines(after(withGone, "c")), example(15));
+    assert.deepEqual(lines(after(withGone, "s", "down", "down")), example(30));
   });
 
   it("choosing what starts, also in a worktree", () => {
@@ -234,8 +252,25 @@ describe("the screens in docs/dashboard.md", () => {
     assert.deepEqual(lines(after(idleStopped, "down", "down")), example(28));
   });
 
+  it("80 columns, and more ports than there is room for", () => {
+    assert.deepEqual(lines(after(everyday, "down"), 80), example(29));
+    assert.deepEqual(lines(after(manyPorts, "down")), example(31));
+  });
+
+  it("starting at login: the question, chosen, turned off, and after a restart", () => {
+    assert.deepEqual(lines(after(everyday, "down", "l")), example(32));
+    assert.deepEqual(lines(after(atLogin, "down", "down")), example(33));
+    assert.deepEqual(lines(after({ ...atLogin, loginItemOff: true })), example(34));
+    assert.deepEqual(lines(after(backAtLogin)), example(35));
+  });
+
+  it("setting the port, and a portmates.json that comes before that", () => {
+    assert.deepEqual(lines(after(wrongPort, "down", "enter")), example(36));
+    assert.deepEqual(lines(after(inFile, "down")), example(37));
+  });
+
   it("the opening, here and in the README", () => {
-    assert.deepEqual(lines(opened(everyday)), example(29));
+    assert.deepEqual(lines(opened(everyday)), example(38));
     const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
     assert.ok(readme.includes(`\`\`\`text\n${lines(opened(everyday), 80).join("\n")}\n\`\`\`\n`));
   });
@@ -446,12 +481,12 @@ describe("worktrees, setup and extras", () => {
   it("a question names five gone ones, and the one about a single one is about its disk", () => {
     const gone = (i: number) => project(`gone-${i}`, { state: "stopped", gone: true });
     const read = status(Array.from({ length: 8 }, (_, i) => gone(i + 1)));
-    assert.match(shown(after(read)), /c forget all 8 gone/);
+    assert.match(shown(after(read), 60), /c forget all 8 gone/);
     assert.match(shown(after(read, "c")), /gone-1, gone-2, gone-3, gone-4, gone-5 and 3 more\n/);
     const both = status([gone(1), gone(2)]);
-    assert.match(shown(after(both)), /c forget both {3}/);
+    assert.match(shown(after(both)), /c forget both gone {3}/);
     assert.match(shown(after(beside(shopStopped), "X")), /Stop both projects\?/);
-    const single = shown(after(read, "f"));
+    const single = shown(after(read, "s", "f"));
     assert.match(single, /on a disk that isn’t plugged in/);
     assert.doesNotMatch(single, /own files stay/);
   });
@@ -617,13 +652,13 @@ describe("details", () => {
 
   it("only offers what the selected row can do", () => {
     const keys = (state: State) => lines(state).at(-1);
-    assert.match(lines(after(everyday)).at(-2) ?? "", /u stop sending localhost here/);
+    assert.match(lines(after(everyday)).at(-2) ?? "", /u stop sending localhost:3000 here/);
     assert.equal(
       keys(after(status([bakery]))),
       "  enter start   e setup   f forget   / search   q quit",
     );
     const unknown = status([project("new", { state: "stopped" })]);
-    assert.equal(keys(after(unknown)), "  e setup   f forget   / search   q quit");
+    assert.equal(keys(after(unknown)), "  e setup   f forget   / search   q quit", "no l either");
     assert.match(keys(after(idle)) ?? "", /s show all/);
     assert.match(keys(after(idle, "s")) ?? "", /s show fewer/);
     assert.equal(
@@ -863,7 +898,7 @@ describe("wrong ports, moving and what nobody uses", () => {
   });
 
   it("narrow, the port to write and the command to run are still there in whole", () => {
-    const wrong = shown(after(wrongPort, "down"), 60);
+    const wrong = shown(after(inFile, "down"), 60);
     assert.match(wrong, /recipe-book +3000 +On port 5100/);
     assert.match(wrong, /\{ "apps": \{ "web": \{ "port": 5100 \} \} \}/);
     assert.match(shown(refusedStart(), 60), /^ {2}bun install --frozen-lockfile$/m);
@@ -876,12 +911,12 @@ describe("wrong ports, moving and what nobody uses", () => {
 
   it("in a small terminal, what puts the port right goes after the lines about other ports", () => {
     const explained = (columns: number, rows: number) =>
-      /\{ "port": 5100 \} \} \}/.test(shown(after(wrongPort, "down"), columns, rows));
+      /\{ "port": 5100 \} \} \}/.test(shown(after(inFile, "down"), columns, rows));
     assert.deepEqual(
       [explained(100, 24), explained(60, 24), explained(60, 20), explained(80, 17)],
       [true, true, true, true],
     );
-    assert.match(shown(after(wrongPort, "down"), 40, 10), /^› ▲ recip\S+ +3000 +On port 5100$/m);
+    assert.match(shown(after(inFile, "down"), 40, 10), /^› ▲ recip\S+ +3000 +On port 5100$/m);
   });
 
   it("only the reason is red, and the command stands out without colour too", () => {
@@ -945,4 +980,232 @@ describe("wrong ports, moving and what nobody uses", () => {
       /Last run {2}Stopped 1 hour ago, because nobody used it/,
     );
   });
+});
+
+describe("what a project uses", () => {
+  const shown = (read: Status, columns = 100, rows = 24) =>
+    lines(after(read), columns, rows).join("\n");
+  const one = (memory: number, cpu: number | null) =>
+    status([project("shop", { usage: uses(memory, cpu) })]);
+
+  it("has columns only when something was measured, and only as many as fit", () => {
+    const without = status([project("shop", { usage: null })]);
+    for (const columns of [60, 80, 100]) {
+      assert.doesNotMatch(shown(without, columns), /Memory|CPU|Uses/, `${columns}`);
+    }
+    assert.match(shown(without), /Port {6}Status {14}Running for/, "as wide as ever");
+    assert.match(shown(one(412, 2), 90), /Memory {4}CPU {3}Running for\n› ● shop .* 412 MB {5}2%/);
+    assert.match(shown(one(412, 2), 89), /Memory {3}Running for\n/);
+    assert.match(shown(one(412, 2), 80), /Uses {6}412 MB of memory, 2% CPU, with everything it/);
+    assert.match(shown(one(412, 2), 79), /Port {4}Status\n[\s\S]*Uses {6}412 MB of memory, 2% CPU/);
+    assert.match(shown(one(412, 2), 40, 30), /Uses {6}412 MB of memory, 2% CPU\n/);
+    assert.doesNotMatch(shown(one(412, 2)), /Uses/, "the list says it all");
+  });
+
+  it("a program and a stopped project have none", () => {
+    const read = status([shop, gallery], heldBy("travel"));
+    const row = (name: string) =>
+      shown(read)
+        .split("\n")
+        .find((line) => line.includes(name)) ?? "";
+    assert.match(row("▲ travel"), /Holds the port +5h 02m$/);
+    assert.match(row("○ gallery"), /Stopped$/);
+  });
+
+  it("rounds as people say it, and has no CPU until that was measured twice", () => {
+    const cases: [number, number | null, string][] = [
+      [0.4, 0, "0 MB 0%"],
+      [96.4, null, "96 MB …"],
+      [999, 99.6, "999 MB 100%"],
+      [1000, 117.5, "1.0 GB 118%"],
+      [1229, 4, "1.2 GB 4%"],
+      [10_180, 4, "9.9 GB 4%"],
+      [10_200, 1400, "10 GB 1400%"],
+      [131_072, 4, "128 GB 4%"],
+    ];
+    for (const [memory, cpu, expected] of cases) {
+      const row =
+        shown(one(memory, cpu))
+          .split("\n")
+          .find((line) => line.startsWith("›")) ?? "";
+      const [, found = ""] = /Ready +(.*?) {2,3}1m$/.exec(row) ?? [];
+      assert.equal(found.replace(/ +/g, " "), expected);
+    }
+    assert.match(shown(one(96, null), 80), /Uses {6}96 MB of memory, with everything/);
+  });
+
+  it("goes together with the branch, before the other details", () => {
+    const read = status([project("shop", { branch: "main" }), ...idle.projects]);
+    assert.match(shown(read, 80, 24), /Branch[\s\S]*Uses/);
+    const short = shown(read, 80, 18);
+    assert.doesNotMatch(short, /Branch|Uses/);
+    assert.match(short, /Folder/);
+  });
+});
+
+describe("the ones whose folder is gone", () => {
+  const gone = (name: string) => project(name, { state: "stopped", gone: true, lastRun: {} });
+  const shown = (state: State, columns = 100, rows = 24) => lines(state, columns, rows).join("\n");
+
+  it("take no place of the five that are listed", () => {
+    const names = ["a", "b", "c", "d", "e", "f"];
+    const all = shown(
+      after(status([shop, ...names.flatMap((name) => [gone(`gone-${name}`), ranBefore(name)])])),
+    );
+    for (const name of names.slice(0, 5)) assert.match(all, new RegExp(`○ ${name} `));
+    assert.match(all, /1 more stopped\n {2}✕ 6 whose folder is gone: gone-a, /);
+    assert.doesNotMatch(all, /○ f /);
+  });
+
+  it("are named as far as there is room", () => {
+    const some = (length: number, columns: number) => {
+      const read = status([shop, ...Array.from({ length }, (_, i) => gone(`worktree-${i}-long`))]);
+      return / {2}✕ (.*)\n/.exec(shown(after(read), columns))?.[1];
+    };
+    assert.equal(some(1, 100), "1 whose folder is gone: worktree-0-long");
+    assert.match(some(9, 60) ?? "", /^9 whose folder is gone: worktree-0-long and 8 more$/);
+    assert.equal(some(9, 45), "9 whose folder is gone");
+  });
+
+  it("have the title of their group when nothing else is stopped", () => {
+    assert.match(shown(after(status([shop, gone("a")]))), /\n\n {2}Stopped\n {2}✕ 1 whose folder/);
+    const only = shown(after(status([gone("a")])));
+    assert.match(only, /\n {2}Stopped\n {2}✕ 1 whose folder is gone: a\n/);
+    assert.match(only, /c forget 1 gone/);
+    assert.doesNotMatch(only, /Choose a project/, "there is none to choose");
+  });
+
+  it("the search and s show them as rows", () => {
+    assert.match(
+      shown(after(withGone, "/", ..."grid")),
+      /› ✕ bakery-photo-grid +3000 +Folder gone/,
+    );
+    assert.doesNotMatch(shown(after(withGone, "s")), /whose folder is gone:/);
+  });
+});
+
+describe("plain localhost on each port", () => {
+  const shown = (read: Status, columns = 100, rows = 24) =>
+    lines(after(read, "down"), columns, rows).join("\n");
+
+  it("the last line has the ports that there is no room for", () => {
+    assert.match(shown(manyPorts, 60), /\n {2}3 more: 4321, 5173 and 8787\n/, "too long for more");
+    assert.match(shown(manyPorts, 100, 40), /localhost:8787 {2}shows the project list/);
+    const [first, ...others] = manyPorts.ports;
+    assert.ok(first);
+    const held = { ...manyPorts, ports: [{ ...first, holder: heldBy("a") }, ...others] };
+    held.ports[5] = { port: 8787, holder: heldBy("b", program({ pid: 7 })) };
+    assert.match(
+      shown(held),
+      /▲ localhost:3000 .*\n▲ localhost:8787 .*\n.*\n {2}3 more: 3002 shows/,
+    );
+    for (const each of held.ports) each.holder = { kind: "unknown" };
+    assert.match(shown(held), /3 more: 4321 is held, 5173 is held, 8787 is held/);
+  });
+
+  it("the details say which address it also is, unless something else has the port", () => {
+    const address = (read: Status, columns = 100) =>
+      /Address {3}(.*)/.exec(lines(after(read), columns).join("\n"))?.[1];
+    assert.equal(address(everyday), "http://accounting.localhost:3000, and plain localhost:3000");
+    assert.equal(address(everyday, 66), "http://accounting.localhost:3000, and plain localhost");
+    assert.equal(address(everyday, 45), "http://accounting.localhost:3000");
+    const [port] = everyday.ports;
+    const taken = { ...everyday, ports: [{ port: port?.port ?? 0, holder: heldBy("x") }] };
+    assert.equal(address(taken), "http://accounting.localhost:3000");
+  });
+
+  it("the key names the port, or how many", () => {
+    assert.match(shown(manyPorts), /u send its 2 ports here/);
+    const has = manyPorts.plainLocalhost?.concat({ port: 3002, name: "shop" });
+    assert.match(shown({ ...manyPorts, plainLocalhost: has ?? [] }), /u stop sending its 2 ports/);
+    assert.match(shown(everyday), /u send localhost:3000 here/);
+  });
+});
+
+describe("starting at login, on the screen", () => {
+  const shown = (state: State, columns = 100, rows = 24) => lines(state, columns, rows).join("\n");
+
+  it("fits at every size", () => {
+    assertFits(after(everyday, "down", "l"), "the question");
+    assertFits(after(atLogin), "chosen");
+    assertFits(after({ ...atLogin, loginItemOff: true }), "turned off");
+    assertFits(after(backAtLogin), "after a restart");
+    assertFits(after(manyPorts, "down"), "many ports");
+    assertFits(after(withGone), "gone");
+    const long = status(
+      Array.from({ length: 9 }, (_, i) => project(`${"n".repeat(60)}${i}`, { autostart: true })),
+    );
+    assertFits(after({ ...long, loginItemOff: true, resume: [] }), "long names");
+  });
+
+  it("a name that needs the room goes before the note", () => {
+    const name = "a".repeat(30);
+    const read = status([project(name, { autostart: true })]);
+    assert.match(shown(after(read), 80), /› ● a{12,}/);
+    assert.doesNotMatch(shown(after(read), 80), /a {2}at login/);
+    assert.match(shown(after(read), 80), /At login {2}starts by itself, and stays on until/);
+  });
+
+  it("narrow, it says the same in fewer words", () => {
+    assert.match(shown(after(atLogin), 50), /At login {2}starts by itself, and stays on\n/);
+    const off = shown(after({ ...atLogin, loginItemOff: true }), 60);
+    assert.match(off, /▲ Start at login {2}is turned off in macOS\n/);
+    assert.match(off, /At login {2}turned off in macOS’s Login Items\n/);
+    const none = shown(after({ ...everyday, loginItemOff: true }));
+    assert.doesNotMatch(none, /turned off/, "no project was chosen");
+  });
+});
+
+describe("setting a port, on the screen", () => {
+  const shown = (state: State, columns = 100) => lines(state, columns).join("\n");
+
+  it("fits at every size", () => {
+    assertFits(after(wrongPort, "down", "enter"), "the question");
+    assertFits(after(wrongWith({ isSet: true, choose: null }), "down"), "set by now");
+    assertFits(after(inFile, "down"), "a file");
+  });
+
+  it("offers enter only for the port that is sure", () => {
+    assert.match(
+      shown(after(wrongPort, "down")),
+      /Press enter to set it to 5100\.[\s\S]*enter set port 5100/,
+    );
+    const guess = shown(after(wrongWith({ found: [5100, 5101], isGuess: true }), "down"));
+    assert.doesNotMatch(guess, /enter/);
+    assert.match(guess, /Put this in portmates\.json/);
+    assert.match(shown(after(inFile, "down")), /Its portmates\.json says so/);
+  });
+
+  it("in a terminal it is only set, and the question says what is left to do", () => {
+    const asked = shown(after(wrongWith({}, false), "down", "enter"));
+    assert.match(
+      asked,
+      /It runs in a terminal, so stop it there and start it again\. Then it is at/,
+    );
+    assert.match(asked, /y set it {3}esc/);
+  });
+
+  it("for a worktree that follows its main checkout, the question names that", () => {
+    const choose = { name: "cookbook", port: 5100, isMain: true };
+    const asked = shown(after(wrongWith({ choose }), "down", "enter"));
+    assert.match(asked, /Set cookbook to port 5100\?/);
+    assert.match(asked, /That is the main checkout of recipe-book, which follows its port\./);
+  });
+
+  it("set by now, it only has to start again", () => {
+    const set = { isSet: true, choose: null } as const;
+    const here = shown(after(wrongWith(set), "down"));
+    assert.match(here, /Port 5100 is set by now, .* Press enter to start\s+it again\./);
+    assert.match(here, /enter start again/);
+    assert.match(shown(after(wrongWith(set), "down", "enter")), /Start recipe-book again on port/);
+    const terminal = shown(after(wrongWith(set, false), "down"));
+    assert.match(terminal, /Stop it in its terminal and start it\s+there again\./);
+    assert.doesNotMatch(terminal, /enter/);
+  });
+});
+
+it("the note that a project starts at login is faint", () => {
+  const drawn = draw(after(atLogin), { columns: 100, rows: 24, homeDir: HOME, now: NOW });
+  const note = drawn.flatMap(({ spans }) => spans).find(({ text }) => text === "  at login");
+  assert.deepEqual(note, { text: "  at login", faint: true });
 });

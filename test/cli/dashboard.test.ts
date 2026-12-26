@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { Context } from "../../src/commands/context.ts";
+import type { PortAction } from "../../src/dashboard/state.ts";
 import type { DashboardOptions } from "../../src/dashboard.ts";
+import { LABEL, openLoginItem } from "../../src/login-item.ts";
 import { type Checkout, PortmatesError, type Program } from "../../src/types.ts";
 import { config, folder, tempFolder } from "../registry/helpers.ts";
 import { fake } from "./fakes.ts";
@@ -384,6 +386,167 @@ test("an unexpected failure reaches the dashboard as a message, with its cause",
       assert.deepEqual([error.message, error.cause], ["bug", bug]);
       return true;
     });
+  });
+});
+
+/** Has it run once, and stopped, so that it is known how it starts. */
+async function ranOnce(context: Context, { name, dir }: Checkout, more: object = {}) {
+  const start = { command: ["vite", "--port", "{3000}"], cwd: dir, ...more };
+  const run = { pid: process.pid, startedAt: 1000, background: true, start };
+  await context.registry.setRun(name, run);
+  await context.registry.setRun(name, null);
+  return start;
+}
+
+const readOne = async ({ registry }: Context, name: string): Promise<Checkout> => {
+  const found = (await registry.read()).checkouts.find((checkout) => checkout.name === name);
+  assert.ok(found);
+  return found;
+};
+
+test("starting at login is chosen there as the command does it", async (t) => {
+  const { inDashboard, context, calls, shop } = await setUp(t);
+  const { loginItem } = context;
+  await inDashboard(async ({ setAutostart }) => {
+    await assert.rejects(setAutostart(shop, true), refusal(/hasn't run here yet/));
+    assert.deepEqual(calls, []);
+    await ranOnce(context, shop);
+    context.loginItem = { ...loginItem, problems: async () => ["It is turned off."] };
+    const now = await readOne(context, "shop");
+    assert.deepEqual(await setAutostart(now, true), ["It is turned off."]);
+    assert.equal((await readOne(context, "shop")).autostart, true);
+    assert.deepEqual(await setAutostart(now, false), []);
+    assert.equal((await readOne(context, "shop")).autostart, undefined);
+  });
+  assert.deepEqual(calls, ["install login item", "remove login item"]);
+});
+
+test("that nothing starts at login is known from the real login item, and not asked anew", async (t) => {
+  const { inDashboard, context, shop } = await setUp(t);
+  const root = context.cwd;
+  const launchctl = join(root, "launchctl");
+  const answer = (state: string) => {
+    writeFileSync(
+      launchctl,
+      `#!/bin/sh\necho x >>"${root}/asked"\necho '"${LABEL}" => ${state}'\n`,
+    );
+    chmodSync(launchctl, 0o755);
+  };
+  const agents = join(root, "agents");
+  mkdirSync(agents);
+  answer("disabled");
+  const real = openLoginItem({ agents, launchctl });
+  let asked = 0;
+  // Looking for a login shell takes long, and isn't what this is about.
+  context.loginItem = {
+    ...real,
+    check: async () => "yes",
+    problems: (marked) => {
+      asked += 1;
+      return real.problems(marked);
+    },
+  };
+  await inDashboard(async ({ readStatus, setAutostart }) => {
+    const isOff = async () => (await readStatus()).loginItemOff;
+    assert.equal(await isOff(), undefined);
+    assert.equal(asked, 0, "no project starts at login");
+    await ranOnce(context, shop);
+    await setAutostart(await readOne(context, "shop"), true);
+    asked = 0;
+    assert.deepEqual([await isOff(), await isOff(), asked], [true, true, 1]);
+    answer("enabled");
+    await setAutostart(await readOne(context, "shop"), true);
+    assert.equal(await isOff(), undefined);
+  });
+  context.loginItem = { ...real, problems: () => Promise.reject(new Error("no launchctl")) };
+  await inDashboard(async ({ readStatus }) => {
+    const { projects, loginItemOff } = await readStatus();
+    assert.deepEqual([projects.length, loginItemOff], [1, undefined], "the rest is still shown");
+  });
+});
+
+test("what ran before is offered while only projects run that start at login", async (t) => {
+  const { inDashboard, context, running, shop } = await setUp(t);
+  const { registry } = context;
+  const blog = await registry.ensure(folder(context.cwd, "blog"));
+  const docs = await registry.ensure(folder(context.cwd, "docs"));
+  for (const checkout of [shop, blog]) {
+    const start = { command: ["make"], cwd: checkout.dir };
+    // Cut off by a restart: its run is still there, and nothing runs.
+    await registry.setRun(checkout.name, {
+      pid: 999_999,
+      startedAt: Date.now(),
+      background: true,
+      start,
+    });
+  }
+  await registry.setAutostart("docs", true);
+  const startedAt = Date.now();
+  await registry.setRun("docs", { pid: process.pid, startedAt, background: true });
+  running.add("docs");
+  await inDashboard(async ({ readStatus }) => {
+    const resume = async () => ((await readStatus()).resume ?? []).toSorted();
+    assert.deepEqual(await resume(), ["blog", "shop"]);
+    await registry.setAutostart(docs.name, false);
+    assert.deepEqual(await resume(), [], "the person started one");
+  });
+});
+
+test("setting a port there restarts a project in the background, and only that", async (t) => {
+  const { inDashboard, context, calls, shop } = await setUp(t);
+  const { registry } = context;
+  const extras = [{ name: "convex", command: ["npm", "run", "convex"] }];
+  const start = { command: ["vite", "--port", "{3000}"], cwd: shop.dir, extras };
+  const run = (background: boolean) =>
+    registry.setRun("shop", { pid: process.pid, startedAt: Date.now(), background, start });
+  const change = async (more: Partial<PortAction> = {}): Promise<PortAction> => ({
+    kind: "setPort",
+    checkout: await readOne(context, "shop"),
+    port: 5100,
+    owner: "shop",
+    ...more,
+  });
+  const chosen = async () => (await readOne(context, "shop")).chosenPort;
+  const restarted = [
+    "stopProject shop",
+    "ensureProxy",
+    `startInBackground shop: vite --port {5100} in ${shop.dir} with npm run convex`,
+  ];
+  const sorted = () => {
+    const [first, ...rest] = calls.splice(0);
+    return [first, ...rest.sort()];
+  };
+  await inDashboard(async ({ setPort }) => {
+    await run(false);
+    await setPort(await change());
+    assert.deepEqual([await chosen(), calls], [5100, []], "one in a terminal goes on");
+
+    await registry.setPort("shop", null);
+    await run(true);
+    await setPort(await change());
+    assert.deepEqual([await chosen(), sorted()], [5100, restarted]);
+
+    await registry.setPort("shop", 5200);
+    await setPort(await change({ isSet: true }));
+    assert.deepEqual([await chosen(), sorted()], [5200, restarted], "only started again");
+
+    await registry.setPort("shop", null);
+    const { stopProject } = context;
+    context.stopProject = () => Promise.reject(new PortmatesError("It didn't end."));
+    await assert.rejects(
+      setPort(await change()),
+      refusal(/^shop is set to port 5100, but it still runs as before: It didn't end\.$/),
+    );
+    assert.deepEqual([await chosen(), calls], [5100, []]);
+
+    context.stopProject = stopProject;
+    context.startInBackground = () => Promise.reject(new PortmatesError("It ended at once."));
+    await assert.rejects(
+      setPort(await change()),
+      refusal(
+        /^shop is set to port 5100, but shop could not .* press enter .*\nIt ended at once\.$/,
+      ),
+    );
   });
 });
 

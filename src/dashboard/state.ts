@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { joined } from "../commands/context.ts";
+import { joined, onLocalhost } from "../commands/context.ts";
 import { wasIdle } from "../registry.ts";
 import type { Script } from "../status.ts";
 import type { Checkout, Program, ProjectStatus, StartCommand, Status } from "../types.ts";
@@ -32,23 +32,53 @@ export interface MoveAction {
   start: StartCommand & { guessed: boolean };
 }
 
+/** Has a project start when the person logs in, or no longer. */
+export interface AutostartAction {
+  kind: "setAutostart";
+  checkout: Checkout;
+  autostart: boolean;
+  /** No other project does, so this adds the login item, or removes it. */
+  isOnly: boolean;
+}
+
+/** Sets the port on which a project turned out to answer, and starts it again if it can. */
+export interface PortAction {
+  kind: "setPort";
+  checkout: Checkout;
+  port: number;
+  /** Whose port it is: the main checkout's name, for a worktree that follows that one. */
+  owner: string;
+  /** It is set by now, so all that is left is to start it again. */
+  isSet?: true;
+}
+
 /** What is asked about: this run, program or command, whatever is selected by the time of the answer. */
 export type Question =
   | StartAction
   | { kind: "stopProject"; checkout: Checkout }
   | { kind: "stopProgram"; row: ProgramRow }
   | MoveAction
+  | AutostartAction
+  | PortAction
   /** `gone`: its folder isn't there. */
   | { kind: "forget"; checkout: Checkout; gone?: true }
   | { kind: "stopAll"; checkouts: Checkout[] }
   /** Every project whose folder is gone. */
   | { kind: "forgetGone"; checkouts: Checkout[] };
 
+/** On which of the selected project's ports plain localhost goes to it, or no longer does. */
+export interface PlainChange {
+  /** Null: to the list of projects. */
+  name: string | null;
+  ports: number[];
+  /** The projects that lose one of these ports. Missing when none does. */
+  from?: string[];
+}
+
 export type Action =
   | { kind: "quit" }
   | { kind: "open"; checkout: Checkout }
-  /** On which of the selected project's ports plain localhost goes to it, or no longer does. */
-  | { kind: "setDefault"; name: string | null; ports: number[] }
+  | ({ kind: "setDefault" } & PlainChange)
   /** Whether it stays on although nobody uses it. */
   | { kind: "setKeepOn"; checkout: Checkout; keepOn: boolean }
   /** Starts these again as they ran last. */
@@ -72,9 +102,15 @@ export interface Message {
   failed?: string[];
 }
 
+/** The status, with what only the dashboard asks for. */
+export interface DashboardStatus extends Status {
+  /** The login item is turned off in macOS, so no project starts at login. */
+  loginItemOff?: boolean;
+}
+
 export interface State {
   /** Null until the first read is done. */
-  status: Status | null;
+  status: DashboardStatus | null;
   /** Whether the art may still be shown. It is only for the opening, and doesn't come back. */
   opening: boolean;
   /** Why the last read failed. */
@@ -172,7 +208,14 @@ export function actionIds(action: Action): string[] {
     case "forget":
     case "saveSetup":
     case "setKeepOn":
+    case "setAutostart":
       return [`${action.kind} ${action.checkout.name}`];
+    case "setPort": {
+      const { name, run } = action.checkout;
+      // What runs in a terminal goes on, and is started again there.
+      if (!run?.background) return [`${action.kind} ${name}`];
+      return [stopId(action.checkout), `start ${name}`];
+    }
     case "resume":
       return action.checkouts.map(({ name }) => `start ${name}`);
     case "forgetGone":
@@ -184,7 +227,7 @@ export function actionIds(action: Action): string[] {
 
 /** Whether a part of it can fail while the rest was done. */
 export const canHalfFail = (action: Action): boolean =>
-  "checkouts" in action || action.kind === "move";
+  "checkouts" in action || action.kind === "move" || action.kind === "setPort";
 
 export const isStopping = (state: State, row: Row): boolean =>
   state.busy.includes(row.kind === "program" ? row.id : stopId(row.project.checkout));
@@ -228,11 +271,28 @@ const projectRow = (project: ProjectStatus): ProjectRow => ({
   project,
 });
 
-/** The ones used last, and the selected one: a search may have found it further down. */
-const listedStopped = ({ showAll, selected }: State, status: Status): ProjectRow[] =>
-  stoppedProjects(status)
+/**
+ * The ones used last, those that start at login, and the selected one: a search may have found
+ * it further down. The ones whose folder is gone have a line of their own instead.
+ */
+function listedStopped({ showAll, selected }: State, status: Status): ProjectRow[] {
+  let recent = 0;
+  return stoppedProjects(status)
     .map(projectRow)
-    .filter((row, i) => showAll || i < STOPPED_LISTED || row.id === selected);
+    .filter(({ id, project }) => {
+      if (!project.gone) recent += 1;
+      const isListed = recent <= STOPPED_LISTED || project.checkout.autostart === true;
+      return showAll || id === selected || (isListed && !project.gone);
+    });
+}
+
+/** The ones whose folder is gone and that aren't listed. */
+export function hiddenGone(state: State, status: Status): Checkout[] {
+  const listed = new Set(listedStopped(state, status).map(({ id }) => id));
+  return stoppedProjects(status)
+    .filter((project) => project.gone && !listed.has(projectRow(project).id))
+    .map(({ checkout }) => checkout);
+}
 
 /** Puts worktrees below their project when that is among these too, where the first of them was. */
 function families(rows: ProjectRow[]): ProjectRow[] {
@@ -254,9 +314,18 @@ function families(rows: ProjectRow[]): ProjectRow[] {
   return [...found.values()].flat();
 }
 
-/** How many stopped projects aren't listed. */
+/** How many stopped projects aren't listed, besides the ones whose folder is gone. */
 export const moreStopped = (state: State, status: Status): number =>
-  stoppedProjects(status).length - listedStopped(state, status).length;
+  stoppedProjects(status).length -
+  listedStopped(state, status).length -
+  hiddenGone(state, status).length;
+
+/** Whether there is a difference between listing all stopped projects and only some. */
+function canToggleStopped(state: State, status: Status): boolean {
+  const selected = state.showAll ? null : state.selected;
+  const few = listedStopped({ ...state, showAll: false, selected }, status);
+  return few.length < stoppedProjects(status).length;
+}
 
 /** What the search looks for: names have no spaces or capitals. */
 export const searchTerm = (search: string): string => search.trim().toLowerCase();
@@ -290,7 +359,7 @@ function settle(before: State): State {
   const rows = rowsOf(before);
   // At first a project, so that enter does something: the first running one, or else the
   // one that was used last. Not a program from outside, which may be above those.
-  const last = before.status?.projects.find((project) => !isRunning(project));
+  const last = before.status?.projects.find((project) => !isRunning(project) && !project.gone);
   const isIdle = before.status !== null && runningProjects(before.status).length === 0;
   const first =
     rows.find((row) => row.kind === "project" && (!isIdle || row.project === last)) ?? rows[0];
@@ -312,16 +381,22 @@ export interface Choices {
   /** What it would be from then on. */
   keepOn: { checkout: Checkout; keepOn: boolean } | null;
   /** Null as the name: gives plain localhost up. */
-  setDefault: { name: string | null; ports: number[] } | null;
+  setDefault: PlainChange | null;
+  autostart: AutostartAction | null;
+  setPort: PortAction | null;
   forget: Question | null;
   /** The project whose setup can be opened. */
   setup: Checkout | null;
   stopAll: Question | null;
+  /** All whose folder is gone, or the only one when that isn't selected. */
   forgetGone: Question | null;
   resume: { kind: "resume"; checkouts: Checkout[] } | null;
   search: boolean;
   toggleStopped: boolean;
 }
+
+const isFree = ({ busy }: State, action: Action): boolean =>
+  !actionIds(action).some((id) => busy.includes(id));
 
 /** The projects that run and aren't being stopped already. */
 const stoppable = (state: State, status: Status): Checkout[] =>
@@ -349,7 +424,8 @@ function movable(state: State, status: Status, row: ProgramRow): MoveAction | nu
 /** Whether it is stopped when nobody uses it can be chosen where the screen says something about that. */
 function keepable(status: Status, project: ProjectStatus): Choices["keepOn"] {
   const { checkout, gone, wrongPort, unusedSince } = project;
-  if (!status.idleHours || gone || wrongPort) return null;
+  // One that starts at login stays on because of that.
+  if (!status.idleHours || gone || wrongPort || checkout.autostart) return null;
   const keepOn = checkout.keepOn !== true;
   const isSaid = isRunning(project)
     ? checkout.run?.background === true && (!keepOn || unusedSince !== undefined)
@@ -357,9 +433,41 @@ function keepable(status: Status, project: ProjectStatus): Choices["keepOn"] {
   return isSaid ? { checkout, keepOn } : null;
 }
 
+/** Starting at login needs a command that is known for sure, since nobody can be asked then. */
+function autostartable(status: Status, project: ProjectStatus): AutostartAction | null {
+  const { checkout, start, gone, wrongPort } = project;
+  const { setup, lastRun } = checkout;
+  if (gone) return null;
+  const isKnown = isRunning(project)
+    ? (setup?.start ?? lastRun) !== undefined
+    : start?.guessed === false;
+  const autostart = !checkout.autostart;
+  if (autostart && (!isKnown || wrongPort)) return null;
+  const isOnly = !status.projects.some(
+    (other) => other.checkout.autostart && other.checkout.name !== checkout.name,
+  );
+  return { kind: "setAutostart", checkout, autostart, isOnly };
+}
+
+/** What puts its port right, when that is sure and nothing has to be written in a file. */
+function portToSet({ checkout, wrongPort }: ProjectStatus): PortAction | null {
+  if (!wrongPort) return null;
+  const { choose, found, isGuess, isSet } = wrongPort;
+  const [port] = found;
+  if (isSet && port !== undefined) {
+    // From here only a run in the background can be started again.
+    if (!checkout.run?.background) return null;
+    return { kind: "setPort", checkout, port, owner: checkout.name, isSet };
+  }
+  if (!choose || isGuess) return null;
+  return { kind: "setPort", checkout, port: choose.port, owner: choose.name };
+}
+
 function resumable(state: State, status: Status): Choices["resume"] {
   const names = new Set(status.resume);
-  if (names.size === 0 || runningProjects(status).length > 0) return null;
+  // What starts at login runs by itself, so somebody can still have come back just now.
+  const isBack = runningProjects(status).every(({ checkout }) => checkout.autostart);
+  if (names.size === 0 || !isBack) return null;
   const waiting = status.projects.filter(({ checkout }) => names.has(checkout.name));
   // While one of them is on its way, the next read says what is left.
   if (waiting.length === 0 || waiting.some((project) => isBeingStarted(state, project)))
@@ -370,7 +478,7 @@ function resumable(state: State, status: Status): Choices["resume"] {
 export function choices(state: State): Choices {
   const row = selectedRow(state);
   const { status } = state;
-  const free = (action: Action) => !actionIds(action).some((id) => state.busy.includes(id));
+  const free = (action: Action) => isFree(state, action);
   const found: Choices = {
     open: null,
     start: null,
@@ -379,15 +487,24 @@ export function choices(state: State): Choices {
     move: null,
     keepOn: null,
     setDefault: null,
+    autostart: null,
+    setPort: null,
     forget: null,
     setup: null,
     stopAll: null,
     forgetGone: null,
     resume: status && resumable(state, status),
     search: status !== null && status.projects.length > 0,
-    toggleStopped: status !== null && stoppedProjects(status).length > STOPPED_LISTED,
+    toggleStopped: status !== null && canToggleStopped(state, status),
   };
-  if (!row || !status) return found;
+  if (!status) return found;
+  const lost = goneOnes(state, status);
+  const [first] = lost;
+  if (lost.length > 1) found.forgetGone = { kind: "forgetGone", checkouts: lost };
+  else if (first && row?.id !== `project ${first.name}`) {
+    found.forgetGone = { kind: "forget", checkout: first, gone: true };
+  }
+  if (!row) return found;
   const running = stoppable(state, status);
   if (running.length > 1) found.stopAll = { kind: "stopAll", checkouts: running };
   if (row.kind === "program") {
@@ -403,13 +520,11 @@ export function choices(state: State): Choices {
   if (isStopping(state, row) || isBeingStarted(state, row.project)) return found;
   const keep = keepable(status, row.project);
   if (keep && free({ kind: "setKeepOn", ...keep })) found.keepOn = keep;
+  const login = autostartable(status, row.project);
+  if (login && !isSaving && free(login)) found.autostart = login;
 
   if (!isRunning(row.project)) {
     const forget: Question = { kind: "forget", checkout, ...(gone && { gone }) };
-    if (gone) {
-      const checkouts = goneOnes(state, status);
-      if (checkouts.length > 1) found.forgetGone = { kind: "forgetGone", checkouts };
-    }
     if (!free(forget)) return found;
     found.forget = forget;
     // What it starts with is only known again once a choice was saved and read.
@@ -420,11 +535,18 @@ export function choices(state: State): Choices {
   const leadsNowhere = wrongPort?.expected.length === checkout.ports.length;
   if (row.project.state !== "starting" && !leadsNowhere) found.open = checkout;
   found.stop = { kind: "stopProject", checkout };
+  const right = portToSet(row.project);
+  if (right && free(right)) found.setPort = right;
   const ports = checkout.ports.map(({ publicPort }) => publicPort);
   const plain = ports.filter((port) => plainName(status, port) === checkout.name);
   if (leadsNowhere && plain.length === 0) return found;
   const name = leadsNowhere || plain.length === ports.length ? null : checkout.name;
-  const change = { name, ports: name === null ? plain : ports };
+  const change: PlainChange = { name, ports: name === null ? plain : ports };
+  if (name !== null) {
+    const before = ports.map((port) => plainName(status, port));
+    const from = before.filter((other) => other !== null && other !== name) as string[];
+    if (from.length > 0) change.from = [...new Set(from)];
+  }
   if (free({ kind: "setDefault", ...change })) found.setDefault = change;
   return found;
 }
@@ -457,6 +579,7 @@ export function press(before: State, key: Key, page: Page): Step {
   const { open, start, output, stop, setDefault, search, toggleStopped } = found;
   const ask = (question: Question | null) => only(question ? { ...state, question } : state);
   if (key.kind === "enter") {
+    if (found.setPort) return ask(found.setPort);
     // Only a command that ran before is started without a question.
     if (start)
       return start.start.guessed ? only({ ...state, question: start }) : begin(state, start);
@@ -491,6 +614,12 @@ export function press(before: State, key: Key, page: Page): Step {
       return ask(found.move);
     case "i":
       return found.keepOn ? begin(state, { kind: "setKeepOn", ...found.keepOn }) : only(state);
+    case "l": {
+      const { autostart } = found;
+      // The first one adds something to macOS. After that it is as easy to undo as to do.
+      if (autostart?.autostart && autostart.isOnly) return ask(autostart);
+      return autostart ? begin(state, autostart) : only(state);
+    }
     case "o":
       return only(output === null ? state : { ...state, output: openOutput(output) });
     case "f":
@@ -586,7 +715,8 @@ export function pressAll(
   for (const key of keys) {
     if (state.question && state.question !== before.question && key.kind === "text") continue;
     if (letters > 1 && key.kind === "text" && isDeliberate(key.text, state)) continue;
-    const acts = state.setup !== null || choices(state).start !== null;
+    const { start, setPort } = choices(state);
+    const acts = state.setup !== null || start !== null || setPort !== null;
     if (key.kind === "enter" && letters > 0 && !state.question && acts) continue;
     const step = press(state, key, page);
     state = step.state;
@@ -598,7 +728,7 @@ export function pressAll(
 /** Whether this letter is a key that only counts when it was pressed on its own. */
 function isDeliberate(letter: string, { question, output, setup, search }: State): boolean {
   if (question || output || search !== null) return false;
-  return (setup ? "m " : "rceXmi").includes(letter);
+  return (setup ? "m " : "rceXmil").includes(letter);
 }
 
 function move(state: State, by: number): State {
@@ -609,9 +739,13 @@ function move(state: State, by: number): State {
 
 function begin(state: State, action: Action): Step {
   const started = { ...state, busy: [...state.busy, ...actionIds(action)] };
-  if (action.kind !== "open") return { state: started, action };
-  const message = { text: `Opening ${clean(action.checkout.name)}…`, error: false };
-  return { state: { ...started, message }, action };
+  let text = "";
+  if (action.kind === "open") text = `Opening ${clean(action.checkout.name)}…`;
+  // It asks the person's shell, which can take a while.
+  if (action.kind === "setAutostart" && action.autostart) {
+    text = `Checking whether ${clean(action.checkout.name)} can start when you log in…`;
+  }
+  return { state: text ? { ...started, message: { text, error: false } } : started, action };
 }
 
 /** From here on, a read can tell whether the message is still true. An earlier one can't. */
@@ -624,7 +758,7 @@ export const withReadBegun = (state: State): State =>
  * The state after a read. `settled` are the actions that had finished before the
  * read began: from now on the status itself says how those ended.
  */
-export function withStatus(before: State, status: Status, settled: string[] = []): State {
+export function withStatus(before: State, status: DashboardStatus, settled: string[] = []): State {
   const state: State = {
     ...before,
     status,
@@ -693,8 +827,15 @@ function stillTrue(message: Message, status: Status): Message | null {
   switch (action?.kind) {
     case "start":
     case "move":
+    case "setPort":
     case "resume": {
       if (error && !message.failed && action.kind === "resume") return whileSame(names);
+      if (action.kind === "setPort") {
+        const { name, run } = action.checkout;
+        if (error && !message.failed) return whileSame([name]);
+        // In a terminal it goes on as it is, until somebody does what the message says.
+        if (!run?.background) return runs(name) === runId(action.checkout) ? message : null;
+      }
       if (error && action.kind === "move") {
         const { id } = action.row;
         // It is still there, so the message is about why it couldn't be stopped.
@@ -752,6 +893,12 @@ function stillTrue(message: Message, status: Status): Message | null {
       const isKept = project?.checkout.keepOn === true;
       return project && isKept === action.keepOn ? message : null;
     }
+    case "setAutostart": {
+      if (error) return message;
+      const project = find(action.checkout.name);
+      const starts = project?.checkout.autostart === true;
+      return project && starts === action.autostart ? message : null;
+    }
     case "setDefault": {
       if (error) return message;
       const { name, ports } = action;
@@ -788,6 +935,8 @@ const OUTCOME = {
   stopProgram: "stopped",
   stopAll: "stopped",
   move: "moved",
+  setAutostart: "changed",
+  setPort: "changed",
   forget: "forgotten",
   forgetGone: "forgotten",
 };
@@ -816,24 +965,38 @@ function stillThere(question: Question, state: State, status: Status): boolean {
   const { name, dir, run } = question.checkout;
   const now = status.projects.find((project) => project.checkout.name === name);
   if (!now || now.checkout.dir !== dir) return false;
+  if (question.kind === "setAutostart") {
+    const { autostart, isOnly } = question;
+    const change = autostartable(status, now);
+    return change?.autostart === autostart && change.isOnly === isOnly;
+  }
   if (question.kind === "forget") return !isRunning(now) && now.gone === question.gone;
   if (question.kind === "start") {
     return !isRunning(now) && isDeepStrictEqual(now.start, question.start);
+  }
+  if (question.kind === "setPort") {
+    const change = portToSet(now);
+    if (change?.port !== question.port || change.owner !== question.owner) return false;
+    if (change.isSet !== question.isSet) return false;
   }
   const current = now.checkout.run;
   return isRunning(now) && current?.pid === run?.pid && current?.startedAt === run?.startedAt;
 }
 
-/** The state after an action. `error` is why it failed, or null, and `command` what to run first. */
+/**
+ * The state after an action. `error` is why it failed, or null, and `command` what to run
+ * first. `problems` are what to say about it although it was done.
+ */
 export function withResult(
   state: State,
   action: Action,
   error: string | null,
   command?: string,
+  problems: string[] = [],
 ): State {
   const message: Message = error
     ? { text: error, error: true, of: action, ...(command !== undefined && { command }) }
-    : { text: done(action), error: false, of: action };
+    : { text: [done(action), ...problems].join("\n"), error: false, of: action };
   // Until the next read the list still shows how it was, so the action isn't over for it:
   // what was stopped would look alive again, and `u` would do the opposite. Of several, some
   // may have worked.
@@ -862,6 +1025,10 @@ function doing(action: Action): string {
       return `moving ${clean(action.checkout.name)} to Portmates`;
     case "setKeepOn":
       return `changing whether ${clean(action.checkout.name)} stays on`;
+    case "setAutostart":
+      return `changing whether ${clean(action.checkout.name)} starts when you log in`;
+    case "setPort":
+      return `setting the port of ${clean(action.owner)}`;
     case "stopAll":
       return `stopping ${allOf(action.checkouts)} projects`;
     case "resume":
@@ -924,10 +1091,34 @@ function done(action: Action): string {
       if (action.gone) return `Forgot ${clean(action.checkout.name)}.`;
       return `Forgot ${clean(action.checkout.name)}. Its own files are still there.`;
     case "setDefault":
-      return action.name === null
-        ? `Plain localhost now shows the project list on ${portWords(action.ports)}.`
-        : `Plain localhost now goes to ${clean(action.name)} on ${portWords(action.ports)}.`;
+      return plainText(action);
+    case "setAutostart": {
+      const name = clean(action.checkout.name);
+      if (action.autostart) return `${name} starts when you log in from now on, and then stays on.`;
+      const last = action.isOnly ? " No project does now, so the login item is gone." : "";
+      return `${name} no longer starts when you log in.${last}`;
+    }
+    case "setPort": {
+      const { checkout, port, owner, isSet } = action;
+      const name = clean(checkout.name);
+      if (isSet) return `${name} was started again, on port ${port}.`;
+      const set = `${clean(owner)} is set to port ${port}`;
+      const isOwn = owner === checkout.name;
+      if (checkout.run?.background)
+        return `${set}, and ${isOwn ? "" : `${name} `}was started again.`;
+      // How to start it again is in the details.
+      return `${set}, which counts from ${isOwn ? "its next start" : `the next start of ${name}`}.`;
+    }
     case "quit":
       return "";
   }
+}
+
+/** "Plain localhost:3000 now goes to blog, and no longer to shop." */
+function plainText({ name, ports, from = [] }: PlainChange): string {
+  const isOne = ports.length === 1;
+  const hosts = `Plain ${onLocalhost(ports)} now`;
+  if (name === null) return `${hosts} ${isOne ? "shows" : "show"} the project list.`;
+  const lost = from.length > 0 ? `, and no longer to ${joined(from.map(clean))}` : "";
+  return `${hosts} ${isOne ? "goes" : "go"} to ${clean(name)}${lost}.`;
 }

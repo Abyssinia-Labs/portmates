@@ -189,9 +189,14 @@ test("resume and the dashboard refuse that worktree too, and only that", async (
   assert.ok(fix?.lastRun);
   const { lastRun } = fix;
   calls.length = 0;
-  await inDashboard(async ({ startProject, moveProject, resume }) => {
+  await inDashboard(async ({ startProject, moveProject, setPort, resume }) => {
     await assert.rejects(startProject(fix, lastRun), refusedThere("started"));
     await assert.rejects(moveProject(stray, 3000, fix, lastRun), refusedThere("moved"));
+    const run = { pid: 900, startedAt: 1, background: true };
+    const change = { checkout: { ...fix, run }, port: 5100, owner: fix.name };
+    await assert.rejects(setPort({ kind: "setPort", ...change }), refusedThere("changed"));
+    const now = (await context.registry.read()).checkouts;
+    assert.ok(now.every(({ chosenPort }) => chosenPort === undefined));
     assert.deepEqual(calls, []);
     await assert.rejects(resume(checkouts), refused);
     assert.deepEqual(calls.sort(), ["ensureProxy", `startInBackground shop: vite in ${main}`]);

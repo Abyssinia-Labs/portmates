@@ -1,22 +1,33 @@
 import { address, joined, localhosts } from "../commands/context.ts";
 import { either } from "../elsewhere.ts";
 import { wasIdle } from "../registry.ts";
-import type { Checkout, LastRun, PortStatus, ProjectStatus, Status, WrongPort } from "../types.ts";
+import type {
+  Checkout,
+  LastRun,
+  PortMapping,
+  PortStatus,
+  ProjectStatus,
+  Status,
+  Usage,
+} from "../types.ts";
 import { ART_COLUMNS, artLines } from "./art.ts";
 import type { Rgb } from "./keys.ts";
 import { type Output, type Page, plain, visible } from "./output.ts";
 import { can, isWorktree, mainName, mainOf, type ScriptRow, type Setup } from "./setup.ts";
 import {
+  type AutostartAction,
   allOf,
   choices,
   type Group,
   groups,
+  hiddenGone,
   isBeingStarted,
   isRunning,
   isStopping,
   type Message,
   type MoveAction,
   moreStopped,
+  type PortAction,
   type ProgramRow,
   plainName,
   portWords,
@@ -34,6 +45,7 @@ import {
   ends,
   lasting,
   left,
+  memory,
   shellPath,
   shortPath,
   someOf,
@@ -69,11 +81,17 @@ export interface Screen {
 
 export const MIN_COLUMNS = 40;
 export const MIN_ROWS = 10;
-/** Below this, "Running for" goes. */
+/** Below this, "Running for" goes, and the memory. */
 const WIDE_COLUMNS = 80;
+/** Below this, the CPU goes, when it was measured. */
+const CPU_COLUMNS = 90;
+/** A name leaves at least this much free for "at login" to stand behind it. */
+const NOTE_ROOM = 10;
 const DETAIL_LINES = 5;
 /** Fewer lines of the list than this aren't worth keeping something else for. */
 const LIST_LINES = 5;
+/** The same for what puts a wrong port right, which stands nowhere else. */
+const WRONG_LINES = 3;
 const LABEL_WIDTH = 10;
 /** How many projects a question names. */
 const NAMED = 5;
@@ -135,20 +153,25 @@ function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
   // What ran before takes some lines of the list, and stopped projects have less to say.
   // It doesn't scroll with the list, because r starts all that it names.
   const { resume } = state.search === null ? choices(state) : { resume: null };
-  let before = resume ? [...resumeLines(resume.checkouts, columns - 2), BLANK] : [];
+  const atLogin = state.status ? runningProjects(state.status).map(({ checkout }) => checkout) : [];
+  let before = resume ? [...resumeLines(resume.checkouts, atLogin, columns - 2), BLANK] : [];
   const command = state.message?.command;
   const least = resume || command !== undefined ? DETAIL_LINES - 1 : DETAIL_LINES;
-  const describeRow = (withBranch: boolean) => {
-    const found = question ?? (row ? detailLines(row, state, screen, withBranch) : null);
+  /** The branch and what it uses are the first to go. */
+  const describeRow = (extra: Extra) => {
+    const found = question ?? (row ? detailLines(row, state, screen, extra) : null);
     if (found) while (found.length < least) found.push(BLANK);
     return found;
   };
-  let details = describeRow(true);
+  let details = describeRow({ branch: true, uses: true });
 
   const count = state.status ? runningProjects(state.status).length : 0;
   const running = state.status ? `${count} running` : "";
   const title = [titleLine("Portmates", [faint(running)], screen)];
-  const tops = state.search === null ? portLines(state, screen) : [searchLine(state, screen)];
+  const tops =
+    state.search === null
+      ? [...portLines(state, screen), ...loginItemLines(state, screen)]
+      : [searchLine(state, screen)];
   const body = bodyLines(state, screen);
 
   // What there is no room for goes in this order, until the list has a few lines.
@@ -166,11 +189,19 @@ function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
     ...keyLines(state, screen, parts.details),
   ];
   const room = () => rows - above().length - before.length - below().length;
-  // The art is only for looks, so nothing at all makes way for it.
+  // The art is only for looks, so nothing makes way for it but what a project uses: that is only
+  // measured some seconds after the start, and the art would go again right then.
   parts.art = state.opening && state.search === null && columns >= ART_COLUMNS;
-  if (room() < body.lines.length) parts.art = false;
+  if (parts.art && room() < body.lines.length) {
+    const all = details;
+    details = describeRow({ branch: true, uses: false });
+    if (room() < body.lines.length) {
+      parts.art = false;
+      details = all;
+    }
+  }
   const enough = Math.min(LIST_LINES, body.lines.length);
-  if (room() < enough && !question) details = describeRow(false);
+  if (room() < enough && !question) details = describeRow({ branch: false, uses: false });
   // What puts a wrong port right stands nowhere else, so there the details go last.
   const isWrong = row?.kind === "project" && row.project.wrongPort !== undefined;
   if (room() < enough && !question && !isWrong) parts.details = false;
@@ -178,7 +209,10 @@ function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
   if (room() < enough) before = [];
   if (room() < enough) parts.tops = Math.min(1, tops.length);
   if (room() < enough && state.search === null) parts.tops = 0;
-  if (room() < enough && !question) parts.details = false;
+  // The project itself has to stay in sight, and where the list goes on.
+  if (room() < (isWrong ? Math.min(WRONG_LINES, enough) : enough) && !question) {
+    parts.details = false;
+  }
   if (room() < enough) parts.rule = false;
 
   // A question matters more than the list, and its first lines and keys most of all.
@@ -375,22 +409,55 @@ function portLines(state: State, screen: Screen): Line[] {
     ...shown.filter(({ holder }) => holder.kind !== "proxy"),
     ...shown.filter(({ holder }) => holder.kind === "proxy"),
   ];
-  const rest = sorted.slice(limit - 1).map(({ port }) => String(port));
+  const rest = sorted.slice(limit - 1);
+  const said = rest.map(({ port, holder }) => {
+    if (holder.kind !== "proxy") return `${port} is held`;
+    const name = plainRunning(status, port);
+    return name === null ? `${port} shows the list` : `${port} goes to ${clean(name)}`;
+  });
+  const ports = rest.map(({ port }) => String(port));
+  const room = screen.columns - 12;
+  const all = said.join(", ");
+  const words = width(all) <= room ? all : someOf(ports, room);
   return [
     ...sorted.slice(0, limit - 1).map((each) => portLine(each, status, screen)),
-    line(faint(`  ${rest.length} more: ${someOf(rest, screen.columns - 12)}`)),
+    line(faint(`  ${rest.length} more: ${words}`)),
   ];
+}
+
+/** The project that plain localhost leads to on this port. One that doesn't run gets nothing. */
+function plainRunning(status: Status, port: number): string | null {
+  const name = plainName(status, port);
+  return runningProjects(status).some(({ checkout }) => checkout.name === name) ? name : null;
+}
+
+/** That nothing starts at login, although it was chosen. Portmates can't change that itself. */
+function loginItemLines({ status }: State, { columns }: Screen): Line[] {
+  if (!status?.loginItemOff) return [];
+  const names = status.projects
+    .filter(({ checkout }) => checkout.autostart)
+    .map(({ checkout }) => clean(checkout.name));
+  if (names.length === 0) return [];
+  const label = "Start at login";
+  const room = columns - label.length - 4;
+  const short = "is turned off in macOS";
+  const tail = ` won’t start by ${names.length === 1 ? "itself" : "themselves"}`;
+  const some = someOf(names, room - width(`${short}, so ${tail}`));
+  const long = `${short}, so ${some}${tail}`;
+  const yellow = { color: "yellow" } as const;
+  const words = width(long) <= room ? long : short;
+  return [line(span("▲ ", yellow), bold(label), span(`  ${words}`, yellow))];
 }
 
 function portLine({ port, holder }: PortStatus, status: Status, { columns }: Screen): Line {
   const host = `localhost:${port}`;
   const room = columns - host.length - 4;
   if (holder.kind === "proxy") {
-    const name = plainName(status, port);
-    const project = runningProjects(status).find(({ checkout }) => checkout.name === name);
-    const words = project
-      ? [faint("goes to "), span(cut(clean(project.checkout.name), room - 8))]
-      : [faint("shows the "), span("project list")];
+    const name = plainRunning(status, port);
+    const words =
+      name === null
+        ? [faint("shows the "), span("project list")]
+        : [faint("goes to "), span(cut(clean(name), room - 8))];
     return line(span("  "), bold(host), span("  "), ...words);
   }
   const named = (before: string, name: string, after: string) =>
@@ -441,9 +508,10 @@ function bodyLines(state: State, screen: Screen): Body {
   }
 
   const room = screen.columns - 2;
+  const at = columnsFor(status, screen);
   const shown = groups(state);
   const idle = status.projects.length > 0 && runningProjects(status).length === 0;
-  if (idle && search === null && !choices(state).resume) {
+  if (idle && shown.length > 0 && search === null && !choices(state).resume) {
     const hint = status.projects.some(({ start }) => start)
       ? "Nothing is running. Choose a project below and press enter to start it."
       : "Nothing is running. Choose a project below to see how to start it.";
@@ -451,9 +519,9 @@ function bodyLines(state: State, screen: Screen): Body {
   }
   for (const [i, group] of shown.entries()) {
     if (i > 0) add(BLANK);
-    const heading = headerLine(group.title, true, screen);
-    lines.push({ line: i === 0 ? heading : headerLine(group.title, false, screen), heading });
-    for (const row of group.rows) lines.push({ line: rowLine(row, state, screen), id: row.id });
+    const heading = headerLine(group.title, at);
+    lines.push({ line: i === 0 ? heading : headerLine(group.title, null), heading });
+    for (const row of group.rows) lines.push({ line: rowLine(row, state, at, screen), id: row.id });
   }
   if (search !== null) {
     if (shown.length === 0) add(line(faint("  No project has that in its name.")));
@@ -462,14 +530,38 @@ function bodyLines(state: State, screen: Screen): Body {
   if (status.projects.length === 0) add(...emptyLines(shown, room));
   const more = moreStopped(state, status);
   if (more > 0) lines.push({ line: line(faint(`    ${more} more stopped`)), rows: more });
+  const gone = hiddenGone(state, status);
+  if (gone.length > 0) {
+    if (!shown.some(({ title }) => title === "Stopped")) {
+      if (shown.length > 0) add(BLANK);
+      add(headerLine("Stopped", null));
+    }
+    lines.push({ line: goneLine(gone, room - 2), rows: gone.length });
+  }
   return body;
 }
 
-/** What ran before, for when somebody comes back. */
-function resumeLines(checkouts: Checkout[], room: number): Line[] {
+/** The projects whose folder is gone, on one line: nothing can be done but to forget them. */
+function goneLine(gone: Checkout[], room: number): Line {
+  const what = `${gone.length} whose folder is gone`;
+  const names = someOf(
+    gone.map(({ name }) => clean(name)),
+    room - width(what) - 2,
+  );
+  const all = `${what}: ${names}`;
+  return line(span("  ✕ ", { color: "yellow" }), faint(width(all) <= room ? all : what));
+}
+
+/** What ran before, for when somebody comes back. `atLogin` are the ones that began by themselves. */
+function resumeLines(checkouts: Checkout[], atLogin: Checkout[], room: number): Line[] {
   const names = checkouts.map(({ name }) => clean(name));
   const one = names.length === 1;
-  const ran = `Nothing is running. ${one ? "This" : `These ${names.length}`} ran before:`;
+  const which = one ? "This" : `These ${names.length}`;
+  const up = atLogin.map(({ name }) => clean(name));
+  const ran =
+    up.length === 0
+      ? `Nothing is running. ${which} ran before:`
+      : `${someOf(up, Math.floor(room / 3))} started at login. ${which} ran before too:`;
   return [
     ...wrap(ran, room).map((text) => line(span(`  ${text}`))),
     line(bold(`  ${someOf(names, room)}`)),
@@ -499,25 +591,47 @@ function emptyLines(shown: Group[], room: number): Line[] {
   ];
 }
 
-/** Where the columns begin. Names get what the others leave. */
-function columnsFor({ columns }: Screen) {
-  if (columns < WIDE_COLUMNS) return { port: columns - 24, status: columns - 16, time: null };
+/** Where the columns begin. Null for one that isn't there. */
+interface Columns {
+  port: number;
+  status: number;
+  memory: number | null;
+  cpu: number | null;
+  time: number | null;
+}
+
+/** Names get what the others leave. What a project uses has columns once that was measured. */
+function columnsFor(status: Status, { columns }: Screen): Columns {
+  const none = { memory: null, cpu: null, time: null };
+  if (columns < WIDE_COLUMNS) return { ...none, port: columns - 24, status: columns - 16 };
+  if (runningProjects(status).some(({ usage }) => usage)) {
+    const isWide = columns >= CPU_COLUMNS;
+    const time = columns - (isWide ? 14 : 12);
+    const cpu = isWide ? time - 7 : null;
+    const memory = (cpu ?? time) - 9;
+    const state = memory - (isWide ? 18 : 17);
+    return { port: state - 10, status: state, memory, cpu, time };
+  }
   const extra = columns - WIDE_COLUMNS;
   const time = columns - Math.min(18, 12 + Math.floor(extra * 0.3));
-  const status = time - Math.min(20, 16 + Math.floor(extra * 0.2));
-  return { port: status - 10, status, time };
+  const state = time - Math.min(20, 16 + Math.floor(extra * 0.2));
+  return { ...none, port: state - 10, status: state, time };
 }
 
-function headerLine(title: string, withColumns: boolean, screen: Screen): Line {
-  if (!withColumns) return line(faint(`  ${title}`));
-  const { port, status, time } = columnsFor(screen);
-  const words = `${`  ${title}`.padEnd(port)}${"Port".padEnd(status - port)}`;
-  if (time === null) return line(faint(`${words}Status`));
-  return line(faint(`${words}${"Status".padEnd(time - status)}Running for`));
+/** The title of a group, with the names of the columns when it is the first. */
+function headerLine(title: string, at: Columns | null): Line {
+  let words = `  ${title}`;
+  if (at) {
+    words = `${words.padEnd(at.port)}Port`.padEnd(at.status);
+    words += "Status";
+    if (at.memory !== null) words = `${words.padEnd(at.memory)}Memory`;
+    if (at.cpu !== null) words = `${words.padEnd(at.cpu)} CPU`;
+    if (at.time !== null) words = `${words.padEnd(at.time)}Running for`;
+  }
+  return line(faint(words));
 }
 
-function rowLine(row: Row, state: State, screen: Screen): Line {
-  const at = columnsFor(screen);
+function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   const selected = row.id === state.selected;
   const { symbol, word, color, startedAt } = describe(row, state);
   const stopped = word.startsWith("Stopped");
@@ -536,16 +650,32 @@ function rowLine(row: Row, state: State, screen: Screen): Line {
   spans.push(...nameSpans(clean(below ?? name), term, room, { ...main, bold: selected }));
   const until = (column: number) =>
     spans.push(span(" ".repeat(Math.max(0, column - lineWidth(spans)))));
+  const starts = row.kind === "project" && row.project.checkout.autostart;
+  if (starts && at.port - 2 - lineWidth(spans) >= NOTE_ROOM) spans.push(faint("  at login"));
   until(at.port);
   spans.push(span(portColumn(row, at.status - at.port - 1), main));
   until(at.status);
   spans.push(span(word, colored));
+  const quiet: Style = selected ? {} : { faint: true };
+  const usage = row.kind === "project" && isRunning(row.project) ? row.project.usage : undefined;
+  // On the right, so that a bigger number is a longer one.
+  if (at.memory !== null && usage) {
+    until(at.memory);
+    spans.push(span(memory(usage.memory).padStart(6), quiet));
+  }
+  if (at.cpu !== null && usage) {
+    until(at.cpu);
+    spans.push(span(share(usage).padStart(4), quiet));
+  }
   if (at.time !== null && startedAt !== null) {
     until(at.time);
-    spans.push(span(duration(screen.now - startedAt), selected ? {} : { faint: true }));
+    spans.push(span(duration(screen.now - startedAt), quiet));
   }
   return { spans, selected };
 }
+
+/** Of one core, as Activity Monitor counts. It takes two looks, so at first there is none. */
+const share = ({ cpu }: Usage): string => (cpu === null ? "…" : `${Math.round(cpu)}%`);
 
 function describe(row: Row, state: State) {
   const yellow = "yellow" as const;
@@ -661,7 +791,13 @@ function cut(text: string, room: number): string {
 
 type Detail = (label: string, value: string, note?: string, style?: Style) => Line;
 
-function detailLines(row: Row, state: State, screen: Screen, withBranch: boolean): Line[] {
+/** The lines of the details that aren't always there. */
+interface Extra {
+  branch: boolean;
+  uses: boolean;
+}
+
+function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line[] {
   const room = screen.columns - 2 - LABEL_WIDTH;
   const detail: Detail = (label, value, note = "", style = {}) =>
     line(
@@ -690,7 +826,7 @@ function detailLines(row: Row, state: State, screen: Screen, withBranch: boolean
 
   const { checkout, gone } = row.project;
   const title = line(bold(`  ${cut(clean(checkout.name), screen.columns - 2)}`));
-  const shown = withBranch ? row.project.branch : undefined;
+  const shown = extra.branch ? row.project.branch : undefined;
   const places = [folder(checkout.dir), ...(shown === undefined ? [] : [detail("Branch", shown)])];
   if (!isRunning(row.project) && gone) {
     const why =
@@ -699,15 +835,18 @@ function detailLines(row: Row, state: State, screen: Screen, withBranch: boolean
     return [title, folder(checkout.dir), ...lines];
   }
   if (!isRunning(row.project)) {
-    return [title, ...startLines(row.project, state, screen, detail, places)];
+    return [
+      title,
+      ...startLines(row.project, state, screen, detail, places),
+      ...loginLines(checkout, state, detail, room),
+    ];
   }
-  if (row.project.wrongPort) return [title, ...wrongPortLines(row.project.wrongPort, screen)];
-  const several = checkout.ports.length > 1;
+  if (row.project.wrongPort) return [title, ...wrongPortLines(row.project, state, screen)];
   const addresses = checkout.ports.map((each, i) =>
     detail(
       i === 0 ? "Address" : "",
       address(checkout, each.publicPort),
-      several ? `  ${start(clean(each.app), 20)}` : "",
+      addressNote(checkout, each, state, room),
     ),
   );
   const servers = checkout.ports.map((each) => `127.0.0.1:${each.privatePort}`);
@@ -728,30 +867,110 @@ function detailLines(row: Row, state: State, screen: Screen, withBranch: boolean
           `${someOf(servers, room - 27)}, ${inBackground ? "started in the background" : "in a terminal"}`,
         ),
     ...alongsideLines(row.project, state, detail, room),
+    ...(extra.uses ? usageLines(row.project, state, screen, detail, room) : []),
+    ...loginLines(checkout, state, detail, room),
     ...idleLines(row.project, state, screen, detail),
   ];
 }
 
-/** Where it answers instead, and the portmates.json that puts it right. */
-function wrongPortLines(wrong: WrongPort, screen: Screen): Line[] {
-  const { expected, found, file, config, shared, isGuess } = wrong;
+/** Which app it is, and that plain localhost leads there too, as far as there is room. */
+function addressNote(
+  checkout: Checkout,
+  { app, publicPort }: PortMapping,
+  { status }: State,
+  room: number,
+): string {
+  const name = checkout.ports.length > 1 ? `  ${start(clean(app), 20)}` : "";
+  const isOurs = status?.ports.some(
+    ({ port, holder }) => port === publicPort && holder.kind === "proxy",
+  );
+  if (!status || !isOurs || plainName(status, publicPort) !== checkout.name) return name;
+  const free = room - width(address(checkout, publicPort));
+  const notes = [`${name}, and plain localhost:${publicPort}`, `${name}, and plain localhost`];
+  // The port says which app it is, too.
+  notes.push(", and plain localhost");
+  return notes.find((note) => width(note) <= free) ?? name;
+}
+
+/** What it uses, when the list has no column for all of that. */
+function usageLines(
+  { usage }: ProjectStatus,
+  { status }: State,
+  screen: Screen,
+  detail: Detail,
+  room: number,
+): Line[] {
+  if (!usage || !status || columnsFor(status, screen).cpu !== null) return [];
+  const cpu = usage.cpu === null ? "" : `, ${share(usage)} CPU`;
+  const uses = `${memory(usage.memory)} of memory${cpu}`;
+  const all = `${uses}, with everything it started`;
+  return [detail("Uses", width(all) <= room ? all : uses)];
+}
+
+/** What happens when the person logs in, if this one was chosen for that. */
+function loginLines(
+  { autostart }: Checkout,
+  { status }: State,
+  detail: Detail,
+  room: number,
+): Line[] {
+  if (!autostart) return [];
+  const isOff = status?.loginItemOff === true;
+  const [long, short] = isOff
+    ? ["turned off in System Settings › General › Login Items", "turned off in macOS’s Login Items"]
+    : ["starts by itself, and stays on until you stop it", "starts by itself, and stays on"];
+  const style: Style = isOff ? { color: "yellow" } : {};
+  return [detail("At login", width(long) <= room ? long : short, "", style)];
+}
+
+/** Where it answers instead, and what puts it right: a key, or else a portmates.json. */
+function wrongPortLines(
+  { checkout, wrongPort }: ProjectStatus,
+  state: State,
+  screen: Screen,
+): Line[] {
+  if (!wrongPort) return [];
+  const { expected, found, file, config, shared, isGuess, choose, isSet } = wrongPort;
   const room = screen.columns - 2;
   const text = (words: string, style: Style = {}) =>
     wrap(words, room).map((each) => line(span(`  ${each}`, style)));
-  const said = `It answers on ${portWords(found)}, but Portmates expects it on ${either(expected)}.`;
+  const said = wrap(
+    `It answers on ${portWords(found)}, but Portmates expects it on ${either(expected)}.`,
+    room - 2,
+  ).map((each, i) =>
+    line(
+      span(i === 0 ? "  ▲ " : "    ", { color: "yellow" }),
+      span(each, { bold: true, color: "yellow" }),
+    ),
+  );
+  // In the search, enter does the same.
+  const change = choices(state).setPort;
+  if (isSet) {
+    const how = checkout.run?.background
+      ? "Press enter to start it again."
+      : "Stop it in its terminal and start it there again.";
+    return [
+      ...said,
+      ...text(`Port ${found[0]} is set by now, and counts from its next start. ${how}`),
+    ];
+  }
+  if (choose && !isGuess) {
+    const how = change ? ` Press enter to set it to ${choose.port}.` : "";
+    return [
+      ...said,
+      ...text(`Its address doesn’t work until Portmates knows the right port.${how}`),
+    ];
+  }
   const dir = tilde(file.slice(0, file.lastIndexOf("/")) || "/", screen.homeDir);
   const whose = shared ? " (the main checkout’s, which its worktrees use too)" : "";
+  // With one port, only a file that names it keeps that from being set with a key.
+  const why =
+    !choose && checkout.ports.length === 1
+      ? "Its portmates.json says so, and that counts first. Put this in it"
+      : "Its address doesn’t work until Portmates knows the right port. Put this in portmates.json";
   return [
-    ...wrap(said, room - 2).map((each, i) =>
-      line(
-        span(i === 0 ? "  ▲ " : "    ", { color: "yellow" }),
-        span(each, { bold: true, color: "yellow" }),
-      ),
-    ),
-    ...text(
-      "Its address doesn’t work until Portmates knows the right port. " +
-        `Put this in portmates.json, in ${dir}${whose}, then stop and start it:`,
-    ),
+    ...said,
+    ...text(`${why}, in ${dir}${whose}, then stop and start it:`),
     BLANK,
     ...text(clean(config), { color: "cyan" }),
     ...(isGuess
@@ -768,7 +987,8 @@ function idleLines(
   detail: Detail,
 ): Line[] {
   const hours = status?.idleHours;
-  if (!hours || !checkout.run?.background) return [];
+  // One that starts at login has a line that says it.
+  if (!hours || !checkout.run?.background || checkout.autostart) return [];
   if (checkout.keepOn) return [detail("Stays on", "until you stop it")];
   if (unusedSince === undefined) return [];
   const rest = unusedSince + hours * 3_600_000 - now;
@@ -886,6 +1106,8 @@ function questionLines(question: Question, screen: Screen): Line[] | null {
 
   if (question.kind === "stopProgram") return programQuestion(question.row, screen, text, red);
   if (question.kind === "move") return moveQuestion(question, screen, text);
+  if (question.kind === "setAutostart") return loginQuestion(question, text);
+  if (question.kind === "setPort") return portQuestion(question, text);
   if (question.kind === "forgetGone") {
     const names = question.checkouts.map(({ name }) => clean(name));
     const listed =
@@ -922,6 +1144,53 @@ function questionLines(question: Question, screen: Screen): Line[] | null {
     ];
   }
   return null;
+}
+
+/** Only for the first one: it adds Portmates to what macOS starts. */
+function loginQuestion(
+  { checkout }: AutostartAction,
+  text: (words: string, style?: Style) => Line[],
+): Line[] {
+  const name = clean(checkout.name);
+  return [
+    ...text(`Start ${name} when you log in?`, { bold: true }),
+    ...text(
+      "This adds Portmates to the login items of this Mac. When you log in, it starts the " +
+        "projects you chose here and ends.",
+    ),
+    ...text(`${name} then also stays on when nobody uses it.`),
+    BLANK,
+    ...text(
+      "To undo it, press l again. macOS lists it in System Settings › General › Login Items.",
+      {
+        faint: true,
+      },
+    ),
+  ];
+}
+
+function portQuestion(
+  { checkout, port, owner, isSet }: PortAction,
+  text: (words: string, style?: Style) => Line[],
+): Line[] {
+  const name = clean(checkout.name);
+  const then = `Then it is at ${address(checkout, port)}`;
+  const restarts = `It stops and starts again in the background. ${then}`;
+  if (isSet) {
+    return [...text(`Start ${name} again on port ${port}?`, { bold: true }), ...text(restarts)];
+  }
+  return [
+    ...text(`Set ${clean(owner)} to port ${port}?`, { bold: true }),
+    ...(owner === checkout.name
+      ? []
+      : text(`That is the main checkout of ${name}, which follows its port.`)),
+    ...text("Portmates remembers it, and writes nothing into the project’s folder."),
+    ...text(
+      checkout.run?.background
+        ? restarts
+        : `It runs in a terminal, so stop it there and start it again. ${then}`,
+    ),
+  ];
 }
 
 function moveQuestion(
@@ -991,6 +1260,15 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
   if (question?.kind === "forgetGone") {
     return flow([key("y", "forget them"), key("esc", "keep them")], columns);
   }
+  if (question?.kind === "setAutostart") {
+    return flow([key("y", "start it at login"), key("esc", "not now")], columns);
+  }
+  if (question?.kind === "setPort") {
+    let yes = "set it";
+    if (question.checkout.run?.background) yes = "set it and restart";
+    if (question.isSet) yes = "start it again";
+    return flow([key("y", yes), key("esc", "leave it as it is")], columns);
+  }
   if (question?.kind === "stopAll") {
     const words = `Stop ${allOf(question.checkouts)} projects? r starts them again later.`;
     const answers = [key("y", "stop them"), key("esc", "keep them running")];
@@ -1011,6 +1289,7 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
   const failed = row?.kind === "project" && row.project.state === "failed";
   let enter = found.open ? "open window" : null;
   if (found.start) enter = failed ? "start again" : "start";
+  if (found.setPort) enter = found.setPort.isSet ? "start again" : `set port ${found.setPort.port}`;
   const keys: Span[][] = [];
   if (state.search !== null) {
     if (groups(state).length > 0) keys.push(key("↑↓", "choose"));
@@ -1018,7 +1297,7 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     keys.push(key("esc", "clear search"));
     return flow(keys, columns);
   }
-  const { setDefault, resume, forgetGone } = found;
+  const { setDefault, resume, autostart, forgetGone } = found;
   if (resume) {
     const { length } = resume.checkouts;
     keys.push(key("r", length === 1 ? "start that one" : `start those ${length}`));
@@ -1030,17 +1309,16 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
   if (found.move) keys.push(key("m", "move it to Portmates"));
   if (found.stop) keys.push(key("x", found.stop.kind === "stopProgram" ? "stop it" : "stop"));
   if (setDefault) {
-    keys.push(
-      key("u", setDefault.name === null ? "stop sending localhost here" : "send localhost here"),
-    );
+    const { name, ports } = setDefault;
+    const what = ports.length === 1 ? `localhost:${ports[0]}` : `its ${ports.length} ports`;
+    keys.push(key("u", `${name === null ? "stop sending" : "send"} ${what} here`));
   }
   if (found.output !== null) keys.push(key("o", "output"));
   if (found.setup) keys.push(key("e", "setup"));
-  if (found.forget) keys.push(key("f", "forget"));
-  if (forgetGone?.kind === "forgetGone") {
-    const several = allOf(forgetGone.checkouts);
-    keys.push(key("c", `forget ${several}${forgetGone.checkouts.length > 2 ? " gone" : ""}`));
+  if (autostart) {
+    keys.push(key("l", autostart.autostart ? "start at login" : "don’t start at login"));
   }
+  if (found.forget) keys.push(key("f", "forget"));
   if (found.search) keys.push(key("/", "search"));
   /** How many of the keys come before the one that has a line in the details. */
   let before = keys.length;
@@ -1048,6 +1326,10 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     keys.push(key("i", found.keepOn.keepOn ? "keep it on" : KEEPS_OFF));
   } else before = 0;
   if (found.toggleStopped) keys.push(key("s", state.showAll ? "show fewer" : "show all"));
+  if (forgetGone) {
+    const which = forgetGone.kind === "forgetGone" ? allOf(forgetGone.checkouts) : "1";
+    keys.push(key("c", `forget ${which} gone`));
+  }
   if (found.stopAll) keys.push(key("X", "stop all"));
   keys.push(key("q", "quit"));
   const lines = flow(keys, columns);

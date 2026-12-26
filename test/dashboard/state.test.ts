@@ -5,6 +5,8 @@ import {
   actionIds,
   groups,
   initialState,
+  isBeingStarted,
+  isStopping,
   type State,
   selectedRow,
   withReadBegun,
@@ -16,6 +18,8 @@ import type { Checkout, PlainLocalhost, ProjectStatus, Setup, Status } from "../
 import {
   accounting,
   after,
+  atLogin,
+  backAtLogin,
   bakery,
   bothChosen,
   CONVEX,
@@ -49,6 +53,7 @@ import {
   withGone,
   withProject,
   wrongPort,
+  wrongWith,
 } from "./helpers.ts";
 
 const selected = (state: State): string | null => {
@@ -268,7 +273,12 @@ describe("the other keys", () => {
 
   it("u sends plain localhost to a project, or gives that up", () => {
     const set = press(after(everyday, "down"), key("u")).action;
-    assert.deepEqual(set, { kind: "setDefault", name: "shop", ports: [3000] });
+    assert.deepEqual(set, {
+      kind: "setDefault",
+      name: "shop",
+      ports: [3000],
+      from: ["accounting"],
+    });
     const given = press(after(everyday), key("u")).action;
     assert.deepEqual(given, { kind: "setDefault", name: null, ports: [3000] });
   });
@@ -289,7 +299,8 @@ describe("the other keys", () => {
     const take = { kind: "setDefault", name: "salon", ports: [3000, 3001] };
     const give = { kind: "setDefault", name: null };
     assert.deepEqual(pressed(salon), take);
-    assert.deepEqual(pressed(salon, { port: 3000, name: "shop" }, admin), take, "only one of two");
+    const one = pressed(salon, { port: 3000, name: "shop" }, admin);
+    assert.deepEqual(one, { ...take, from: ["shop"] }, "only one of two");
     assert.deepEqual(pressed(salon, web, admin), { ...give, ports: [3000, 3001] });
     // Nothing answers there, so it can only be given up.
     const elsewhere = { expected: [3000, 3001], found: [5173], file: "/x/portmates.json" };
@@ -334,7 +345,7 @@ describe("the other keys", () => {
   it("a message stays until the next key", () => {
     const action: Action = { kind: "setDefault", name: "gallery", ports: [3005] };
     const state = withResult(after(status([shop, gallery])), action, null);
-    assert.equal(state.message?.text, "Plain localhost now goes to gallery on port 3005.");
+    assert.equal(state.message?.text, "Plain localhost:3005 now goes to gallery.");
     assert.ok(withStatus(state, everyday).message);
     assert.equal(press(state, key("z")).state.message, null);
   });
@@ -481,16 +492,15 @@ describe("worktrees", () => {
 });
 
 describe("folders that are gone", () => {
-  const asked = after(withGone, "down", "down", "c");
+  const asked = after(withGone, "c");
   const gone = withGone.projects.filter((one) => one.gone).map(({ checkout }) => checkout);
 
   it("can only be forgotten, all of them after a question", () => {
     const start = ranBefore("x").start ?? assert.fail();
-    const state = after(status([{ ...ranBefore("lost"), start, gone: true }]));
+    const state = after(status([{ ...ranBefore("lost"), start, gone: true }]), "s");
     for (const name of ["enter", "e", "c"]) {
       assert.deepEqual(press(state, key(name)), { state, action: null }, name);
     }
-    assert.equal(press(after(withGone, "down"), key("c")).state.question, null, "not on another");
     const step = press(asked, key("y"));
     assert.deepEqual(step.action, { kind: "forgetGone", checkouts: gone });
     assert.equal(press(step.state, key("c")).state.question, null, "not twice");
@@ -511,7 +521,7 @@ describe("folders that are gone", () => {
       assert.match(state.message?.text ?? "", /nothing was forgotten/);
     }
     assert.ok(withStatus(asked, structuredClone(withGone)).question);
-    const one = after(withGone, "down", "down", "f");
+    const one = after(withGone, "s", "down", "down", "f");
     const here = withProject(withGone, { ...ranBefore("bakery-photo-grid"), gone: false } as never);
     assert.equal(withStatus(one, here).question, null, "also the one about a single project");
   });
@@ -1033,7 +1043,7 @@ describe("keeping a project on", () => {
 describe("a project on another port", () => {
   it("has no window or address to offer, but can be stopped", () => {
     const state = after(wrongPort, "down");
-    for (const name of ["enter", "u"]) assert.equal(press(state, key(name)).action, null);
+    for (const name of ["enter", "u", "l"]) assert.equal(press(state, key(name)).action, null);
     assert.equal(press(state, key("x")).state.question?.kind, "stopProject");
   });
 
@@ -1054,7 +1064,8 @@ describe("a project on another port", () => {
   });
 
   it("has them when another of its apps answers", () => {
-    const [, recipes] = wrongPort.projects;
+    // With several ports, which one to set would be a guess.
+    const [, recipes] = wrongWith({ choose: null }).projects;
     assert.ok(recipes);
     const ports = [
       { app: "web", publicPort: 3000, privatePort: 42_000 },
@@ -1066,5 +1077,248 @@ describe("a project on another port", () => {
       checkout: { ...recipes.checkout, ports },
     });
     assert.equal(press(after(read, "down"), key("enter")).action?.kind, "open");
+  });
+});
+
+describe("setting the port", () => {
+  const asked = (read = wrongPort) => after(read, "down", "enter");
+  const change = (read = wrongPort) => {
+    const { state, action } = press(asked(read), key("y"));
+    assert.ok(action?.kind === "setPort");
+    return { state, action };
+  };
+  const fixed = project("recipe-book", {
+    ports: [["web", 5100, 42_020]],
+    background: true,
+    pid: 5000,
+  });
+
+  it("asks first, and only y does it, once", () => {
+    assert.equal(asked().question?.kind, "setPort");
+    for (const other of ["enter", "l", "x"]) {
+      assert.equal(press(asked(), key(other)).action, null, other);
+    }
+    assert.equal(press(asked(), key("esc")).state.question, null);
+    const { state, action } = change();
+    assert.deepEqual([action.owner, action.port], ["recipe-book", 5100]);
+    assert.deepEqual(state.busy, actionIds(action));
+    assert.equal(press(state, key("enter")).state.question, null);
+    assert.equal(press(state, key("x")).state.question, null, "it is being stopped already");
+  });
+
+  it("isn't offered where it would be a guess, or wouldn't count", () => {
+    const offered = (read: Status) => asked(read).question !== null;
+    assert.equal(offered(wrongWith({ isGuess: true, found: [5100, 5101] })), false);
+    assert.equal(offered(wrongWith({ choose: null })), false, "a portmates.json names it");
+    assert.equal(offered(wrongWith({ choose: null, isSet: true })), true, "only to start again");
+    assert.equal(offered(wrongWith({ choose: null, isSet: true }, false)), false, "in a terminal");
+    assert.equal(offered(wrongWith({}, false)), true);
+  });
+
+  it("the question goes away when what it named is no longer so", () => {
+    assert.ok(withStatus(asked(), structuredClone(wrongPort)).question);
+    const other = { name: "recipe-book", port: 5200, isMain: false };
+    const changes = [
+      wrongWith({ choose: other }),
+      wrongWith({ choose: null }),
+      wrongWith({ choose: { ...other, port: 5100, name: "main" } }),
+      status([accounting, fixed]),
+      status([accounting]),
+    ];
+    for (const read of changes) {
+      const state = withStatus(asked(), read);
+      assert.equal(state.question, null);
+      assert.match(state.message?.text ?? "", /recipe-book .* so nothing was changed/);
+    }
+  });
+
+  it("the message says what is done, and stays until that is over", () => {
+    const { state, action } = change();
+    const done = withReadBegun(withResult(state, action, null));
+    assert.equal(done.message?.text, "recipe-book is set to port 5100, and was started again.");
+    const read = withStatus(done, status([accounting, fixed]), actionIds(action));
+    assert.deepEqual([read.busy, read.message?.text], [[], done.message?.text]);
+    assert.equal(selected(read), "recipe-book");
+    const stopped = status([accounting, ranBefore("recipe-book")]);
+    assert.equal(withStatus(read, stopped).message, null);
+    const failed = withStatus(read, status([ranBefore("recipe-book", { state: "failed" })]));
+    assert.equal(failed.message?.text, "recipe-book ended with an error.");
+  });
+
+  it("in a terminal, the message says when it counts until that was done", () => {
+    const read = wrongWith({}, false);
+    const { state, action } = change(read);
+    const done = withReadBegun(withResult(state, action, null));
+    assert.equal(
+      done.message?.text,
+      "recipe-book is set to port 5100, which counts from its next start.",
+    );
+    const set = wrongWith({ choose: null, isSet: true }, false);
+    const still = withStatus(done, set, actionIds(action));
+    assert.equal(still.message?.text, done.message?.text);
+    assert.equal(withStatus(still, status([accounting, fixed])).message, null);
+  });
+
+  it("a failure stays until something about the project is different", () => {
+    const { state, action } = change();
+    const failed = withReadBegun(withResult(state, action, "It is set, but it isn't running."));
+    assert.deepEqual(failed.busy, actionIds(action), "what became of it isn't read yet");
+    const stopped = status([accounting, ranBefore("recipe-book")]);
+    const read = withStatus(failed, stopped, actionIds(action));
+    assert.deepEqual([read.busy, read.message?.error], [[], true]);
+    assert.equal(withStatus(read, stopped).message?.text, "It is set, but it isn't running.");
+    assert.equal(withStatus(read, status([accounting, fixed])).message, null);
+  });
+
+  it("shows Stopping while it is stopped, and Starting after that", () => {
+    const { state } = change();
+    const word = (now: State) => {
+      const row = selectedRow(now);
+      return row?.kind === "project" && [isStopping(now, row), isBeingStarted(now, row.project)];
+    };
+    assert.deepEqual(word(state), [true, true]);
+    const between = withStatus(state, status([accounting, ranBefore("recipe-book")]));
+    assert.deepEqual(word(between), [false, true]);
+    assert.equal(press(between, key("enter")).action, null, "not started twice");
+  });
+
+  it("pasted text neither asks nor sets", () => {
+    const pasted = pressAll(after(wrongPort, "down"), ["a", "enter", "y"].map(key));
+    assert.deepEqual([pasted.state.question, pasted.actions], [null, []]);
+  });
+});
+
+describe("starting at login", () => {
+  const pressed = (state: State) => {
+    const { state: next, action } = press(state, key("l"));
+    if (next.question) return "asks";
+    return action?.kind === "setAutostart" ? [action.checkout.name, action.autostart] : null;
+  };
+
+  it("only the first one asks", () => {
+    assert.equal(pressed(after(everyday, "down")), "asks");
+    assert.deepEqual(pressed(after(atLogin, "down")), ["shop", true]);
+    assert.deepEqual(pressed(after(atLogin)), ["accounting", false]);
+    const { action } = press(after(everyday, "down", "l"), key("y"));
+    assert.deepEqual(action, {
+      kind: "setAutostart",
+      checkout: shop.checkout,
+      autostart: true,
+      isOnly: true,
+    });
+  });
+
+  it("is there only when it is known for sure how it starts", () => {
+    assert.equal(pressed(after(status([bakery]))), null, "a guess");
+    assert.equal(pressed(after(status([gallery]))), "asks");
+    const { lastRun: _, ...unknown } = shop.checkout;
+    assert.equal(pressed(after(status([{ ...shop, checkout: unknown }]))), null);
+    const lost = { ...gallery, gone: true };
+    assert.equal(pressed(after(status([lost]), "s")), null);
+    const lostLogin = { ...lost, checkout: { ...gallery.checkout, autostart: true as const } };
+    assert.equal(pressed(after(status([lostLogin]), "s")), null, "f does it");
+  });
+
+  it("the question goes away when that is no longer so", () => {
+    const asked = after(everyday, "down", "l");
+    assert.ok(withStatus(asked, structuredClone(everyday)).question);
+    const chosen = {
+      ...accounting,
+      checkout: { ...accounting.checkout, autostart: true as const },
+    };
+    for (const read of [status([accounting]), withProject(everyday, chosen)]) {
+      const state = withStatus(asked, read);
+      assert.equal(state.question, null);
+      assert.match(state.message?.text ?? "", /shop .* so nothing was changed/);
+    }
+  });
+
+  it("says that it is looking, then what is so, and anything that may keep it from that", () => {
+    const { state, action } = press(after(atLogin, "down"), key("l"));
+    assert.ok(action);
+    assert.equal(state.message?.text, "Checking whether shop can start when you log in…");
+    assert.equal(pressed({ ...state, message: null }), null, "not twice");
+    const done = withResult(state, action, null, undefined, ["It is turned off."]);
+    const text = "shop starts when you log in from now on, and then stays on.";
+    assert.equal(done.message?.text, `${text}\nIt is turned off.`);
+    const chosen = { ...shop, checkout: { ...shop.checkout, autostart: true as const } };
+    const now = withStatus(withReadBegun(done), withProject(atLogin, chosen), actionIds(action));
+    assert.equal(now.message?.text, done.message?.text);
+    assert.equal(withStatus(now, atLogin).message, null, "somebody undid it");
+  });
+
+  it("says when the last one was taken off", () => {
+    const off = (read: Status) => {
+      const { state, action } = press(after(read), key("l"));
+      assert.ok(action);
+      return withResult(state, action, null).message?.text;
+    };
+    assert.equal(off(atLogin), "accounting no longer starts when you log in.");
+    assert.equal(
+      off(backAtLogin),
+      "accounting no longer starts when you log in. No project does now, so the login item is gone.",
+    );
+  });
+
+  it("those are always listed, and stay on without i", () => {
+    const late = ranBefore("late", { autostart: true });
+    const read = status([...idle.projects, late]);
+    const names = groups(after(read)).flatMap(({ rows }) => rows.map(({ id }) => id));
+    assert.deepEqual([names.length, names.at(-1)], [6, "project late"]);
+    const unusedToo = project("shop", { background: true, unused: 9_000_000, autostart: true });
+    assert.equal(press(after(status([unusedToo])), key("i")).action, null);
+  });
+
+  it("r stays while nothing else runs", () => {
+    const { action } = press(after(backAtLogin), key("r"));
+    assert.ok(action?.kind === "resume");
+    assert.deepEqual(
+      action.checkouts.map(({ name }) => name),
+      ["shop", "bakery"],
+    );
+    const more = { ...backAtLogin, projects: [travel, ...backAtLogin.projects] };
+    assert.equal(press(after(more), key("r")).action, null);
+  });
+
+  it("isn't among pasted text", () => {
+    assert.deepEqual(pressAll(after(atLogin), ["l", "l"].map(key)).actions, []);
+  });
+});
+
+describe("plain localhost", () => {
+  const both = { kind: "setDefault" as const, ports: [3000, 3001] };
+  const said = (action: Action) => withResult(after(everyday), action, null).message?.text;
+
+  it("the message names the ports, and who lost them", () => {
+    const { action } = press(after(everyday, "down"), key("u"));
+    assert.ok(action);
+    assert.equal(
+      said(action),
+      "Plain localhost:3000 now goes to shop, and no longer to accounting.",
+    );
+    assert.equal(
+      said({ ...both, name: "shop", from: ["a", "b"] }),
+      "Plain localhost:3000 and localhost:3001 now go to shop, and no longer to a and b.",
+    );
+    assert.equal(
+      said({ ...both, name: null }),
+      "Plain localhost:3000 and localhost:3001 now show the project list.",
+    );
+    assert.equal(
+      said({ ...both, name: null, ports: [3000] }),
+      "Plain localhost:3000 now shows the project list.",
+    );
+  });
+});
+
+describe("one folder that is gone", () => {
+  it("c asks what f asks, from any other row", () => {
+    const lost = project("lost", { state: "stopped", gone: true });
+    const read = status([shop, lost]);
+    const question = { kind: "forget", checkout: lost.checkout, gone: true };
+    assert.deepEqual(after(read, "c").question, question);
+    assert.equal(after(read, "s", "down", "c").question, null, "f does it there");
+    assert.deepEqual(after(read, "s", "down", "f").question, question);
+    assert.deepEqual(after(status([lost]), "c").question, question, "with nothing to select");
   });
 });

@@ -14,14 +14,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-› ● shop                                            3000      Ready               38m
-  ◌ travel                                          3000      Starting            6s
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ● shop                                  3000      Ready             1.2 GB    14%   38m
+  ◌ travel                                3000      Starting           96 MB      …   6s
 
   Stopped
-  ○ gallery                                         3005      Stopped
-  ○ bakery                                          3000      Stopped
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
 
 
 
@@ -32,8 +32,8 @@ Portmates                                                                       
   Folder    ~/Projects/shop
   Server    127.0.0.1:42003, started in the background
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost here   o output   e setup   / search
-  X stop all   q quit
+  enter open window   x stop   u send localhost:3000 here   o output   e setup   l start at login
+  / search   X stop all   q quit
 ```
 
 With 60 columns:
@@ -52,17 +52,17 @@ Portmates                                          3 running
   ○ gallery                         3005    Stopped
   ○ bakery                          3000    Stopped
 
-
-
 ────────────────────────────────────────────────────────────
   shop
   Window    localhost:3000, with its own sign-ins
   Address   http://shop.localhost:3000
   Folder    ~/Projects/shop
   Started   38 minutes ago, in the background
+  Uses      1.2 GB of memory, 14% CPU
 ────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost here
-  o output   e setup   / search   X stop all   q quit
+  enter open window   x stop   u send localhost:3000 here
+  o output   e setup   l start at login   / search
+  X stop all   q quit
 ```
 
 Another program holds a port. It gets its own group, and the line at the top names it:
@@ -72,12 +72,12 @@ Portmates                                                                       
 
 ▲ localhost:3000  is held by travel, which Portmates didn’t start
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-  ● shop                                            3000      Ready               38m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
 
   Started outside Portmates
-› ▲ travel                                          3000      Holds the port      5h 02m
+› ▲ travel                                3000      Holds the port                    5h 02m
 
 
 
@@ -120,9 +120,9 @@ Portmates                                                                       
 
 / par█  2 matches
 
-  Projects                                          Port      Status              Running for
-› ● shop-party-supplies-acec8e                      3000      Ready               12m
-  ○ shop-compare-all-sizes-8bb141                   3000      Stopped
+  Projects                                Port      Status            Memory    CPU   Running for
+› ● shop-party-supplies-acec8e            3000      Ready             240 MB     1%   12m
+  ○ shop-compare-all-sizes-8bb141         3000      Stopped
 
 
 
@@ -150,16 +150,16 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-  ● travel                                          3000      Ready               12m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● travel                                3000      Ready             240 MB     1%   12m
 
   Stopped
-  ○ shop                                            3000      Stopped
-  ○ bakery                                          3000      Stopped
-› ○   bookings-004196                               3000      Stopped
-  ○   calendar-47b45f                               3000      Stopped
-  ○ gallery                                         3005      Stopped
+  ○ shop                                  3000      Stopped
+  ○ bakery                                3000      Stopped
+› ○   bookings-004196                     3000      Stopped
+  ○   calendar-47b45f                     3000      Stopped
+  ○ gallery                               3005      Stopped
     4 more stopped
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -169,7 +169,7 @@ Portmates                                                                       
   Last run  Yesterday
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter start   e setup   f forget   / search   s show all   X stop all   q quit
+  enter start   e setup   l start at login   f forget   / search   s show all   X stop all   q quit
 ```
 
 Nothing registered yet:
@@ -209,14 +209,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-  ● travel                                          3000      Ready               12m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● travel                                3000      Ready             240 MB     1%   12m
 
   Stopped
-› ○ shop                                            3000      Stopped
-  ○ gallery                                         3005      Stopped
-  ○ bakery                                          3000      Stopped
+› ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
 
 
 
@@ -228,7 +228,7 @@ Portmates                                                                       
   Last run  20 minutes ago
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter start   e setup   f forget   / search   X stop all   q quit
+  enter start   e setup   l start at login   f forget   / search   X stop all   q quit
 ```
 
 When the command is only a guess, `enter` asks first:
@@ -238,14 +238,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-  ● travel                                          3000      Ready               12m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● travel                                3000      Ready             240 MB     1%   12m
 
   Stopped
-  ○ shop                                            3000      Stopped
-  ○ gallery                                         3005      Stopped
-› ○ bakery                                          3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+› ○ bakery                                3000      Stopped
 
 
 
@@ -267,15 +267,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-  ● travel                                          3000      Ready               12m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● travel                                3000      Ready             240 MB     1%   12m
 
   Stopped
-› ✕ shop                                            3000      Failed
-  ○ gallery                                         3005      Stopped
-  ○ bakery                                          3000      Stopped
-
+› ✕ shop                                  3000      Failed
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
 
 
 
@@ -286,7 +285,8 @@ Portmates                                                                       
   Last run  Ended with an error 5 seconds ago. Press o to see why.
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter start again   o output   e setup   f forget   / search   X stop all   q quit
+  enter start again   o output   e setup   l start at login   f forget   / search
+  X stop all   q quit
 ```
 
 After `o`, its output takes the whole screen. For a project that runs, the corner says
@@ -345,7 +345,7 @@ Portmates                                                                       
   Last run  20 minutes ago
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter start   e setup   f forget   / search   s show all   q quit
+  enter start   e setup   l start at login   f forget   / search   s show all   q quit
 ```
 
 Worktrees below their project, when both are in the same group:
@@ -355,16 +355,16 @@ Portmates                                                                       
 
   localhost:3000  goes to bakery
 
-  Running                                           Port      Status              Running for
-  ● bakery                                          3000      Ready               2h 14m
-› ●   bookings-004196                               3000      Ready               38m
-  ◌   calendar-47b45f                               3000      Starting            6s
-  ● gallery-bug-123                                 3005      Ready               5m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● bakery                                3000      Ready             240 MB     1%   2h 14m
+› ●   bookings-004196                     3000      Ready             240 MB     1%   38m
+  ◌   calendar-47b45f                     3000      Starting          240 MB     1%   6s
+  ● gallery-bug-123                       3005      Ready             240 MB     1%   5m
 
   Stopped
-  ○ shop                                            3000      Stopped
-  ○   party-supplies-acec8e                         3000      Stopped
-  ○ accounting                                      3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○   party-supplies-acec8e               3000      Stopped
+  ○ accounting                            3000      Stopped
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   bakery-bookings-004196
   Window    localhost:3000, with its own sign-ins
@@ -373,55 +373,56 @@ Portmates                                                                       
   Branch    claude/bookings-split
   Server    127.0.0.1:42009, started in the background
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost here   o output   e setup   / search
-  X stop all   q quit
+  enter open window   x stop   u send localhost:3000 here   o output   e setup   l start at login
+  / search   X stop all   q quit
 ```
 
-The folder of a worktree is gone, so all that is left is to forget it:
+The folders of three projects are gone, mostly of worktrees that were removed. All that is left
+is to forget them, so they share one line, and `c` is there from every project:
 
 ```text
 Portmates                                                                                  1 running
 
   localhost:3000  shows the project list
 
-  Running                                           Port      Status              Running for
-  ● bakery                                          3000      Ready               2h 14m
+  Running                                 Port      Status            Memory    CPU   Running for
+› ● bakery                                3000      Ready             240 MB     1%   2h 14m
 
   Stopped
-  ○ shop                                            3000      Stopped
-› ✕ bakery-photo-grid                               3000      Folder gone
-  ✕ bakery-photo-group                              3000      Folder gone
-  ✕ gallery-bug-123                                 3005      Folder gone
-  ○ accounting                                      3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○ accounting                            3000      Stopped
+  ✕ 3 whose folder is gone: bakery-photo-grid, bakery-photo-group and gallery-bug-123
 
 
-
-────────────────────────────────────────────────────────────────────────────────────────────────────
-  bakery-photo-grid
-  Folder    ~/Projects/bakery/.claude/worktrees/photo-grid
-  This folder is gone, so the project can’t be started. Its sign-ins are still kept.
 
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  f forget   c forget all 3 gone   / search   q quit
+  bakery
+  Window    localhost:3000, with its own sign-ins
+  Address   http://bakery.localhost:3000
+  Folder    ~/Projects/bakery
+  Server    127.0.0.1:42000, in a terminal
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter open window   x stop   u send localhost:3000 here   e setup   l start at login   / search
+  s show all   c forget all 3 gone   q quit
 ```
 
-After `c`, for all of those together:
+After `c`:
 
 ```text
 Portmates                                                                                  1 running
 
   localhost:3000  shows the project list
 
-  Running                                           Port      Status              Running for
-  ● bakery                                          3000      Ready               2h 14m
+  Running                                 Port      Status            Memory    CPU   Running for
+› ● bakery                                3000      Ready             240 MB     1%   2h 14m
 
   Stopped
-  ○ shop                                            3000      Stopped
-› ✕ bakery-photo-grid                               3000      Folder gone
-  ✕ bakery-photo-group                              3000      Folder gone
-  ✕ gallery-bug-123                                 3005      Folder gone
-  ○ accounting                                      3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○ accounting                            3000      Stopped
+  ✕ 3 whose folder is gone: bakery-photo-grid, bakery-photo-group and gallery-bug-123
+
+
 
 
 
@@ -501,14 +502,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-› ▲ shop                                            3000      Ready, 1 failed     38m
-  ● travel                                          3000      Ready               12m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ▲ shop                                  3000      Ready, 1 failed   240 MB     1%   38m
+  ● travel                                3000      Ready             240 MB     1%   12m
 
   Stopped
-  ○ gallery                                         3005      Stopped
-  ○ bakery                                          3000      Stopped
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
 
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -519,8 +520,8 @@ Portmates                                                                       
   Server    127.0.0.1:42003, started in the background
   Alongside dev:convex ended with an error. Press o to see why.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost here   o output   e setup   / search
-  X stop all   q quit
+  enter open window   x stop   u send localhost:3000 here   o output   e setup   l start at login
+  / search   X stop all   q quit
 ```
 
 The output of both. The name in front of a line is cyan:
@@ -571,14 +572,14 @@ Portmates                                                                       
     7 more stopped
 
 
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   accounting
   Starts    bun run dev, with dev:convex
   Folder    ~/Projects/accounting
   Last run  Yesterday
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  r start those 3   enter start   e setup   f forget   / search   s show all   q quit
+  r start those 3   enter start   e setup   l start at login   f forget   / search
+  s show all   q quit
 ```
 
 After `X`:
@@ -588,14 +589,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-› ● accounting                                      3000      Ready               2h 14m
-  ● bakery-bookings-004196                          3000      Ready               38m
-  ● gallery                                         3005      Ready               12m
+  Running                                 Port      Status            Memory    CPU   Running for
+› ● accounting                            3000      Ready             240 MB     1%   2h 14m
+  ● bakery-bookings-004196                3000      Ready             240 MB     1%   38m
+  ● gallery                               3005      Ready             240 MB     1%   12m
 
   Stopped
-  ○ shop                                            3000      Stopped
-  ○ bakery                                          3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○ bakery                                3000      Stopped
 
 
 
@@ -603,7 +604,7 @@ Portmates                                                                       
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   accounting
   Window    localhost:3000, with its own sign-ins
-  Address   http://accounting.localhost:3000
+  Address   http://accounting.localhost:3000, and plain localhost:3000
   Folder    ~/Projects/accounting
   Server    127.0.0.1:42000, started in the background
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -617,13 +618,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-› ▲ recipe-book                                     3000      On port 5100        12s
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ▲ recipe-book                           3000      On port 5100      240 MB     1%   12s
 
   Stopped
-  ○ shop                                            3000      Stopped
-  ○ gallery                                         3005      Stopped
+  ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+
 
 
 
@@ -631,12 +633,11 @@ Portmates                                                                       
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   recipe-book
   ▲ It answers on port 5100, but Portmates expects it on 3000.
-  Its address doesn’t work until Portmates knows the right port. Put this in portmates.json, in
-  ~/Projects/recipe-book, then stop and start it:
+  Its address doesn’t work until Portmates knows the right port. Press enter to set it to 5100.
 
-  { "apps": { "web": { "port": 5100 } } }
+
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  x stop   o output   e setup   / search   X stop all   q quit
+  enter set port 5100   x stop   o output   e setup   / search   X stop all   q quit
 ```
 
 The program that holds the port belongs to a project that Portmates knows:
@@ -646,15 +647,15 @@ Portmates                                                                       
 
 ▲ localhost:3000  is held by travel, which Portmates didn’t start
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-  ● shop                                            3000      Ready               38m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
 
   Started outside Portmates
-› ▲ travel                                          3000      Holds the port      25m
+› ▲ travel                                3000      Holds the port                    25m
 
   Stopped
-  ○ travel                                          3000      Stopped
+  ○ travel                                3000      Stopped
 
 
 
@@ -675,15 +676,15 @@ Portmates                                                                       
 
 ▲ localhost:3000  is held by travel, which Portmates didn’t start
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-  ● shop                                            3000      Ready               38m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
 
   Started outside Portmates
-› ▲ travel                                          3000      Holds the port      25m
+› ▲ travel                                3000      Holds the port                    25m
 
   Stopped
-  ○ travel                                          3000      Stopped
+  ○ travel                                3000      Stopped
 
 
 
@@ -704,13 +705,13 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
 
   Stopped
-  ○ shop                                            3000      Stopped
-› ○   party-supplies-acec8e                         3000      Stopped
-  ○ gallery                                         3005      Stopped
+  ○ shop                                  3000      Stopped
+› ○   party-supplies-acec8e               3000      Stopped
+  ○ gallery                               3005      Stopped
 
 
 
@@ -723,7 +724,7 @@ Portmates                                                                       
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   It was not started: it has no node_modules, so it would run with shop’s packages.
   Run this in its folder first: bun install --frozen-lockfile
-  enter start   o output   e setup   f forget   / search   q quit
+  enter start   o output   e setup   l start at login   f forget   / search   q quit
 ```
 
 Nobody has used gallery for a while:
@@ -733,14 +734,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-› ● gallery                                         3005      Ready               5h 40m
-  ● shop                                            3000      Ready               38m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ● gallery                               3005      Ready             240 MB     1%   5h 40m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
 
   Stopped
-  ○ bakery                                          3000      Stopped
-  ○ travel                                          3000      Stopped
+  ○ bakery                                3000      Stopped
+  ○ travel                                3000      Stopped
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   gallery
@@ -751,8 +752,8 @@ Portmates                                                                       
   Server    127.0.0.1:42001, started in the background
   Unused    for 3 hours. It stops by itself in 1 hour.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost here   o output   e setup   / search
-  i keep it on   X stop all   q quit
+  enter open window   x stop   u send localhost:3005 here   o output   e setup   l start at login
+  / search   i keep it on   X stop all   q quit
 ```
 
 After `i`:
@@ -762,14 +763,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               2h 14m
-› ● gallery                                         3005      Ready               5h 40m
-  ● shop                                            3000      Ready               38m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ● gallery                               3005      Ready             240 MB     1%   5h 40m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
 
   Stopped
-  ○ bakery                                          3000      Stopped
-  ○ travel                                          3000      Stopped
+  ○ bakery                                3000      Stopped
+  ○ travel                                3000      Stopped
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   gallery
@@ -780,8 +781,8 @@ Portmates                                                                       
   Server    127.0.0.1:42001, started in the background
   Stays on  until you stop it
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost here   o output   e setup   / search
-  i let it stop when unused   X stop all   q quit
+  enter open window   x stop   u send localhost:3005 here   o output   e setup   l start at login
+  / search   i let it stop when unused   X stop all   q quit
 ```
 
 It was stopped because nobody used it:
@@ -791,14 +792,14 @@ Portmates                                                                       
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-  ● accounting                                      3000      Ready               4h 20m
-  ● shop                                            3000      Ready               2h 44m
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             240 MB     1%   4h 20m
+  ● shop                                  3000      Ready             240 MB     1%   2h 44m
 
   Stopped
-› ○ gallery                                         3005      Stopped, unused
-  ○ bakery                                          3000      Stopped
-  ○ travel                                          3000      Stopped
+› ○ gallery                               3005      Stopped, unused
+  ○ bakery                                3000      Stopped
+  ○ travel                                3000      Stopped
 
 
 
@@ -809,8 +810,269 @@ Portmates                                                                       
   Branch    main
   Last run  Stopped 1 hour ago, after 4 hours without use
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter start   i keep it on from now on   o output   e setup   f forget   / search
-  X stop all   q quit
+  enter start   i keep it on from now on   o output   e setup   l start at login   f forget
+  / search   X stop all   q quit
+```
+
+With 80 columns, the CPU moves from the list to the details:
+
+```text
+Portmates                                                              3 running
+
+  localhost:3000  goes to accounting
+
+  Running                       Port      Status           Memory   Running for
+  ● accounting                  3000      Ready            412 MB   2h 14m
+› ● shop                        3000      Ready            1.2 GB   38m
+  ◌ travel                      3000      Starting          96 MB   6s
+
+  Stopped
+  ○ gallery                     3005      Stopped
+  ○ bakery                      3000      Stopped
+
+
+────────────────────────────────────────────────────────────────────────────────
+  shop
+  Window    localhost:3000, with its own sign-ins
+  Address   http://shop.localhost:3000
+  Folder    ~/Projects/shop
+  Server    127.0.0.1:42003, started in the background
+  Uses      1.2 GB of memory, 14% CPU, with everything it started
+────────────────────────────────────────────────────────────────────────────────
+  enter open window   x stop   u send localhost:3000 here   o output   e setup
+  l start at login   / search   X stop all   q quit
+```
+
+Those whose folder is gone as rows, after `s`, to look at one or forget only that one:
+
+```text
+Portmates                                                                                  1 running
+
+  localhost:3000  shows the project list
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● bakery                                3000      Ready             240 MB     1%   2h 14m
+
+  Stopped
+  ○ shop                                  3000      Stopped
+› ✕ bakery-photo-grid                     3000      Folder gone
+  ✕ bakery-photo-group                    3000      Folder gone
+  ✕ gallery-bug-123                       3005      Folder gone
+  ○ accounting                            3000      Stopped
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  bakery-photo-grid
+  Folder    ~/Projects/bakery/.claude/worktrees/photo-grid
+  This folder is gone, so the project can’t be started. Its sign-ins are still kept.
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  f forget   / search   s show fewer   c forget all 3 gone   q quit
+```
+
+Each port has its own project at plain localhost. More ports than there is room for share a line:
+
+```text
+Portmates                                                                                  5 running
+
+  localhost:3000  goes to accounting
+  localhost:3001  goes to shop
+  localhost:3002  shows the project list
+  3 more: 4321 goes to docs, 5173 goes to notes, 8787 shows the list
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ● shop                                  3001 3002 Ready             1.2 GB    14%   38m
+  ● docs                                  4321      Ready             240 MB     1%   1d 02h
+  ● notes                                 5173      Ready             240 MB     1%   5m
+  ● tickets                               8787      Ready             240 MB     1%   3m
+  ↓ 1 more below
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  shop
+  Window    localhost:3001 and localhost:3002, with its own sign-ins
+  Address   http://shop.localhost:3001  web, and plain localhost:3001
+            http://shop.localhost:3002  admin
+  Folder    ~/Projects/shop
+  Server    127.0.0.1:42003 and 127.0.0.1:42004, started in the background
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter open window   x stop   u send its 2 ports here   o output   e setup   l start at login
+  / search   X stop all   q quit
+```
+
+After `l`, for the first project that is to start at login. Later ones don't ask:
+
+```text
+Portmates                                                                                  3 running
+
+  localhost:3000  goes to accounting
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ● shop                                  3000      Ready             1.2 GB    14%   38m
+  ◌ travel                                3000      Starting           96 MB      …   6s
+
+  Stopped
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Start shop when you log in?
+  This adds Portmates to the login items of this Mac. When you log in, it starts the projects you
+  chose here and ends.
+  shop then also stays on when nobody uses it.
+
+  To undo it, press l again. macOS lists it in System Settings › General › Login Items.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  y start it at login   esc not now
+```
+
+Two start at login. The one that doesn't run now is selected:
+
+```text
+Portmates                                                                                  2 running
+
+  localhost:3000  goes to accounting
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting  at login                  3000      Ready             412 MB     2%   2h 14m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
+
+  Stopped
+› ○ gallery  at login                     3005      Stopped
+  ○ bakery                                3000      Stopped
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  gallery
+  Starts    bun run dev
+  Folder    ~/Projects/gallery
+  Last run  20 minutes ago
+  At login  starts by itself, and stays on until you stop it
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter start   e setup   l don’t start at login   f forget   / search   X stop all   q quit
+```
+
+Portmates was turned off in the login items of macOS:
+
+```text
+Portmates                                                                                  2 running
+
+  localhost:3000  goes to accounting
+▲ Start at login  is turned off in macOS, so accounting and gallery won’t start by themselves
+
+  Running                                 Port      Status            Memory    CPU   Running for
+› ● accounting  at login                  3000      Ready             412 MB     2%   2h 14m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
+
+  Stopped
+  ○ gallery  at login                     3005      Stopped
+  ○ bakery                                3000      Stopped
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  accounting
+  Window    localhost:3000, with its own sign-ins
+  Address   http://accounting.localhost:3000, and plain localhost:3000
+  Folder    ~/Projects/accounting
+  Server    127.0.0.1:42000, started in the background
+  At login  turned off in System Settings › General › Login Items
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter open window   x stop   u stop sending localhost:3000 here   o output   e setup
+  l don’t start at login   / search   X stop all   q quit
+```
+
+After a restart of the Mac, when one project started at login. `r` starts the others that ran:
+
+```text
+Portmates                                                                                  1 running
+
+  localhost:3000  goes to accounting
+
+  accounting started at login. These 2 ran before too:
+  shop and bakery
+
+  r starts them again.
+
+  Running                                 Port      Status            Memory    CPU   Running for
+› ● accounting  at login                  3000      Ready             412 MB     2%   2h 14m
+
+  Stopped
+  ↓ 3 more below
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  accounting
+  Window    localhost:3000, with its own sign-ins
+  Address   http://accounting.localhost:3000, and plain localhost:3000
+  Folder    ~/Projects/accounting
+  Server    127.0.0.1:42000, started in the background
+  At login  starts by itself, and stays on until you stop it
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  r start those 2   enter open window   x stop   u stop sending localhost:3000 here   o output
+  e setup   l don’t start at login   / search   q quit
+```
+
+After `enter` on the project that answers on another port:
+
+```text
+Portmates                                                                                  2 running
+
+  localhost:3000  goes to accounting
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ▲ recipe-book                           3000      On port 5100      240 MB     1%   12s
+
+  Stopped
+  ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Set recipe-book to port 5100?
+  Portmates remembers it, and writes nothing into the project’s folder.
+  It stops and starts again in the background. Then it is at http://recipe-book.localhost:5100
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  y set it and restart   esc leave it as it is
+```
+
+Its portmates.json names the port, and that counts before what is set here:
+
+```text
+Portmates                                                                                  2 running
+
+  localhost:3000  goes to accounting
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ▲ recipe-book                           3000      On port 5100      240 MB     1%   12s
+
+  Stopped
+  ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  recipe-book
+  ▲ It answers on port 5100, but Portmates expects it on 3000.
+  Its portmates.json says so, and that counts first. Put this in it, in ~/Projects/recipe-book, then
+  stop and start it:
+
+  { "apps": { "web": { "port": 5100 } } }
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  x stop   o output   e setup   / search   X stop all   q quit
 ```
 
 ## Opening
@@ -826,27 +1088,29 @@ has its boat, as many as fit beside the name:
 
   localhost:3000  goes to accounting
 
-  Running                                           Port      Status              Running for
-› ● accounting                                      3000      Ready               2h 14m
-  ● shop                                            3000      Ready               38m
-  ◌ travel                                          3000      Starting            6s
+  Running                                 Port      Status            Memory    CPU   Running for
+› ● accounting                            3000      Ready             412 MB     2%   2h 14m
+  ● shop                                  3000      Ready             1.2 GB    14%   38m
+  ◌ travel                                3000      Starting           96 MB      …   6s
 
   Stopped
-  ○ gallery                                         3005      Stopped
-  ○ bakery                                          3000      Stopped
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   accounting
   Window    localhost:3000, with its own sign-ins
-  Address   http://accounting.localhost:3000
+  Address   http://accounting.localhost:3000, and plain localhost:3000
   Folder    ~/Projects/accounting
   Server    127.0.0.1:42000, in a terminal
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u stop sending localhost here   e setup   / search
-  X stop all   q quit
+  enter open window   x stop   u stop sending localhost:3000 here   e setup   l start at login
+  / search   X stop all   q quit
 ```
 
 - It takes three lines more than the title, and only when nothing else has to make way: the
-  whole list, the details and the keys fit too. From 61 columns.
+  whole list, the details and the keys fit too. From 61 columns. Only the line `Uses` waits until
+  the art is gone when there is no room for both: it comes some seconds after the start, and would
+  end the art right then.
 - It is there from the start, before the first read, and the boats come and go with the
   projects.
 - It goes when the search, the output or the setup opens, or when something needs the room,
@@ -860,18 +1124,27 @@ has its boat, as many as fit beside the name:
   stopped, so that what runs is never below a long row of old projects. When the
   list is longer than its room, it scrolls to keep the selected row visible and
   says how many are above or below.
-- Columns: marker 0, symbol 2, name 4, then Port, Status and Running for. Names
+- Columns: marker 0, symbol 2, name 4, then Port, Status, Memory, CPU and Running for. Names
   get the room that is left. A name too long for it keeps its start and end,
   with … in between: worktrees differ at the end.
+- What a project uses is counted with everything it started. The CPU is in percent of one
+  core, so it can be over 100, and `…` until it was measured twice. Without any measurement,
+  the list has no columns for it. Only projects have these numbers: of a program from outside,
+  Portmates doesn't know what belongs to it. The list isn't sorted by them, and no number is
+  a warning.
+- Under 90 columns the CPU goes from the list, and under 80 the memory too. The details then
+  have both, on a line `Uses`.
 - Under 80 columns "Running for" goes, and the details show "Started" instead of
   "Server". When the keys don't fit on one line they wrap to a second, at any width,
   and the last one never stands there alone. When there are too few rows, the branch
-  goes first and then the details, before the list does. For a project on another
+  and `Uses` go first and then the details, before the list does. For a project on another
   port, the lines at the top go before its details, which have what puts it right. Under
   40 columns or 10 rows it only says that it needs more room.
-- Five stopped projects are listed, the ones used last. When there are more, a
-  line says `4 more stopped`, and `s` lists all of them, or five again. One that
-  was found by searching stays in the list while it is selected.
+- Five stopped projects are listed, the ones used last, and those that start at login. When
+  there are more, a line says `4 more stopped`, and `s` lists all of them, or five again. One
+  that was found by searching stays in the list while it is selected.
+- Projects whose folder is gone take none of those five places. They share the line `✕ 3 whose
+  folder is gone`, with as many names as fit, until `s` or the search shows them.
 - Worktrees follow their project, indented and without its name in front, when both
   are in the same group. Otherwise a worktree has its full name, and so it does in
   the search. A project and its worktrees stand where the first of them would. A name
@@ -880,14 +1153,20 @@ has its boat, as many as fit beside the name:
 - The details have the branch, if there is one and there is room for it.
 - A project whose folder is gone says `✕ Folder gone`. It can't be started or set up.
 - A project that answers on another port than it should says `▲ On port 5100` instead of
-  how it does, within about 10 seconds. The details then say only that, and the whole
-  portmates.json that puts it right. Portmates doesn't write it. When several apps or ports
-  are involved, the row says `On other ports`, and the details that it is a guess.
+  how it does, within about 10 seconds. The details then say only that, and what puts it
+  right. Usually that is `enter`, which sets the port. When a portmates.json names the port, or
+  several apps or ports are involved, it is the whole portmates.json instead, which Portmates
+  doesn't write. With several, the row says `On other ports`, and the details that it is a guess.
+  When the port was set since the project started, all that is said is to start it again.
 - A project in the background that nobody has used for an hour has a line `Unused` in its
   details, with when it stops by itself. When that is after less than 2 hours, the line comes
   halfway. The times are those of the proxy, which does the stopping: hours in which the Mac
   slept don't count, and after a restart of the proxy it begins again. When the proxy is an
   older one that doesn't tell, there is no line.
+- One that starts at login says `at login` behind its name, when that leaves room for it, and
+  `At login` in its details. It stays on because of that, so it has neither `Unused` nor
+  `Stays on`. When the login item is turned off in macOS, that line and one at the top say so,
+  within a minute.
 - One that is kept on has `Stays on` there instead. With `portmates idle off` there is
   neither. One that was stopped for not being used says `Stopped, unused`.
 - When nothing runs, a line above the list points to the stopped projects.
@@ -898,7 +1177,10 @@ has its boat, as many as fit beside the name:
   project list`, `is held by <name>, which Portmates didn’t start`, or `is used
   by <name> itself`. Each port can go to another project. When the one chosen for a
   port isn't running, plain localhost shows the project list there, so that is what
-  it says.
+  it says. There is at most one line for six rows of the terminal, and the last of those then
+  has the other ports: `3 more: 4321 goes to docs, …`, or only their numbers when that is too
+  long. Ports that something else holds come first.
+- The address in the details says `and plain localhost:3000` when that leads there too.
 - A port held by a program that macOS doesn't show us, usually another user's,
   says `▲ … is held by another user’s program`. It has no row, since it can't be
   stopped from here.
@@ -913,7 +1195,8 @@ has its boat, as many as fit beside the name:
 - What runs alongside a project has a line in its details: `dev:convex` when all is
   well, or what has ended. When one failed, the row says `▲ Ready, 1 failed`. One that
   ended without an error changes nothing in the row.
-- When there is something to resume, the lines above the list name it. They don't scroll
+- When there is something to resume, the lines above the list name it, also when only projects
+  run that started at login. They don't scroll
   with the list. When there are too few rows they go as a whole, after the details.
   Names that don't fit end with `and 3 more`.
 - Commands are shown as they would be typed, quoted where needed, cut with `…`
@@ -939,14 +1222,16 @@ has its boat, as many as fit beside the name:
 | Key           | Does                                                                    |
 | ------------- | ----------------------------------------------------------------------- |
 | ↑ ↓, `k` `j`  | Choose. In the output: scroll, as page up and page down do              |
-| enter         | Opens the running project's window, or starts the stopped one           |
+| enter         | Opens the running project's window, or starts the stopped one. Sets the |
+|               | port of one that answers on another, after `y`                          |
 | `x`, then `y` | Stops it. Different keys, so holding one down can't stop anything       |
 | `u`           | Sends plain localhost to it, on its ports. If it has them: ends that    |
+| `l`           | Starts it when you log in to the Mac, or no longer                      |
 | `o`           | Shows its output, if it was started in the background. Again: back      |
 | `/`           | Search, over all projects, stopped ones too. Letters are then only text |
-| `s`           | Lists all stopped projects, or only the five used last                  |
+| `s`           | Lists all stopped and gone projects, or only the five used last         |
 | `f`, then `y` | Forgets a stopped project                                               |
-| `c`, then `y` | Forgets every project whose folder is gone                              |
+| `c`, then `y` | Forgets every project whose folder is gone, from any row                |
 | `e`           | Opens its setup, to choose what starts                                  |
 | `r`           | Starts again what ran before a restart, or before `X`                   |
 | `X`, then `y` | Stops every project. A capital, so that `x` is never it by accident     |
@@ -964,11 +1249,13 @@ has its boat, as many as fit beside the name:
   the project's package.json is a guess, so that asks first. While a project is
   starting `enter` does nothing, so pressing it twice can't open a window that has
   nothing to show.
-- `c` is there when a project whose folder is gone is selected and there is more than
-  one, listed or not. The question names up to five, then `and 3 more`. Each folder is
+- `c` is there whenever a project's folder is gone, listed or not, whatever is selected. For a
+  single one it asks what `f` asks, and isn't there when that one is selected. The question
+  about several names up to five, then `and 3 more`. Each folder is
   looked for again right before. One that can't be forgotten, for example because its
   window is open, doesn't stop the others.
-- `r` is there only while nothing runs and there is something to resume. It starts all
+- `r` is there only while nothing runs, or nothing but projects that start at login, and there
+  is something to resume. It starts all
   of it without asking, side by side and exactly as it ran, unless that changed since.
   A failure names the project and doesn't stop the others.
 - `X` is there when two or more projects run. It stops them side by side, so that `r`
@@ -984,12 +1271,25 @@ has its boat, as many as fit beside the name:
   says that too. The selection goes along to the project.
 - `i` is there where the details say something about it: with `Unused` or `Stays on`, and on
   a project that was stopped for not being used. `portmates idle keep` and `allow` do the
-  same at any time. It also holds after a restart.
-- `enter` and `u` aren't there for a project that answers on another port, because its window
-  and its address would show nothing. With several apps they are, if one of them answers.
+  same at any time. It also holds after a restart. It isn't there for a project that starts at
+  login, which stays on anyway.
+- `u` changes only the ports that the selected project has. The keys name the port, or say
+  `its 2 ports`: it takes all of them, and gives them up when it has them all. The message says
+  which project lost a port.
+- `l` is there when it is known how the project starts, so not for a guess, and not while it
+  answers on another port. The first one asks, because it adds a login item to macOS. Others
+  don't, and nor does taking one off; with the last one the login item goes too. When something
+  may still keep it from starting, the message says what. `portmates autostart` does the same.
+- `enter` on another port asks before it sets it. A project in the background is then stopped
+  and started again as it ran. One in a terminal goes on, and the details say to start it
+  again there. When it can't be started again, the port stays set and the message says why. For
+  a worktree that follows its main checkout, the port is set there, and the question says so.
+  The question never opens by itself: a key pressed at that moment would answer it.
+- Opening the window and `u` aren't there for a project that answers on another port, because its
+  window and its address would show nothing. With several apps they are, if one of them answers.
 - Pasted text only goes into the search. It never stops, starts or saves anything. Some
   terminals don't mark it, so an enter that arrives together with letters does nothing
-  either, and nor do `r`, `c`, `e`, `X`, `m` and `i`, or `m` and space in the setup.
+  either, and nor do `r`, `c`, `e`, `X`, `m`, `i` and `l`, or `m` and space in the setup.
 - The selection begins on the first running project or, when none runs, on the one
   used last. It stays on the same project when the list changes around it, also
   when that is started or stopped.

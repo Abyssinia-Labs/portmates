@@ -6,6 +6,7 @@ import type { Script } from "../../src/status.ts";
 import type { Checkout, ProjectStatus, Status } from "../../src/types.ts";
 import {
   accounting,
+  atLogin,
   bakery,
   evening,
   everyday,
@@ -26,6 +27,8 @@ import {
   until,
   withBare,
   withGone,
+  withProject,
+  wrongPort,
 } from "./helpers.ts";
 
 /** A promise that a test ends when it wants to. */
@@ -99,7 +102,7 @@ describe("the dashboard", { concurrency: true }, () => {
     await dashboard.shows(/Opened accounting/);
     dashboard.type("\x1b[B");
     dashboard.type("u");
-    await dashboard.shows(/Plain localhost now goes to shop/);
+    await dashboard.shows(/Plain localhost:3000 now goes to shop\./);
     dashboard.type("x");
     dashboard.type("y");
     await dashboard.shows(/› ○ shop[\s\S]*Stopped shop/);
@@ -177,6 +180,55 @@ describe("the dashboard", { concurrency: true }, () => {
     assert.deepEqual(
       dashboard.calls.map(([action, , keepOn]) => [action, keepOn]),
       [["setKeepOn", false]],
+    );
+  });
+
+  it("l asks once, starts a project at login, and says what may keep it from that", async (t) => {
+    const dashboard = open(t, { status: everyday });
+    await dashboard.shows(/● accounting/);
+    for (const key of ["j", "l"]) dashboard.type(key);
+    await dashboard.shows(/Start shop when you log in\?/);
+    dashboard.type("y");
+    await dashboard.shows(/● shop {2}at login[\s\S]*shop starts when you log in from now on/);
+    dashboard.type("l");
+    await dashboard.shows(/shop no longer starts when you log in\./);
+    assert.doesNotMatch(dashboard.screen.text(), /at login {2}/);
+    assert.deepEqual(
+      dashboard.calls.map(([action, , autostart]) => [action, autostart]),
+      [
+        ["setAutostart", true],
+        ["setAutostart", false],
+      ],
+    );
+
+    // The next reads have to agree that it was chosen, or the message goes.
+    let read = everyday;
+    const warned = open(t, {
+      readStatus: async () => read,
+      async setAutostart(checkout) {
+        read = withProject(everyday, { ...shop, checkout: { ...checkout, autostart: true } });
+        return ["Nothing starts at login: it is turned off.\x1b[2J"];
+      },
+    });
+    await warned.shows(/● accounting/);
+    for (const key of ["j", "l", "y"]) warned.type(key);
+    await warned.shows(
+      /shop starts when you log in[^\n]*\n {2}Nothing starts at login: it is turned/,
+    );
+  });
+
+  it("enter sets the port after y, and then the project is as it should be", async (t) => {
+    const dashboard = open(t, { status: wrongPort });
+    await dashboard.shows(/On port 5100/);
+    for (const key of ["j", "\r"]) dashboard.type(key);
+    await dashboard.shows(/Set recipe-book to port 5100\?/);
+    dashboard.type("y");
+    await dashboard.shows(
+      /› ● recipe-book +5100 +Ready[\s\S]*is set to port 5100, and was started/,
+    );
+    assert.deepEqual(
+      dashboard.calls.map(([action, change]) => [action, (change as { port: number }).port]),
+      [["setPort", 5100]],
     );
   });
 
@@ -260,7 +312,7 @@ describe("the dashboard", { concurrency: true }, () => {
     await dashboard.shows(/● accounting/);
     fail = true;
     dashboard.type("u");
-    await dashboard.shows(/Plain localhost now/);
+    await dashboard.shows(/Plain localhost:3000 now shows/);
     dashboard.type("j");
     await dashboard.shows(/▲ Reading what runs failed: lsof isn't there\n/);
     assert.match(dashboard.screen.text(), /● accounting/);
@@ -412,6 +464,22 @@ describe("quitting while something is going", { concurrency: true }, () => {
     for (const key of ["x", "y", "j", "\r", "q"]) dashboard.type(key);
     const line = "Stopping evil?[2J and opening shop…\n";
     await until("the line", () => dashboard.writes.at(-1) === line);
+  });
+
+  it("what there is to say about something that worked is told too, and gives 0", async (t) => {
+    const answer = pending();
+    const dashboard = open(t, {
+      status: atLogin,
+      async setAutostart() {
+        await answer.promise;
+        return ["It is turned off.\x1b[2J"];
+      },
+    });
+    await dashboard.shows(/● shop/);
+    for (const key of ["j", "l", "q"]) dashboard.type(key);
+    answer.resolve();
+    assert.equal(await dashboard.code, 0);
+    assert.equal(dashboard.errors, "It is turned off.\n");
   });
 
   it("a failure is told as an error, and gives 1", async (t) => {
@@ -643,11 +711,11 @@ describe("setup, and all at once", { concurrency: true }, () => {
   it("c forgets the gone ones", async (t) => {
     const dashboard = open(t, { status: withGone });
     await dashboard.shows(/› ● bakery/);
-    for (const key of ["j", "j", "c"]) dashboard.type(key);
+    dashboard.type("c");
     await dashboard.shows(/Forget 3 projects whose folders are gone\?/);
     dashboard.type("y");
     await dashboard.shows(/Forgot 3 projects whose folders are gone\./);
-    await until("the rows to go", () => !/pages/.test(dashboard.screen.text()), dashboard.screen);
+    await until("the line to go", () => !/✕/.test(dashboard.screen.text()), dashboard.screen);
   });
 
   it("quitting right after X still stops them, and says so", async (t) => {
