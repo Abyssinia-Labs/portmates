@@ -49,6 +49,7 @@ export function openRegistry(): Registry {
             dir: project.dir,
             ...(project.mainDir !== undefined && { mainDir: project.mainDir }),
             ports: await assignPorts(apps, [], state),
+            registeredAt: Date.now(),
             run: null,
           };
           state.checkouts.push(checkout);
@@ -545,7 +546,8 @@ const isCheckout = (value: unknown): value is Checkout =>
  * making the whole registry unreadable.
  */
 function dropNonsense(checkout: Checkout): void {
-  const { mainDir, setup, chosenPort, lastRun, run, keepOn, autostart } = checkout;
+  const { mainDir, setup, chosenPort, lastRun, run, keepOn, autostart, registeredAt } = checkout;
+  if (registeredAt !== undefined && !isTime(registeredAt)) delete checkout.registeredAt;
   if (mainDir !== undefined && !isFolder(mainDir)) delete checkout.mainDir;
   if (setup !== undefined && !isSetup(setup)) delete checkout.setup;
   if (chosenPort !== undefined && !isPublicPort(chosenPort)) delete checkout.chosenPort;

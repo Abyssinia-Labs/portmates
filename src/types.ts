@@ -76,6 +76,8 @@ export interface Checkout {
   mainDir?: string;
   /** Never empty; the first entry is the main app. */
   ports: PortMapping[];
+  /** When it was registered. Missing for one from before Portmates kept this. */
+  registeredAt?: number;
   /** The `portmates run` process, or null. The pid may be dead: use isRunning. startedAt is Date.now(). */
   run: {
     pid: number;
