@@ -129,15 +129,19 @@ test("says why it can't start", async (t) => {
   });
 });
 
-test("stops by itself once nothing has run for a while", async (t) => {
-  const { home, write } = useHome(t, copy);
+test("waits after a stop for not being used, and else stops by itself after a while", async (t) => {
+  const { home, log, write } = useHome(t, copy);
   const script = `
     import { runBackground } from ${JSON.stringify(pathToFileURL(join(copy, "src/proxy/background.ts")).href)};
     import { isRunning, openRegistry } from ${JSON.stringify(pathToFileURL(join(copy, "src/registry.ts")).href)};
-    await runBackground({ registry: openRegistry(), isRunning, idleMs: 50 });
+    import { appendFileSync } from "node:fs";
+    const registry = openRegistry();
+    const read = () => (appendFileSync(${JSON.stringify(join(home, "reads"))}, "."), registry.read());
+    await runBackground({ registry: { ...registry, read }, isRunning, idleMs: 50 });
     process.exit(7);`;
   const port = await freePort();
-  write([checkout("bakery", process.pid, port, 1)]);
+  const bakery = { ...checkout("bakery", process.pid, port, 1), dir: home };
+  write([bakery]);
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
     stdio: "ignore",
     env: { ...process.env, PORTMATES_HOME: home },
@@ -146,7 +150,16 @@ test("stops by itself once nothing has run for a while", async (t) => {
   const { isOurProxy } = await load();
   await until("it is up", () => isOurProxy(port));
   assert.equal(child.exitCode, null);
-  write([]);
+  const lastRun = { command: ["x"], cwd: "/", startedAt: 1, background: true, failed: false };
+  write([{ ...bakery, run: null, lastRun: { ...lastRun, endedAt: 2, idle: true } }]);
+  await until("it noticed", () => /bakery stopped/.test(log()));
+  // It looks once a second, so this is long after 50 ms.
+  const reads = () => readFileSync(join(home, "reads"), "utf8").length;
+  const before = reads();
+  await until("it has looked a few times more", () => reads() > before + 6);
+  assert.equal(child.exitCode, null, "it waits for somebody to start it again");
+  assert.equal(await isOurProxy(port), true);
+  write([{ ...bakery, run: null, lastRun: { ...lastRun, endedAt: 2 } }]);
   const [code] = await once(child, "exit");
   assert.equal(code, 7);
   assert.equal(readFileSync(join(home, "proxy.lock"), "utf8"), "", "the lock is left empty");

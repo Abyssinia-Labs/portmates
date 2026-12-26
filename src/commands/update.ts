@@ -213,16 +213,23 @@ import(process.argv[1]).then((proxy) => proxy.ensureProxy()).catch((error) => {
 
 async function replaceProxy(context: Context, { dir, node, env }: Copy): Promise<void> {
   const { checkouts } = await context.registry.read();
-  if (!checkouts.some((checkout) => context.isRunning(checkout))) return;
+  const isAnyRunning = checkouts.some((checkout) => context.isRunning(checkout));
+  // It also stays up while nothing runs, for projects that were stopped because nobody used them.
+  if (!isAnyRunning && context.proxyStatus() === null) return;
   const proxy = pathToFileURL(join(dir, "dist/proxy/index.js")).href;
   const args = ["--no-warnings", "-e", START_PROXY, proxy];
   const { code, err } = await ask({ program: node, cwd: "/", env }, args, START_MS);
   if (code === 0) {
-    context.out("Your projects keep running, now with the new version's proxy.");
+    context.out(
+      isAnyRunning
+        ? "Your projects keep running, now with the new version's proxy."
+        : "The new version's proxy has taken the place of the old one.",
+    );
     return;
   }
   context.err(
-    `Your projects keep running, but the new version's proxy didn't start: ${lastLines(err)}\n` +
+    `${isAnyRunning ? "Your projects keep running, but the" : "The"} new version's proxy didn't ` +
+      `start: ${lastLines(err)}\n` +
       "The next `portmates start` tries again.",
   );
 }

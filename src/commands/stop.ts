@@ -1,5 +1,5 @@
 import type { Checkout } from "../types.ts";
-import { type Context, errorText, UsageError } from "./context.ts";
+import { type Context, errorText, onLocalhost, UsageError } from "./context.ts";
 import { findKnown } from "./start.ts";
 
 export async function stop(
@@ -14,6 +14,7 @@ export async function stop(
   const checkout = await findKnown(context, name);
   if (!checkout || !context.isRunning(checkout)) {
     context.out(`${checkout?.name ?? "This folder's project"} isn't running.`);
+    await givePortsBack(context);
     return 0;
   }
   await context.stopProject(checkout, "one");
@@ -27,6 +28,7 @@ async function stopAll(context: Context): Promise<number> {
   const running = checkouts.filter(context.isRunning);
   if (running.length === 0) {
     context.out("No project is running.");
+    await givePortsBack(context);
     return 0;
   }
   const stopOne = async (checkout: Checkout): Promise<boolean> => {
@@ -42,4 +44,17 @@ async function stopAll(context: Context): Promise<number> {
   const stopped = await Promise.all(running.map(stopOne));
   if (stopped.includes(true)) context.out("Start them again with `portmates resume`.");
   return stopped.includes(false) ? 1 : 0;
+}
+
+/**
+ * After the last project was stopped because nobody used it, the proxy keeps the ports, so that
+ * it can be started from its address. Somebody who stops projects wants them back.
+ */
+async function givePortsBack(context: Context): Promise<void> {
+  const ports = context.proxyPorts();
+  if (ports.length === 0) return;
+  const { checkouts } = await context.registry.read();
+  if (checkouts.some(context.isRunning)) return;
+  await context.registry.releasePorts();
+  context.out(`Portmates gives back ${onLocalhost(ports)}.`);
 }

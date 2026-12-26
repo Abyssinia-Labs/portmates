@@ -71,7 +71,7 @@ export function fake(cwd: string, overrides: Partial<Context> = {}): Fake {
       calls.push("ensureProxy");
     },
     isOurProxy: async () => false,
-    proxyPorts: () => [3000],
+    proxyPorts: () => [],
     proxyStatus: () => null,
     otherProxy: () => null,
     isTaken: async () => false,

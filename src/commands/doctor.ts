@@ -7,17 +7,19 @@ import { isGone } from "./forget.ts";
 /** Looks for problems and says how to solve them. Changes nothing. */
 export async function doctor(context: Context): Promise<number> {
   const { checkouts } = await context.registry.read();
+  const ports = await portProblems(context, checkouts);
   const problems = [
     ...(await browserProblems(context, checkouts)),
-    ...(await portProblems(context, checkouts)),
+    ...ports.problems,
     ...(await folderProblems(context, checkouts)),
     ...(await loginProblems(context, checkouts)),
   ];
   for (const problem of problems) context.out(`- ${problem}`);
   if (problems.length === 0) context.out("No problems found.");
   else context.out(`\n${problems.length} ${problems.length === 1 ? "problem" : "problems"} found.`);
-  const note = proxyNote(context);
-  if (note !== null) context.out(`\n${note}`);
+  for (const note of [...ports.notes, proxyNote(context)]) {
+    if (note !== null) context.out(`\n${note}`);
+  }
   return problems.length === 0 ? 0 : 1;
 }
 
@@ -94,7 +96,11 @@ async function folderProblems({ isRunning }: Context, checkouts: Checkout[]): Pr
   ];
 }
 
-async function portProblems(context: Context, checkouts: Checkout[]): Promise<string[]> {
+/** Problems, and what only matters once a project that is stopped now is started. */
+async function portProblems(
+  context: Context,
+  checkouts: Checkout[],
+): Promise<{ problems: string[]; notes: string[] }> {
   const mappings = checkouts.flatMap((checkout) => checkout.ports);
   const shared = publicPorts(checkouts);
 
@@ -102,18 +108,35 @@ async function portProblems(context: Context, checkouts: Checkout[]): Promise<st
   const look = (ports: number[]) => lookAt(ports, running, context);
   const { isOurProxy, isTaken } = context;
 
+  const needed = new Set(running.flatMap(({ ports }) => ports.map((port) => port.publicPort)));
+  /** The stopped projects that a port belongs to, when no running one needs it. */
+  const waiting = (port: number): Checkout[] =>
+    needed.has(port)
+      ? []
+      : checkouts.filter(({ ports }) => ports.some(({ publicPort }) => publicPort === port));
+
   const problems: string[] = [];
+  const notes: string[] = [];
+  const kept: number[] = [];
   let found: Look;
   try {
     found = await look([...shared, ...mappings.map((mapping) => mapping.privatePort)]);
     for (const port of shared) {
       const who = await whoListens(port, found, (port) => look([port]), isOurProxy, isTaken);
       for (const { owner, listener } of who.projects) problems.push(escaped(owner, listener));
-      problems.push(...strangerProblems(port, who.others, who.proxy));
-      if (who.unseen) problems.push(unseen(port));
+      const strangers = strangerProblems(port, who.others, who.proxy);
+      if (who.proxy && strangers.length === 0 && !needed.has(port)) kept.push(port);
+      if (waiting(port).length > 0 && !who.proxy) {
+        if (strangers.length > 0) notes.push(spare(port, programs(who.others), waiting(port)));
+        else if (who.unseen) notes.push(spare(port, "a program of another user", waiting(port)));
+      } else {
+        problems.push(...strangers);
+        if (who.unseen) problems.push(unseen(port));
+      }
     }
   } catch (error) {
-    return [...problems, `The ports could not be checked: ${errorText(error)}`];
+    problems.push(`The ports could not be checked: ${errorText(error)}`);
+    return { problems, notes };
   }
   const { listeners, ownerOf } = found;
   const on = (port: number) => listeners.filter((listener) => listener.port === port);
@@ -131,8 +154,31 @@ async function portProblems(context: Context, checkouts: Checkout[]): Promise<st
       );
     }
   }
-  return [...new Set(problems)];
+  if (kept.length > 0) notes.push(keeps(kept, running.length > 0));
+  return { problems: [...new Set(problems)], notes };
 }
+
+/** A port that is another program's, but that no running project needs either. */
+const spare = (port: number, holder: string, stopped: Checkout[]): string => {
+  const [first] = stopped;
+  const isOne = stopped.length === 1;
+  return (
+    `Port ${port} is held by ${holder}. That is fine for now: only stopped projects use the port. ` +
+    `Stop that program before you start ${isOne ? first?.name : "one of them"}.`
+  );
+};
+
+/** So that somebody who wants a port for something else can find out who has it. */
+const keeps = (ports: number[], isAnyRunning: boolean): string => {
+  const which = joined(ports.map((port) => `localhost:${port}`));
+  return (
+    `Portmates also listens on ${which}, so that stopped projects can be started from their ` +
+    "addresses. To use a port for something else, " +
+    (isAnyRunning
+      ? "stop all projects with `portmates stop --all`, which gives the ports back."
+      : "run `portmates stop --all`, which gives the ports back.")
+  );
+};
 
 const escaped = ({ name }: Checkout, listener: Listener): string =>
   `${name}: ${program(listener)} listens on port ${listener.port} itself instead of its private ` +

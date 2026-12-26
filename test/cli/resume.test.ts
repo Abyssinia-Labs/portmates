@@ -31,6 +31,30 @@ async function setUp(t: TestContext) {
   return { ...tools, root, names };
 }
 
+test("a stop with nothing to stop gives back the ports that the proxy kept", async (t) => {
+  const { portmates, context, names, running } = await setUp(t);
+  context.proxyPorts = () => [3000, 5173];
+  const released = async () => (await context.registry.read()).portsReleasedAt;
+  for (const name of names) {
+    await context.registry.noteStop(name, process.pid, "idle");
+    await context.registry.setRun(name, null);
+  }
+  running.clear();
+  assert.equal(await released(), undefined, "stopping what nobody used keeps them");
+
+  running.add("blog");
+  assert.equal((await portmates("stop", "shop")).out, "shop isn't running.\n");
+  assert.equal(await released(), undefined, "one still runs");
+  running.clear();
+  const all = await portmates("stop", "--all");
+  assert.equal(
+    all.out,
+    "No project is running.\nPortmates gives back localhost:3000 and localhost:5173.\n",
+  );
+  assert.ok(await released());
+  assert.match((await portmates("stop", "shop")).out, /isn't running\.\nPortmates gives back/);
+});
+
 test("stop --all stops them at once, and resume starts exactly those again", async (t) => {
   const { portmates, calls, context, root, running } = await setUp(t);
   assert.equal((await portmates("stop", "wiki")).out, "Stopped wiki.\n");

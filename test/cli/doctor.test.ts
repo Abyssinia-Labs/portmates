@@ -117,6 +117,33 @@ test("a public port held by something else, alone or beside our proxy", async (t
   assert.match(shared.out, /shared by node \(process 900\) and ruby \(process 901\)/);
 });
 
+test("a port that only stopped projects want is a note, whoever holds it", async (t) => {
+  const { doctor, context, running } = await setUp(t);
+  running.clear();
+  const { code, out } = await doctor(at(3000, 900, "*", "ruby"));
+  assert.equal(code, 0);
+  assert.match(
+    out,
+    /^No problems found\.\n\nPort 3000 is held by ruby \(process 900\)\. That is fine for now: only stopped projects use the port\. Stop that program before you start one of them\.\n$/,
+  );
+  context.isTaken = async () => true;
+  const hidden = await doctor();
+  assert.equal(hidden.code, 0);
+  assert.match(hidden.out, /Port 3000 is held by a program of another user\. That is fine/);
+});
+
+test("ports that the proxy keeps for stopped projects are mentioned", async (t) => {
+  const { doctor, context, running } = await setUp(t);
+  context.isOurProxy = async () => true;
+  running.clear();
+  const { code, out } = await doctor(at(3000, 900), at(3000, 900, "::1"));
+  assert.equal(code, 0);
+  assert.match(out, /^No problems found\.\n\nPortmates also listens on localhost:3000, so that/);
+  assert.match(out, /run `portmates stop --all`, which gives the ports back\.\n$/);
+  // A second server beside it takes visitors away from it, whoever runs.
+  assert.equal((await doctor(at(3000, 900), at(3000, 901, "*", "ruby"))).code, 1);
+});
+
 test("a running project's server on the public port", async (t) => {
   const { doctor } = await setUp(t);
   const { code, out } = await doctor(at(3000, 102, "*", "workerd"));

@@ -91,7 +91,7 @@ test("only a registered, running project gets a callback", async (t) => {
   await registry.setRun("bakery", null);
   const stopped = await callback();
   assert.equal(stopped.status, 503);
-  assert.match(stopped.body, /bakery isn&#39;t running/);
+  assert.match(stopped.body, /bakery isn’t running/);
 
   // Another folder that got the same name isn't the project that started it.
   await registry.remove("bakery");

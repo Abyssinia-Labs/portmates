@@ -581,6 +581,23 @@ test("a stop for not being used keeps after how long that was", async (t) => {
   assert.deepEqual(await stopped("idle"), [true, undefined], "switched off meanwhile");
 });
 
+test("the ports are given back when a person stops a project, or asks for them", async (t) => {
+  const { registry, start } = await withRuns(t);
+  const released = async (how: "idle" | "one" | "all") => {
+    const run = { pid: process.pid, startedAt: Date.now(), background: true, start };
+    await registry.setRun("shop", run);
+    await registry.noteStop("shop", run.pid, how);
+    await registry.setRun("shop", null);
+    return (await registry.read()).portsReleasedAt;
+  };
+  assert.equal(await released("idle"), undefined);
+  const began = Date.now();
+  for (const how of ["one", "all"] as const) assert.ok(((await released(how)) as number) >= began);
+  const before = (await registry.read()).portsReleasedAt as number;
+  await registry.releasePorts();
+  assert.ok(((await registry.read()).portsReleasedAt as number) >= before);
+});
+
 test("extras are noted in place, and stay with the last run", async (t) => {
   const { registry, start, shop } = await withRuns(t);
   const run = { ...now(), start };

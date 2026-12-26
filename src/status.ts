@@ -220,7 +220,7 @@ async function lookAtProjects(
 const runningSince = ({ run }: Checkout): number => run?.startedAt ?? 0;
 
 /** A run that crashed is still recorded, and may be older than keeping the last one. */
-const lastUsed = ({ run, lastRun }: Checkout): number =>
+export const lastUsed = ({ run, lastRun }: Checkout): number =>
   Math.max(run?.startedAt ?? 0, run?.usedAt ?? 0, lastRun?.endedAt ?? lastRun?.startedAt ?? 0);
 
 const byName = (a: Checkout, b: Checkout): number => (a.name < b.name ? -1 : 1);

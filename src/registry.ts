@@ -199,6 +199,11 @@ export function openRegistry(): Registry {
         else givePlain(state, find(state, name));
       }),
 
+    releasePorts: () =>
+      change((state) => {
+        state.portsReleasedAt = Date.now();
+      }),
+
     remove: (name) =>
       change((state) => {
         const checkout = find(state, name);
@@ -267,12 +272,8 @@ export const startOf = ({ command, cwd, extras = [] }: StartCommand): StartComma
 });
 
 /** Keeps in `lastRun` how a run ended. Null: nobody was there to say it. */
-function settle(
-  checkout: Checkout,
-  run: Run,
-  ending: Ending | null,
-  { idleHours = IDLE_HOURS }: RegistryState,
-): void {
+function settle(checkout: Checkout, run: Run, ending: Ending | null, state: RegistryState): void {
+  const { idleHours = IDLE_HOURS } = state;
   const { lastRun } = checkout;
   // One that never got to its command isn't the last run.
   if (!run.start || lastRun?.startedAt !== run.startedAt) return;
@@ -286,6 +287,8 @@ function settle(
   else delete lastRun.resume;
   if (idle) lastRun.idle = true;
   else delete lastRun.idle;
+  // Not before endedAt, or it would be about an earlier run.
+  if (run.stop === "one" || run.stop === "all") state.portsReleasedAt = Date.now();
   // Switched off since then, the setting says nothing about this stop.
   if (idle && idleHours > 0) lastRun.idleHours = idleHours;
   else delete lastRun.idleHours;
@@ -500,6 +503,9 @@ async function readState(): Promise<RegistryState> {
   }
   if (!isState(state)) throw damaged(file, "doesn't have the expected contents");
   if (state.idleHours !== undefined && !isHours(state.idleHours)) delete state.idleHours;
+  if (state.portsReleasedAt !== undefined && !isTime(state.portsReleasedAt)) {
+    delete state.portsReleasedAt;
+  }
   for (const checkout of state.checkouts) dropNonsense(checkout);
   takeOverDefault(state);
   tidyPlain(state);

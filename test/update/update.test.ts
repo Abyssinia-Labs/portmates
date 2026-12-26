@@ -211,6 +211,21 @@ test("a new proxy that doesn't start is only a warning", async (t) => {
   assert.match(err, /keep running, but the new version's proxy didn't start: no proxy today\n/);
 });
 
+test("a proxy that only waits for a press is replaced too, and nothing is started without one", async (t) => {
+  const w = world(t);
+  const { dir, npm, rules } = withNpm(w);
+  w.manager(npm, rules());
+  w.env.NO_PROXY_TODAY = "1";
+  w.context.proxyStatus = () => ({ pid: 700, ports: [3000] });
+  assert.match(
+    (await w.update(dir)).err,
+    /^The new version's proxy didn't start: no proxy today\n/,
+  );
+  w.context.proxyStatus = () => null;
+  makePackage(dir, "1.0.0");
+  assert.equal((await w.update(dir)).err, "");
+});
+
 test("a source checkout, a link or an unknown copy stays, and one is told what to run", async (t) => {
   const w = world(t);
   const beside = w.manager("programs/npm", [

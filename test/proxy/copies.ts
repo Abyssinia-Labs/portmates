@@ -20,11 +20,15 @@ import { until } from "./helpers.ts";
 const run = promisify(execFile);
 export const root = fileURLToPath(new URL("../..", import.meta.url));
 
-/** The registry belongs to another part; this is the least the proxy needs of it. */
+/**
+ * The real registry, but reading takes the file as it is, and a process that is there counts as
+ * a project that runs, whatever it is.
+ */
 const FAKE_REGISTRY = `
 import { readFileSync } from "node:fs";
 import { registryFile } from "./paths.ts";
 import type { Checkout, Registry } from "./types.ts";
+export * from "./real-registry.ts";
 export const openRegistry = (): Registry => ({
   async read() {
     try {
@@ -49,6 +53,7 @@ export function copySources(to: string): void {
   for (const file of ["src", "package.json", "tsconfig.json", "tsconfig.build.json"]) {
     cpSync(join(root, file), join(to, file), { recursive: true });
   }
+  renameSync(join(to, "src/registry.ts"), join(to, "src/real-registry.ts"));
   writeFileSync(join(to, "src/registry.ts"), FAKE_REGISTRY);
 }
 
