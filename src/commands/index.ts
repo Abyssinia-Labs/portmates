@@ -26,7 +26,7 @@ Usage: portmates [command]
   (no command)      Open the dashboard, to see, open and stop projects
   run -- <command>  Start this folder's project
   start [name]      Start a project in the background, as it was started last
-  setup [name]      Show or choose what starts for a project, and its port
+  setup [name]      Show or choose what a project and its worktrees start, and its port
   output [name]     Show what a project started in the background prints
   stop [name]       Stop a project and everything it started
   stop --all        Stop every project
@@ -71,6 +71,8 @@ Starts a project in the background: with what was chosen in \`portmates setup\`,
 or else as it was started last. If there is neither, it is a guess, and you are
 told so: a worktree starts as its main checkout does, and anything else with its
 package.json's dev or start script.
+In a worktree, what \`portmates setup --worktrees\` chose for all of them counts before how
+it was started last. One that doesn't have that script isn't started with anything else.
 Without a name, it starts the project of the current folder.
 Starting one that already runs is not an error.
 
@@ -103,17 +105,25 @@ command that installs them.`,
     help: `Usage: portmates setup [name]
        portmates setup [name] [--start <script>] [--with <script>]...
        portmates setup [name] --none
+       portmates setup [name] --worktrees <script>
+       portmates setup [name] --worktrees none
        portmates setup [name] --port <port>
        portmates setup [name] --port none
 
-Shows what starts for a project and its port, or chooses them. What starts is chosen
-by the names of its package.json's scripts. --start is the main command. Without it, that stays as it was started
-last. Each --with starts and stops together with it, such as dev:convex, and its
-output goes with the project's. What you give replaces an earlier choice, and
---none removes it.
+Shows what starts for a project, what starts in its worktrees, and its port, or chooses
+them. What starts is chosen by the names of its package.json's scripts. --start is the
+main command. Without it, that stays as it was started last. Each --with starts and stops
+together with it, such as dev:convex, and its output goes with the project's. What you
+give replaces an earlier choice, and --none removes it.
 It counts when Portmates starts the project in the background: \`portmates run\`
 runs exactly the command it is given. Your choice is kept by Portmates, not in the
 project's files, and only for this folder, not for the repository's other worktrees.
+
+--worktrees is the one script that every worktree of this main checkout starts with, such
+as dev:local when dev changes a backend that they share. Without it, they start as the
+main checkout does. It is looked up by name in the worktree's own package.json. A worktree
+without that script isn't started, and one with a choice of its own keeps that. Only
+--worktrees none takes it back: --start, --with and --none leave it alone.
 
 --port is the port that the project is usually on, when that isn't 3000: the one that
 its sign-in callback names. Worktrees follow the choice for their main checkout until
@@ -125,6 +135,7 @@ Without a name, it is the project of the current folder.`,
       start: { type: "string" },
       with: { type: "string", multiple: true },
       none: { type: "boolean" },
+      worktrees: { type: "string", multiple: true },
       port: { type: "string", multiple: true },
     },
     maxNames: 1,
@@ -133,6 +144,7 @@ Without a name, it is the project of the current folder.`,
         start: flags.start as string | undefined,
         extras: (flags.with as string[] | undefined) ?? [],
         none: flags.none === true,
+        worktrees: (flags.worktrees as string[] | undefined) ?? [],
         ports: (flags.port as string[] | undefined) ?? [],
       }),
   },
@@ -224,7 +236,7 @@ the others. When the output goes to another program, each project is one line:
 name, running or stopped, addresses and folder, separated by tabs.
 --json says more about each: whether it answers yet, its branch, the project it is
 a worktree of, its ports, whether it was stopped because nobody used it, and how it
-would be started.`,
+would be started, or which script is missing for that.`,
     options: { json: { type: "boolean" } },
     maxNames: 0,
     start: (context, _names, { json }) => list(context, json === true),

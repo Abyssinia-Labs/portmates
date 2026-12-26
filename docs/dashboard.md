@@ -436,7 +436,8 @@ Portmates                                                                       
   y forget them   esc keep them
 ```
 
-After `e`: the scripts of the project's package.json, and what of them starts with it.
+After `e`: the scripts of the project's package.json, and what of them starts with it. This
+one isn't in git; [one that is](#what-worktrees-start-with) has worktrees there too.
 `↑↓` has gone one down:
 
 ```text
@@ -1117,6 +1118,124 @@ has its boat, as many as fit beside the name:
   and doesn't come back. So the list never jumps down again.
 - It is plain ASCII, to look the same in every font. The name is bold, the water faint cyan.
 
+## What worktrees start with
+
+After `e` on a main checkout in git, which has worktrees or could have them:
+
+```text
+shop setup                                                                     from its package.json
+
+  Choose what starts when you start shop, and what starts in its worktrees.
+
+  Script                      Starts                Runs
+› dev                         ● Main, worktrees     bun --filter web dev
+  dev:convex                  + Alongside           bun --filter web dev:convex
+  dev:local                                         node scripts/dev-local.mjs
+  build                                             bun --filter web build
+  test                                              bun test
+  typecheck                                         tsc --noEmit
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  dev
+  Starts when you start shop, and in its worktrees too. When it ends, what runs alongside is
+  stopped. If it changes a shared backend, choose another for worktrees with w.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ↑↓ choose   enter save   esc cancel
+```
+
+`↑↓` has gone to dev:local, and `w` was pressed:
+
+```text
+shop setup                                                                     from its package.json
+
+  Choose what starts when you start shop, and what starts in its worktrees.
+
+  Script                      Starts                Runs
+  dev                         ● Main                bun --filter web dev
+  dev:convex                  + Alongside           bun --filter web dev:convex
+› dev:local                   ◆ In worktrees        node scripts/dev-local.mjs
+  build                                             bun --filter web build
+  test                                              bun test
+  typecheck                                         tsc --noEmit
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  dev:local
+  Starts in each worktree of shop instead of dev, without what runs alongside.
+  A worktree with a choice of its own keeps that.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ↑↓ choose   m make it the main one   space start alongside   w not in worktrees
+  enter save   esc cancel
+```
+
+Once that is saved, the details of a worktree:
+
+```text
+Portmates                                                                                  0 running
+
+  Nothing is running. Choose a project below and press enter to start it.
+
+  Stopped                                           Port      Status              Running for
+  ○ shop                                            3000      Stopped
+› ○   party-supplies-acec8e                         3000      Stopped
+  ○   old-sizes-8bb141                              3000      Stopped
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  shop-party-supplies-acec8e
+  Starts    bun run dev:local, chosen for shop’s worktrees
+  Folder    ~/Projects/shop/.claude/worktrees/party-supplies-acec8e
+  Last run  20 minutes ago
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter start   e setup   l start at login   f forget   / search   q quit
+```
+
+And of one on an older branch, without that script:
+
+```text
+Portmates                                                                                  0 running
+
+  Nothing is running. Choose a project below and press enter to start it.
+
+  Stopped                                           Port      Status              Running for
+  ○ shop                                            3000      Stopped
+  ○   party-supplies-acec8e                         3000      Stopped
+› ○   old-sizes-8bb141                              3000      Stopped
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  shop-old-sizes-8bb141
+  ▲ shop’s worktrees start with dev:local, and this one doesn’t have that script.
+  It isn’t started with dev instead. Press e to choose what starts here.
+  Folder    ~/Projects/shop/.claude/worktrees/old-sizes-8bb141
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  e setup   f forget   / search   q quit
+```
+
 ## Layout
 
 - Three parts: the top, the list, and the details with the keys fixed to the
@@ -1193,7 +1312,10 @@ has its boat, as many as fit beside the name:
   ago`. From a day on, times are `Yesterday` and `3 days ago`. If its command
   isn't known, they say how to start it by hand, and if its folder is gone, that. What
   starts with it is there too: `bun run dev, with dev:convex`. A command taken over
-  from the main checkout says `as shop is started`.
+  from the main checkout says `as shop is started`, and one that was chosen for all its
+  worktrees `chosen for shop’s worktrees`. A worktree that doesn't have that script says so
+  instead, with `▲`, and has no `enter`. A main checkout for whose worktrees something was
+  chosen has a line `Worktrees start with dev:local`.
 - What runs alongside a project has a line in its details: `dev:convex` when all is
   well, or what has ended. When one failed, the row says `▲ Ready, 1 failed`. One that
   ended without an error changes nothing in the row.
@@ -1291,7 +1413,7 @@ has its boat, as many as fit beside the name:
   window and its address would show nothing. With several apps they are, if one of them answers.
 - Pasted text only goes into the search. It never stops, starts or saves anything. Some
   terminals don't mark it, so an enter that arrives together with letters does nothing
-  either, and nor do `r`, `c`, `e`, `X`, `m`, `i` and `l`, or `m` and space in the setup.
+  either, and nor do `r`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w` and space in the setup.
 - The selection begins on the first running project or, when none runs, on the one
   used last. It stays on the same project when the list changes around it, also
   when that is started or stopped.
@@ -1306,6 +1428,7 @@ has its boat, as many as fit beside the name:
 | ↑ ↓, `k` `j` | Choose a script. The list scrolls like the one of the projects  |
 | `m`          | Makes it the main one. The previous main one then doesn't start |
 | space        | Starts it alongside, or no longer. Does nothing on the main one |
+| `w`          | Starts it in the worktrees, or no longer. Not in a worktree     |
 | enter        | Saves, and goes back. Nothing is started                        |
 | esc          | Goes back without saving                                        |
 
@@ -1318,6 +1441,13 @@ has its boat, as many as fit beside the name:
 - Below the list is what the selected script does as it is chosen now. In a worktree,
   one that isn't the main one has the warning there. That it isn't taken over from the
   project is only said about a script that the project does start alongside.
+- `w` is there on a main checkout in git. It marks one script `◆ In worktrees`, and pressing it
+  on another moves the mark. Without a mark, worktrees start as the main one does, which then
+  says `● Main, worktrees` and has no `w` itself. It also says that when it is the one that was
+  chosen for them, by `portmates setup --worktrees` for example, and then `w` ends the choice. One that
+  also starts alongside says `+ Alongside ◆`.
+- A script that was chosen for the worktrees and isn't in this package.json any more is the first
+  row. It can only be taken back, and saving something else keeps it.
 - What starts alongside in a worktree is only ever what was chosen for that worktree.
 - If the project runs, the message after saving says that it applies at the next start.
 - When the project's setup or its usual command changes meanwhile, or it goes, the

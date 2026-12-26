@@ -612,6 +612,31 @@ test("what a person chose is kept until they choose nothing", async (t) => {
   assert.equal("setup" in (await shop()), false);
 });
 
+test("what the worktrees start with is kept apart, so that an older Portmates keeps it", async (t) => {
+  const { registry, dir, start, shop } = await withRuns(t);
+  await registry.setWorktreeScript("shop", "dev:local");
+  assert.equal((await shop()).worktreeScript, "dev:local");
+  // An older one writes setup anew, and whatever else it doesn't know as it was.
+  await registry.setSetup("shop", { start: { command: ["vite"], cwd: dir }, extras: [] });
+  await registry.setSetup("shop", { extras: [] });
+  await registry.setRun("shop", { ...now(), start });
+  await registry.setRun("shop", null);
+  await registry.ensure(dir);
+  assert.equal((await shop()).worktreeScript, "dev:local");
+  for (const script of ["", "--help", "a\0b"]) {
+    await assert.rejects(registry.setWorktreeScript("shop", script), /Nothing was changed/);
+  }
+  const written = JSON.parse(readFileSync(registryFile(), "utf8"));
+  for (const worktreeScript of [5, "", "--help", null, ["dev"]]) {
+    const checkouts = [{ ...written.checkouts[0], worktreeScript }];
+    writeFileSync(registryFile(), JSON.stringify({ ...written, checkouts }));
+    assert.equal("worktreeScript" in (await shop()), false, "a strange one is left out");
+  }
+  writeFileSync(registryFile(), JSON.stringify(written));
+  await registry.setWorktreeScript("shop", null);
+  assert.equal("worktreeScript" in (await shop()), false);
+});
+
 test("a chosen port counts until it is taken back, and keeps the private one", async (t) => {
   const dir = folder(tempFolder(t), "shop");
   const registry = openRegistry();

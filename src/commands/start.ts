@@ -3,7 +3,14 @@ import { exists, findProject, portsOf } from "../config.ts";
 import { type MissingDependencies, missingDependencies } from "../dependencies.ts";
 import { explainElsewhere, explainStrangePorts, strangePorts } from "../elsewhere.ts";
 import { startOf } from "../registry.ts";
-import { findOutside, findStart, silentApps } from "../status.ts";
+import {
+  type FoundStart,
+  findOutside,
+  findStart,
+  lookForStart,
+  type Start,
+  silentApps,
+} from "../status.ts";
 import { type Checkout, PortmatesError, type StartCommand } from "../types.ts";
 import {
   asTyped,
@@ -56,7 +63,7 @@ export async function start(
     );
   }
   const { checkouts } = await registry.read();
-  const usual = await findStart(known ?? { dir }, checkouts);
+  const usual = command ? null : await findStart(known ?? { dir }, checkouts);
   const given =
     command &&
     startOf({
@@ -65,6 +72,7 @@ export async function start(
       extras: known?.setup?.extras ?? [],
     });
   const found = given ?? usual;
+  const next = given ? await lookForStart(known ?? { dir }, checkouts) : {};
   // Not what the registry has: that is only brought up to date by the run itself.
   const { apps } = portsOf(await findProject(dir), checkouts);
   if (!found) {
@@ -111,15 +119,47 @@ export async function start(
       `See what it prints with \`portmates output ${checkout.name}\`, ` +
       `and stop it with \`portmates stop ${checkout.name}\`.`,
   );
-  if (given && usual?.from === "setup" && asTyped(usual.command) !== asTyped(given.command)) {
-    out(
-      `Without a command, \`portmates start ${checkout.name}\` still uses the one chosen in ` +
-        `\`portmates setup\`: ${asTyped(usual.command)}`,
-    );
-  }
+  const note = given ? sayNext(checkout, given, next) : sayReplaced(checkout, usual);
+  if (note !== null) out(note);
   if (wait !== null) await untilReady(context, checkout.name, wait, true, proxyFailure);
   else if (proxyFailure !== null) err(proxyWarning(checkout, proxyFailure));
   return 0;
+}
+
+/** That the next start without a command won't repeat this one, or null when it will. */
+function sayNext(
+  { name }: Checkout,
+  given: StartCommand,
+  { start, worktreeChoice }: FoundStart,
+): string | null {
+  if (worktreeChoice?.isMissing) {
+    const { main, script } = worktreeChoice;
+    return (
+      `Without a command, \`portmates start ${name}\` still starts nothing: the worktrees of ` +
+      `${main} start with ${printable(script)}, and this one doesn't have that script. ` +
+      `To choose one for it: portmates setup ${name} --start <script>`
+    );
+  }
+  const isChosen = start?.from === "setup" || start?.from === "worktrees";
+  if (!isChosen || asTyped(start.command) === asTyped(given.command)) return null;
+  return (
+    `Without a command, \`portmates start ${name}\` still uses the one chosen in ` +
+    `\`portmates setup\`: ${asTyped(start.command)}`
+  );
+}
+
+/** That a choice for worktrees took the place of what ran last, or null when it didn't. */
+export function sayReplaced(
+  { name, lastRun }: Checkout,
+  start: (StartCommand & Pick<Partial<Start>, "from">) | null,
+): string | null {
+  if (start?.from !== "worktrees" || !lastRun) return null;
+  const before = asTyped(lastRun.command);
+  if (before === asTyped(start.command)) return null;
+  return (
+    `${name} was started last with: ${before}\nWhat was chosen for its main checkout's worktrees ` +
+    "in `portmates setup` counts before that."
+  );
 }
 
 type Named = Pick<Checkout, "name" | "dir">;

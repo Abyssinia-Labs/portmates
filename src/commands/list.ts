@@ -64,7 +64,7 @@ async function forScripts(context: Context) {
     version: 1,
     // 0: unused projects aren't stopped.
     idleHours,
-    projects: projects.map(({ checkout, state, branch, gone, start }) => ({
+    projects: projects.map(({ checkout, state, branch, gone, start, worktreeChoice }) => ({
       name: checkout.name,
       state,
       dir: checkout.dir,
@@ -94,8 +94,15 @@ async function forScripts(context: Context) {
             command: asTyped(start.command),
             guessed: start.guessed,
             extras: (start.extras ?? []).map(({ name }) => name),
+            // "setup": chosen for this folder. "worktrees": chosen for all worktrees of its main
+            // checkout. "last", "main" or "package": as it ran last, or a guess from there.
+            from: start.from,
           }
         : null,
+      // The script chosen for all worktrees that this one doesn't have, so nothing starts here.
+      missingScript: worktreeChoice?.isMissing ? worktreeChoice.script : null,
+      // On a main checkout: what was chosen for its worktrees.
+      worktreeScript: checkout.worktreeScript ?? null,
     })),
   };
 }

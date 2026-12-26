@@ -95,6 +95,11 @@ export interface Checkout {
   } | null;
   /** Missing until a person chose something. Never copied to other worktrees. */
   setup?: Setup;
+  /**
+   * The package.json script that this main checkout's worktrees start with, chosen with
+   * `portmates setup --worktrees`. Not in `setup`, which an older Portmates writes anew.
+   */
+  worktreeScript?: string;
   /** Chosen with `portmates setup --port`. Counts while no portmates.json names its ports: see portsOf. */
   chosenPort?: number;
   /** Missing for a project that hasn't run since Portmates began to keep this. */
@@ -158,6 +163,8 @@ export interface Registry {
     noted: { usedAt?: number; elsewhere?: number[] },
   ): Promise<void>;
   setSetup(name: string, setup: Setup): Promise<void>;
+  /** What the worktrees of this main checkout start with. Null: as it is started itself. */
+  setWorktreeScript(name: string, script: string | null): Promise<void>;
   /** Null: back to how it is without a choice. A running project keeps its ports until its next run. */
   setPort(name: string, port: number | null): Promise<void>;
   setKeepOn(name: string, keepOn: boolean): Promise<void>;
@@ -229,6 +236,16 @@ export interface Usage {
   cpu: number | null;
 }
 
+/** What was chosen for the worktrees of a main checkout, as it counts in one of them. */
+export interface WorktreeChoice {
+  /** The script's name. */
+  script: string;
+  /** The main checkout's name. */
+  main: string;
+  /** This worktree's package.json has no such script, so Portmates starts nothing there. */
+  isMissing?: true;
+}
+
 export interface ProjectStatus {
   checkout: Checkout;
   state: ProjectState;
@@ -236,9 +253,16 @@ export interface ProjectStatus {
   start?: StartCommand & {
     /** Nobody ran exactly this here before, nor chose it, so ask first. */
     guessed: boolean;
-    /** Where the command comes from. "main": from the repository's main checkout. */
-    from: "setup" | "last" | "main" | "package";
+    /**
+     * Where the command comes from. "worktrees": chosen for all worktrees of its main
+     * checkout. "main": how the main checkout is started.
+     */
+    from: "setup" | "worktrees" | "last" | "main" | "package";
   };
+  /** Only for a worktree without a choice of its own. With `isMissing` there is no `start`. */
+  worktreeChoice?: WorktreeChoice;
+  /** A main checkout in git, so it has worktrees or could have them. */
+  isMain?: true;
   /** The branch checked out there. Missing outside git, when detached, or when the folder is gone. */
   branch?: string;
   /** Its folder isn't there any more, so it can only be forgotten. */

@@ -8,6 +8,7 @@ import { type Output, openOutput, type Page, scroll } from "./output.ts";
 import {
   isCurrent,
   makeMain,
+  markForWorktrees,
   moveInSetup,
   openSetup,
   type SavedChoice,
@@ -682,6 +683,7 @@ function pressInSetup(state: State, setup: Setup, key: Key): Step {
   if (key.kind === "down" || letter === "j") return only(moveInSetup(setup, 1));
   if (letter === "m") return only(makeMain(setup));
   if (letter === " ") return only(toggle(setup));
+  if (letter === "w") return only(markForWorktrees(setup));
   return { state, action: null };
 }
 
@@ -734,7 +736,7 @@ export function pressAll(
 /** Whether this letter is a key that only counts when it was pressed on its own. */
 function isDeliberate(letter: string, { question, output, setup, search }: State): boolean {
   if (question || output || search !== null) return false;
-  return (setup ? "m " : "rceXmil").includes(letter);
+  return (setup ? "mw " : "rceXmil").includes(letter);
 }
 
 function move(state: State, by: number): State {
@@ -1092,7 +1094,10 @@ function done(action: Action): string {
       return `Forgot ${countOf(action.checkouts)} whose folders are gone.`;
     case "saveSetup": {
       const next = action.run ? " It is running, so this applies when it starts next." : "";
-      return `Saved what starts with ${clean(action.checkout.name)}.${next}`;
+      const { worktrees = null } = action.choice;
+      const isNew = worktrees !== (action.checkout.worktreeScript ?? null);
+      const where = isNew ? ", and in its worktrees" : "";
+      return `Saved what starts with ${clean(action.checkout.name)}${where}.${next}`;
     }
     case "forget":
       if (action.gone) return `Forgot ${clean(action.checkout.name)}.`;

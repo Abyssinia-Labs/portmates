@@ -1,6 +1,6 @@
 import { exists } from "../config.ts";
 import { FINISHED, type Found, ITEM_NAME } from "../login-item.ts";
-import { findStart } from "../status.ts";
+import { findStart, type Start } from "../status.ts";
 import { type Checkout, IDLE_HOURS, PortmatesError, type StartCommand } from "../types.ts";
 import {
   type Context,
@@ -11,7 +11,7 @@ import {
   UsageError,
   withExtras,
 } from "./context.ts";
-import { dependenciesWarning, findKnown, refuseWithoutDependencies } from "./start.ts";
+import { dependenciesWarning, findKnown, refuseWithoutDependencies, sayReplaced } from "./start.ts";
 
 /** Shows or changes which projects start when the person logs in, or starts them now. */
 export async function autostart(
@@ -122,7 +122,7 @@ export function searchProblem(found: Found): string | null {
 async function knownStart(
   { registry }: Context,
   { name, dir, setup, lastRun }: Checkout,
-): Promise<StartCommand> {
+): Promise<Start> {
   if (!(await exists(dir))) {
     throw new PortmatesError(`${name} can't be started: its folder is gone: ${printable(dir)}`);
   }
@@ -156,7 +156,7 @@ async function startMarked(context: Context): Promise<number> {
     waiting.map(async (checkout) => {
       const { name } = checkout;
       const beganAt = Date.now();
-      let start: StartCommand | null = null;
+      let start: Start | null = null;
       try {
         start = await knownStart(context, checkout);
         await refuseWithoutDependencies(checkout);
@@ -164,6 +164,8 @@ async function startMarked(context: Context): Promise<number> {
         if (warning !== null) err(warning);
         await context.startInBackground(checkout, start);
         out(`Started ${name} in the background with: ${withExtras(start)}`);
+        const replaced = sayReplaced(checkout, start);
+        if (replaced !== null) out(replaced);
         return true;
       } catch (error) {
         // Somebody was quicker, and it runs.

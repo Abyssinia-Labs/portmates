@@ -179,6 +179,18 @@ export function openRegistry(): Registry {
         checkout.setup = setup;
       }),
 
+    setWorktreeScript: (name, script) =>
+      change((state) => {
+        const checkout = find(state, name);
+        if (script === null) delete checkout.worktreeScript;
+        else if (isScriptName(script)) checkout.worktreeScript = script;
+        else {
+          throw new PortmatesError(
+            `That can't be a script for the worktrees of ${name}. Nothing was changed.`,
+          );
+        }
+      }),
+
     setPort: (name, port) =>
       change(async (state) => {
         const checkout = find(state, name);
@@ -545,9 +557,12 @@ const isCheckout = (value: unknown): value is Checkout =>
  * making the whole registry unreadable.
  */
 function dropNonsense(checkout: Checkout): void {
-  const { mainDir, setup, chosenPort, lastRun, run, keepOn, autostart } = checkout;
+  const { mainDir, setup, worktreeScript, chosenPort, lastRun, run, keepOn, autostart } = checkout;
   if (mainDir !== undefined && !isFolder(mainDir)) delete checkout.mainDir;
   if (setup !== undefined && !isSetup(setup)) delete checkout.setup;
+  if (worktreeScript !== undefined && !isScriptName(worktreeScript)) {
+    delete checkout.worktreeScript;
+  }
   if (chosenPort !== undefined && !isPublicPort(chosenPort)) delete checkout.chosenPort;
   if (lastRun !== undefined && !isLastRun(lastRun)) delete checkout.lastRun;
   if (keepOn !== undefined && keepOn !== true) delete checkout.keepOn;
@@ -607,6 +622,10 @@ const isTime = (value: unknown): value is number => Number.isFinite(value) && Nu
 const isHours = (value: unknown): boolean => Number.isFinite(value) && Number(value) >= 0;
 
 const isName = (value: unknown): boolean => typeof value === "string" && value !== "";
+
+/** A name like "--help" would be an option to the package manager. */
+export const isScriptName = (value: unknown): value is string =>
+  typeof value === "string" && /^[^-\0][^\0]*$/.test(value);
 
 /** A program name that is empty, or a zero byte anywhere, can't be started. */
 const isCommand = (value: unknown): boolean =>

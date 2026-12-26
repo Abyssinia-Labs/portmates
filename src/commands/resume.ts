@@ -1,8 +1,8 @@
 import { startOf } from "../registry.ts";
-import { readProjects } from "../status.ts";
+import { findStartAgain, readProjects } from "../status.ts";
 import type { Checkout } from "../types.ts";
 import { type Context, errorText, printable, withExtras } from "./context.ts";
-import { dependenciesWarning, refuseWithoutDependencies } from "./start.ts";
+import { dependenciesWarning, refuseWithoutDependencies, sayReplaced } from "./start.ts";
 
 /** Starts what ran when everything was stopped, by the person or by a restart of the Mac. */
 export async function resume(context: Context): Promise<number> {
@@ -14,10 +14,19 @@ export async function resume(context: Context): Promise<number> {
     );
     return 0;
   }
-  const startOne = async ({ name, lastRun }: Checkout, start: () => Promise<void>) => {
+  const { checkouts } = await context.registry.read();
+  const startOne = async (checkout: Checkout) => {
+    const { name } = checkout;
     try {
-      await start();
-      context.out(`Started ${name} in the background with: ${lastRun && withExtras(lastRun)}`);
+      const start = await findStartAgain(checkout, checkouts);
+      if (!start) return true;
+      await refuseWithoutDependencies(checkout);
+      const warning = await dependenciesWarning(checkout);
+      if (warning !== null) context.err(warning);
+      await context.startInBackground(checkout, startOf(start));
+      context.out(`Started ${name} in the background with: ${withExtras(start)}`);
+      const replaced = sayReplaced(checkout, start);
+      if (replaced !== null) context.out(replaced);
       return true;
     } catch (error) {
       // Several fail side by side, and not every message has the project's name.
@@ -29,16 +38,9 @@ export async function resume(context: Context): Promise<number> {
 
   const proxy = context.ensureProxy().then(() => null, errorText);
   const started = await Promise.all(
-    projects.flatMap(({ checkout }) => {
-      const { lastRun } = checkout;
-      if (!lastRun || !resume.includes(checkout.name)) return [];
-      return startOne(checkout, async () => {
-        await refuseWithoutDependencies(checkout);
-        const warning = await dependenciesWarning(checkout);
-        if (warning !== null) context.err(warning);
-        await context.startInBackground(checkout, startOf(lastRun));
-      });
-    }),
+    projects.flatMap(({ checkout }) =>
+      resume.includes(checkout.name) ? [startOne(checkout)] : [],
+    ),
   );
   const proxyFailure = await proxy;
   if (proxyFailure !== null && started.includes(true)) {

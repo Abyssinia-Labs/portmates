@@ -13,7 +13,15 @@ import type {
 import { ART_COLUMNS, artLines } from "./art.ts";
 import type { Rgb } from "./keys.ts";
 import { type Output, type Page, plain, visible } from "./output.ts";
-import { can, isWorktree, mainName, mainOf, type ScriptRow, type Setup } from "./setup.ts";
+import {
+  type Choice,
+  can,
+  isWorktree,
+  mainName,
+  mainOf,
+  type ScriptRow,
+  type Setup,
+} from "./setup.ts";
 import {
   type AutostartAction,
   allOf,
@@ -202,8 +210,12 @@ function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
   }
   const enough = Math.min(LIST_LINES, body.lines.length);
   if (room() < enough && !question) details = describeRow({ branch: false, uses: false });
-  // What puts a wrong port right stands nowhere else, so there the details go last.
-  const isWrong = row?.kind === "project" && row.project.wrongPort !== undefined;
+  // What puts a wrong port right stands nowhere else, so there the details go last. Nor does
+  // why nothing starts in a worktree.
+  const isWrong =
+    row?.kind === "project" &&
+    (row.project.wrongPort !== undefined ||
+      (!isRunning(row.project) && row.project.worktreeChoice?.isMissing === true));
   if (room() < enough && !question && !isWrong) parts.details = false;
   if (room() < enough) parts.air = false;
   if (room() < enough) before = [];
@@ -288,18 +300,27 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
   const { checkout, choice, selected } = setup;
   const name = clean(checkout.name);
   const title = titleLine(`${name} setup`, [faint("from its package.json")], screen);
-  const intro = wrap(`Choose what starts when you start ${name}.`, columns - 2);
+  const hasWorktrees = choice?.worktrees !== undefined;
+  const intro = wrap(
+    `Choose what starts when you start ${name}${hasWorktrees ? ", and what starts in its worktrees" : ""}.`,
+    columns - 2,
+  );
   const rule = line(faint("─".repeat(columns)));
   const message = state.message ? messageLines(state.message, screen) : [rule];
-  const { makeMain, toggle } = can(setup);
+  const { makeMain, toggle, mark } = can(setup);
+  let marks = "start in worktrees";
+  if (choice?.worktrees === selected) {
+    marks = choice.main === selected ? "let worktrees follow the main one" : "not in worktrees";
+  }
   const keys = [
     ...(choice ? [key("↑↓", "choose")] : []),
     ...(makeMain ? [key("m", "make it the main one")] : []),
     ...(toggle ? [key("space", "start alongside")] : []),
+    ...(mark ? [key("w", marks)] : []),
     ...(choice ? [key("enter", "save")] : []),
     key("esc", "cancel"),
   ];
-  const at = scriptColumns(screen);
+  const at = scriptColumns(screen, hasWorktrees);
   const words = `${"  Script".padEnd(at.starts)}${"Starts".padEnd((at.runs ?? columns) - at.starts)}`;
   const heading = line(faint(at.runs === null ? words.trimEnd() : `${words}Runs`));
   const body: Body = { lines: [{ line: heading, heading }], selected: String(selected) };
@@ -309,7 +330,9 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
   if (!choice) body.lines = [{ line: line(faint("  Reading its scripts…")) }];
 
   const about = choice ? aboutScript(setup, state, screen) : [];
-  while (about.length < ABOUT_LINES) about.push(BLANK);
+  // The longest of them, or else the list would move from one script to another.
+  const longest = hasWorktrees ? 1 + wrap(followed(name).join(" "), columns - 2).length : 0;
+  while (about.length < Math.max(ABOUT_LINES, longest)) about.push(BLANK);
   const below = [...message, ...flow(keys, columns)];
   // What there is no room for goes in this order, until the list has a few lines.
   let middle = [rule, ...about];
@@ -324,11 +347,27 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
 }
 
 /** Where the columns begin. Narrow ones have no room for what the scripts run. */
-const scriptColumns = ({ columns }: Screen): { starts: number; runs: number | null } =>
-  columns < WIDE_COLUMNS ? { starts: columns - 14, runs: null } : { starts: 30, runs: 52 };
+const scriptColumns = (
+  { columns }: Screen,
+  hasWorktrees: boolean,
+): { starts: number; runs: number | null } =>
+  columns < WIDE_COLUMNS
+    ? { starts: columns - (hasWorktrees ? 18 : 14), runs: null }
+    : { starts: 30, runs: 52 };
+
+/** How a script starts as it is chosen now. "" when it doesn't. */
+function startsAs({ main, extras, worktrees }: Choice, index: number): string {
+  const inWorktrees = worktrees === index;
+  if (main === index) {
+    return inWorktrees || worktrees === null ? "● Main, worktrees" : "● Main";
+  }
+  if (extras.includes(index)) return `+ Alongside${inWorktrees ? " ◆" : ""}`;
+  return inWorktrees ? "◆ In worktrees" : "";
+}
 
 function scriptLine(row: ScriptRow, index: number, setup: Setup, screen: Screen): Line {
-  const at = scriptColumns(screen);
+  const { choice } = setup;
+  const at = scriptColumns(screen, choice?.worktrees !== undefined);
   const selected = index === setup.selected;
   const spans = [
     selected ? bold("› ") : span("  "),
@@ -337,11 +376,12 @@ function scriptLine(row: ScriptRow, index: number, setup: Setup, screen: Screen)
   const until = (column: number) =>
     spans.push(span(" ".repeat(Math.max(0, column - lineWidth(spans)))));
   until(at.starts);
-  if (setup.choice?.main === index) spans.push(span("● Main", { color: "cyan" }));
-  if (setup.choice?.extras.includes(index)) spans.push(span("+ Alongside", { color: "cyan" }));
+  const starts = choice ? startsAs(choice, index) : "";
+  if (starts !== "") spans.push(span(starts, { color: "cyan" }));
   if (at.runs !== null) {
     until(at.runs);
-    spans.push(faint(cutEnd(clean(row.runs), screen.columns - at.runs)));
+    const runs = row.isMissing ? "not in this package.json" : clean(row.runs);
+    spans.push(faint(cutEnd(runs, screen.columns - at.runs)));
   }
   return { spans, selected };
 }
@@ -375,15 +415,59 @@ function aboutScript({ checkout, choice, selected }: Setup, state: State, screen
       ...text(`${why}Choose it only if this one should be in charge.`, { faint: true }),
     ];
   }
-  let does = `Doesn’t start with ${name}.`;
+  const { worktrees } = choice;
+  const title = line(bold(`  ${cut(script, screen.columns - 2)}`));
+  if (row.isMissing) {
+    if (worktrees !== selected) return [title, ...text("No longer chosen for the worktrees.")];
+    return [
+      title,
+      ...text(`Starts in each worktree of ${name} that has it. This checkout has no such script.`),
+      ...text("A worktree without it isn’t started.", { faint: true }),
+    ];
+  }
+  const isMarked = worktrees === selected;
+  let does = `Doesn’t start with ${name}${worktrees === undefined ? "" : ", nor in its worktrees"}.`;
+  if (isMain && worktrees === null) {
+    return [title, ...twoTone(...followed(name), screen.columns - 2)];
+  }
   if (isMain) {
-    does = `Starts when you start ${name}. When it ends, what runs alongside is stopped too.`;
+    does = isMarked
+      ? `Starts when you start ${name}, and in its worktrees, as chosen for those. When it ends, what runs alongside is stopped.`
+      : `Starts when you start ${name}. When it ends, what runs alongside is stopped too.`;
   } else if (choice.extras.includes(selected)) {
     does =
       `Starts and stops with ${name}, in the background. ` +
-      "Its output is shown together with the main one.";
+      (isMarked
+        ? "In its worktrees it starts on its own, as the main one."
+        : "Its output is shown together with the main one.");
+  } else if (isMarked) {
+    const main = choice.main === null ? undefined : choice.rows[choice.main];
+    const instead = main?.script ? ` instead of ${clean(main.name)}` : "";
+    const without = choice.extras.length > 0 ? ", without what runs alongside" : "";
+    return [
+      title,
+      ...text(`Starts in each worktree of ${name}${instead}${without}.`),
+      ...text("A worktree with a choice of its own keeps that.", { faint: true }),
+    ];
   }
-  return [line(bold(`  ${cut(script, screen.columns - 2)}`)), ...text(does)];
+  return [title, ...text(does)];
+}
+
+/** What the main script does while nothing is chosen for the worktrees, and a hint. */
+const followed = (name: string): [string, string] => [
+  `Starts when you start ${name}, and in its worktrees too. When it ends, what runs alongside ` +
+    "is stopped.",
+  "If it changes a shared backend, choose another for worktrees with w.",
+];
+
+/** One paragraph whose second part is faint. */
+function twoTone(first: string, second: string, room: number): Line[] {
+  let left = first.length + 1;
+  return wrap(`${first} ${second}`, room).map((each) => {
+    const plainPart = each.slice(0, Math.max(0, left));
+    left -= each.length + 1;
+    return line(span(`  ${plainPart}`), faint(each.slice(plainPart.length)));
+  });
 }
 
 const cutEnd = (text: string, room: number): string =>
@@ -872,6 +956,7 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
         ),
     ...alongsideLines(row.project, state, detail, room),
     ...(extra.uses ? usageLines(row.project, state, screen, detail, room) : []),
+    ...(extra.branch ? worktreeLines(checkout, detail) : []),
     ...loginLines(checkout, state, detail, room),
     ...idleLines(row.project, state, screen, detail),
   ];
@@ -1028,6 +1113,41 @@ function alongsideLines(
   return [detail("Alongside", text, "", { color: "yellow" })];
 }
 
+/** What was chosen for the worktrees of a main checkout: "start with dev:local". Null: nothing. */
+export const worktreesStart = ({ mainDir, worktreeScript }: Checkout): string | null =>
+  mainDir !== undefined || worktreeScript === undefined
+    ? null
+    : `start with ${clean(worktreeScript)}`;
+
+function worktreeLines(checkout: Checkout, detail: Detail): Line[] {
+  const words = worktreesStart(checkout);
+  return words === null ? [] : [detail("Worktrees", words)];
+}
+
+/** That a worktree doesn't have the script that was chosen for it, so nothing starts there. */
+function missingLines({ worktreeChoice }: ProjectStatus, state: State, room: number) {
+  if (!worktreeChoice?.isMissing) return [];
+  const { script, main: name } = worktreeChoice;
+  const said =
+    `${clean(name)}’s worktrees start with ${clean(script)}, and this one doesn’t have ` +
+    "that script.";
+  const main = state.status?.projects.find((project) => project.checkout.name === name)?.checkout;
+  const command = (main?.setup?.start ?? main?.lastRun)?.command;
+  // "dev" of "bun run dev", which is how a script is started.
+  const usual = command?.length === 3 && command[1] === "run" ? command[2] : undefined;
+  const other = usual === undefined || usual === script ? "anything else" : clean(usual);
+  // In the search, e is only a letter.
+  const how = state.search === null ? " Press e to choose what starts here." : "";
+  return [
+    ...wrap(said, room - 2).map((each, i) =>
+      line(span(`${i === 0 ? "  ▲" : "   "} ${each}`, { color: "yellow" })),
+    ),
+    ...wrap(`It isn’t started with ${other} instead.${how}`, room).map((each) =>
+      line(span(`  ${each}`)),
+    ),
+  ];
+}
+
 /** How a project that isn't running can be started, and how that went the last time. */
 function startLines(
   project: ProjectStatus,
@@ -1037,7 +1157,7 @@ function startLines(
   /** Where it is: the folder, and its branch. */
   places: Line[],
 ): Line[] {
-  const { checkout, start: how, hasOutput } = project;
+  const { checkout, start: how, hasOutput, worktreeChoice } = project;
   const { dir, lastRun } = checkout;
   const room = screen.columns - 2 - LABEL_WIDTH;
   const failedText = ({ startedAt, endedAt }: LastRun) => {
@@ -1060,10 +1180,14 @@ function startLines(
     if (how.from === "main") {
       where = `, as ${cut(clean(mainName(checkout, state.status)), Math.floor(room / 3))} is started`;
     }
+    if (how.from === "worktrees" && worktreeChoice) {
+      where = `, chosen for ${cut(clean(worktreeChoice.main), Math.floor(room / 3))}’s worktrees`;
+    }
     const extras = (how.extras ?? []).map(({ name }) => clean(name));
     if (extras.length > 0) where = `, with ${someOf(extras, Math.floor(room / 3))}${where}`;
-    const command = cut(clean(typed(how.command)), room - width(where));
-    lines.push(detail("Starts", command + where), ...places);
+    lines.push(detail("Starts", typed(how.command), where), ...places);
+  } else if (worktreeChoice?.isMissing) {
+    lines.push(...missingLines(project, state, screen.columns - 2), ...places);
   } else if (lastRun) {
     // It ran before, so only a folder that is gone keeps it from doing so again.
     lines.push(...places, detail("Start it", "Not possible: the folder it ran in is gone"));
@@ -1071,6 +1195,7 @@ function startLines(
     const where = room >= 52 ? ", in that folder" : "";
     lines.push(...places, detail("Start it", `${BY_HAND}${where}`));
   }
+  lines.push(...worktreeLines(checkout, detail));
   if (lastRun) {
     let ran = capital(ago(lastRun.endedAt ?? lastRun.startedAt, screen.now));
     if (project.state === "failed") ran = failedText(lastRun);

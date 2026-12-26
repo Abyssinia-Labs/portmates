@@ -124,7 +124,7 @@ export const proxyWarning = ({ name }: Checkout, reason: string): string =>
 const SUGGESTIONS = 5;
 
 /** The checkout with this name. An unknown name lists the ones it might have been. */
-export function findByName(state: RegistryState, typed: string): Checkout {
+export function findByName(state: Pick<RegistryState, "checkouts">, typed: string): Checkout {
   const name = typed.toLowerCase();
   const found = state.checkouts.find((checkout) => checkout.name === name);
   if (found) return found;

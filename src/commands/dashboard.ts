@@ -7,7 +7,7 @@ import { type DashboardStatus, isRunning as isUp, type PortAction } from "../das
 import { CommandFirst } from "../dashboard.ts";
 import type { Status as ProxyStatus } from "../proxy/lock.ts";
 import { startOf, wantsResume } from "../registry.ts";
-import { findStart, readProjects, readScripts, watchStatus } from "../status.ts";
+import { findStartAgain, lookForStart, readProjects, readScripts, watchStatus } from "../status.ts";
 import {
   type Checkout,
   PortmatesError,
@@ -190,19 +190,22 @@ async function eachOf(
   throw new PortmatesError([...counted, ...failed].join("\n"));
 }
 
-/** Starts them exactly as they ran last, and the proxy once. */
+/** Starts them as `portmates resume` does, and the proxy once. */
 async function resume(context: Context, checkouts: Checkout[]): Promise<void> {
   const proxy = context.ensureProxy().then(() => null, errorText);
   await eachOf(checkouts, "started", async (checkout) => {
-    const { lastRun } = findByName(await context.registry.read(), checkout.name);
+    const { checkouts } = await context.registry.read();
+    const now = findByName({ checkouts }, checkout.name);
+    const { lastRun } = now;
     if (!lastRun || !isDeepStrictEqual(lastRun, checkout.lastRun)) {
       throw new PortmatesError(
         `${checkout.name} changed in the meantime, so it was not started. ` +
           "Start it on its own if you still want it.",
       );
     }
+    const start = await findStartAgain(now, checkouts);
     await refuseWithoutDependencies(checkout);
-    await context.startInBackground(checkout, startOf(lastRun));
+    await context.startInBackground(checkout, startOf(start ?? lastRun));
   });
   const proxyFailure = await proxy;
   if (proxyFailure === null) return;
@@ -223,16 +226,20 @@ async function forgetIfGone(context: Context, checkout: Checkout): Promise<void>
 /** Saves what the screen showed, unless that isn't so any more. */
 async function saveSetup(
   { registry }: Context,
-  { name, dir, setup }: Checkout,
-  { start, extras, scripts }: SavedChoice,
+  { name, dir, setup, worktreeScript }: Checkout,
+  { start, extras, worktrees, scripts }: SavedChoice,
 ): Promise<void> {
   const [now, state] = await Promise.all([readScripts(dir), registry.read()]);
   const checkout = findByName(state, name);
-  if (checkout.dir !== dir || !isDeepStrictEqual(checkout.setup, setup)) {
+  const isSame =
+    isDeepStrictEqual(checkout.setup, setup) && checkout.worktreeScript === worktreeScript;
+  if (checkout.dir !== dir || !isSame) {
     throw new PortmatesError(`${name} changed in the meantime, so nothing was saved.`);
   }
-  const chosen = (from: typeof now) =>
-    from.filter((script) => script.name === start || extras.includes(script.name));
+  // One that was chosen for the worktrees before may be missing in this checkout by now.
+  const forWorktrees = (worktrees ?? null) === (worktreeScript ?? null) ? undefined : worktrees;
+  const names = [start, forWorktrees, ...extras];
+  const chosen = (from: typeof now) => from.filter(({ name }) => names.includes(name));
   if (!isDeepStrictEqual(chosen(now), chosen(scripts))) {
     throw new PortmatesError(
       `The scripts of ${name} changed in the meantime, so nothing was saved. ` +
@@ -241,6 +248,7 @@ async function saveSetup(
   }
   const isNothing = start === undefined && extras.length === 0;
   await registry.setSetup(name, isNothing ? { extras: [] } : choose(dir, now, start, extras));
+  if (forWorktrees !== undefined) await registry.setWorktreeScript(name, forWorktrees);
 }
 
 async function startProject(
@@ -334,9 +342,9 @@ async function setPort(
 
   const set = `${owner} is set to port ${port}`;
   const state = await registry.read();
-  const known = await findStart(findByName(state, name), state.checkouts);
+  const known = await lookForStart(findByName(state, name), state.checkouts);
   // As it runs now, since that is what turned out to answer there.
-  const start = run.start ?? (known?.guessed === false ? known : undefined);
+  const start = run.start ?? (known.start?.guessed === false ? known.start : undefined);
   if (!start) {
     throw new PortmatesError(
       `${set}, but Portmates doesn't know how to start ${name} again. Stop it with x, and start it ` +

@@ -186,6 +186,8 @@ test("list --json has every field for every project", async (t) => {
         autostart: false,
         idleStopped: null,
         start: null,
+        missingScript: null,
+        worktreeScript: null,
       },
       {
         name: "shop-fix",
@@ -201,7 +203,9 @@ test("list --json has every field for every project", async (t) => {
         keepOn: true,
         autostart: true,
         idleStopped: false,
-        start: { command: "vite 'it'\\''s'", guessed: true, extras: [] },
+        start: { command: "vite 'it'\\''s'", guessed: true, extras: [], from: "main" },
+        missingScript: null,
+        worktreeScript: null,
       },
     ],
   });

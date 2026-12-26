@@ -25,6 +25,7 @@ import {
   CONVEX,
   evening,
   everyday,
+  forWorktrees,
   gallery,
   HOME,
   held,
@@ -34,6 +35,7 @@ import {
   inSetup,
   keptOn,
   key,
+  LOCAL_SCRIPTS,
   manyWorktrees,
   outside,
   press,
@@ -686,6 +688,70 @@ describe("setup", () => {
     assert.deepEqual(saved(same).extras, [], "what was pressed stays");
     const started = again(chosen, { pid: 1, startedAt: 1 });
     assert.ok(withStatus(state, status([started])).setup, "running changes nothing about it");
+  });
+
+  it("w marks one script for the worktrees of a main checkout, or none", () => {
+    const chosenFor = (state: State) => {
+      const { action } = press(state, key("enter"));
+      if (action?.kind !== "saveSetup") throw new Error("Nothing is saved");
+      return action.choice.worktrees;
+    };
+    const open = (script?: string, ...keys: string[]) =>
+      inSetup(after(forWorktrees(script)), LOCAL_SCRIPTS, ...keys);
+    assert.equal(chosenFor(open()), null);
+    assert.equal(chosenFor(open(undefined, "w")), null, "the main one needs no mark");
+    assert.equal(chosenFor(open(undefined, "j", "j", "w")), "dev:local");
+    assert.equal(chosenFor(open(undefined, "j", "j", "w", "w")), null);
+    assert.equal(chosenFor(open(undefined, "j", "j", "w", "j", "w")), "build", "only one");
+    assert.equal(chosenFor(open("dev:local")), "dev:local", "it stays");
+    assert.equal(chosenFor(open("dev:local", "j", " ", "j", "m")), "dev:local");
+    assert.equal(chosenFor(open("dev", "w")), null);
+    assert.equal(chosenFor(open("gone")), "gone", "also when it isn't there now");
+    assert.equal(chosenFor(open("gone", "k", "m", " ")), "gone", "which is no main one");
+    assert.equal(chosenFor(open("gone", "k", "w")), null);
+    assert.deepEqual(saved(open("gone")), { start: "dev", extras: ["dev:convex"] });
+
+    // Outside git, and in a worktree, there is nothing to choose for others.
+    const outsideGit = inSetup(after(bothChosen), SCRIPTS, "j", "w");
+    assert.equal(chosenFor(outsideGit), undefined);
+    const tree = inSetup(after(forWorktrees("dev:local"), "j"), LOCAL_SCRIPTS, "k", "w");
+    assert.equal(chosenFor(tree), undefined);
+  });
+
+  it("a worktree's own setup begins with what was chosen for all of them", () => {
+    const read = forWorktrees("dev:local");
+    assert.equal(saved(inSetup(after(read, "j"), LOCAL_SCRIPTS)).start, "dev:local");
+    const running = project("shop-fix", {
+      of: "shop",
+      worktreeChoice: { script: "dev:local", main: "shop" },
+    });
+    const state = inSetup(after(status([running])), LOCAL_SCRIPTS);
+    assert.equal(saved(state).start, "dev:local", "not what it happens to run");
+    const missing = inSetup(after(read, "j", "j"), SCRIPTS);
+    assert.equal(missing.setup?.choice?.main, null);
+    assert.deepEqual(names(missing), names(inSetup(plain, SCRIPTS)));
+    assert.equal(saved(press(missing, key("m")).state).start, "dev");
+  });
+
+  it("says that the choice for worktrees was saved, and closes when that changed", () => {
+    const state = inSetup(after(forWorktrees()), LOCAL_SCRIPTS, "j", "j", "w");
+    const said = (from: State) => {
+      const { state: next, action } = press(from, key("enter"));
+      return withResult(next, action ?? assert.fail(), null).message?.text;
+    };
+    assert.equal(said(state), "Saved what starts with shop, and in its worktrees.");
+    const same = inSetup(after(forWorktrees("dev:local")), LOCAL_SCRIPTS);
+    assert.equal(said(same), "Saved what starts with shop.");
+    assert.equal(withStatus(state, forWorktrees("dev:local")).setup, null);
+    assert.ok(withStatus(state, forWorktrees()).setup);
+  });
+
+  it("nothing starts where the script chosen for worktrees is missing", () => {
+    const state = after(forWorktrees("dev:local"), "j", "j");
+    const { state: next, action } = press(state, key("enter"));
+    assert.deepEqual([action, next.question], [null, null]);
+    const there = press(after(forWorktrees("dev:local"), "j"), key("enter"));
+    assert.equal(there.action?.kind, "start", "without a question, since somebody chose it");
   });
 
   it("pasted text changes and saves nothing", () => {
