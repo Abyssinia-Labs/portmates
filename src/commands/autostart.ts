@@ -172,7 +172,13 @@ async function startMarked(context: Context): Promise<number> {
         if (context.isRunning(findByName(await registry.read(), name))) return true;
         const reason = errorText(error);
         err(reason.includes(name) ? reason : `${name}: ${reason}`);
-        await noteFailure(context, name, start, beganAt, reason);
+        await noteFailure(
+          context,
+          name,
+          start,
+          beganAt,
+          `It was not started at login. ${reason}`,
+        ).catch((error) => err(errorText(error)));
         return false;
       }
     }),
@@ -191,25 +197,21 @@ async function startMarked(context: Context): Promise<number> {
   return started.includes(false) ? 1 : 0;
 }
 
-/** Makes the dashboard and `output` show it like any other failed start. */
-async function noteFailure(
-  { registry, replaceOutput, err }: Context,
+/** For a start that nobody watched: the dashboard and `output` show it like any that failed. */
+export async function noteFailure(
+  { registry, replaceOutput }: Pick<Context, "registry" | "replaceOutput">,
   name: string,
   start: StartCommand | null,
   beganAt: number,
-  reason: string,
+  message: string,
 ): Promise<void> {
-  try {
-    const { lastRun } = findByName(await registry.read(), name);
-    // Its command did start, so what it printed and how it ended are there already.
-    if (lastRun && lastRun.startedAt >= beganAt) return;
-    if (start) {
-      const run = { pid: process.pid, startedAt: Date.now(), start, background: true };
-      await registry.setRun(name, run);
-      await registry.setRun(name, null, { failed: true });
-    }
-    await replaceOutput(name, `It was not started at login. ${reason}`);
-  } catch (error) {
-    err(errorText(error));
+  const { lastRun } = findByName(await registry.read(), name);
+  // Its command did start, so what it printed and how it ended are there already.
+  if (lastRun && lastRun.startedAt >= beganAt) return;
+  if (start) {
+    const run = { pid: process.pid, startedAt: Date.now(), start, background: true };
+    await registry.setRun(name, run);
+    await registry.setRun(name, null, { failed: true });
   }
+  await replaceOutput(name, message);
 }

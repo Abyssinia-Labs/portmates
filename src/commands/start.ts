@@ -57,13 +57,7 @@ export async function start(
   // Looked up before a new folder is registered, so that one without a command never is.
   const project = known ?? (await findProject(context.cwd));
   const { dir } = project;
-  if (known && !(await exists(dir))) {
-    throw new PortmatesError(
-      `${known.name} can't be started, because its folder is gone: ${printable(dir)}`,
-    );
-  }
   const { checkouts } = await registry.read();
-  const usual = command ? null : await findStart(known ?? { dir }, checkouts);
   const given =
     command &&
     startOf({
@@ -71,12 +65,17 @@ export async function start(
       cwd: name === undefined ? context.cwd : dir,
       extras: known?.setup?.extras ?? [],
     });
+  const { usual, obstacle } = await planStart(known ?? { dir }, checkouts, given);
+  if (obstacle?.kind === "gone") {
+    throw new PortmatesError(
+      `${known?.name ?? "This project"} can't be started, because its folder is gone: ` +
+        printable(dir),
+    );
+  }
   const found = given ?? usual;
   const next = given ? await lookForStart(known ?? { dir }, checkouts) : {};
-  // Not what the registry has: that is only brought up to date by the run itself.
-  const { apps } = portsOf(await findProject(dir), checkouts);
-  if (!found) {
-    const port = apps[0]?.publicPort;
+  if (!found || obstacle?.kind === "unknown") {
+    const port = obstacle?.kind === "unknown" ? obstacle.port : 3000;
     const words = name === undefined ? "start" : `start ${known?.name}`;
     throw new PortmatesError(
       `Portmates doesn't know how to start ${known?.name ?? "this project"}: no earlier run is ` +
@@ -86,11 +85,8 @@ export async function start(
         `takes it, for example: portmates ${words} -- wrangler dev --port {${port}}`,
     );
   }
-  // The program would get the braces themselves, so it can't come up where it is expected.
-  const strange = strangePorts(found.command, apps);
-  if (strange.length > 0) {
-    const why = await explainStrangePorts(dir, found.command, apps, strange, checkouts);
-    throw new PortmatesError(`${known?.name ?? project.name} wasn't started. ${why}`);
+  if (obstacle?.kind === "port") {
+    throw new PortmatesError(`${known?.name ?? project.name} wasn't started. ${obstacle.why}`);
   }
   // Before a new folder is registered, too.
   await refuseWithoutDependencies(project);
@@ -160,6 +156,41 @@ export function sayReplaced(
     `${name} was started last with: ${before}\nWhat was chosen for its main checkout's worktrees ` +
     "in `portmates setup` counts before that."
   );
+}
+
+/** What keeps a project from being started, whoever asks for it. */
+export type Obstacle =
+  | { kind: "gone" }
+  /** Nothing says how it is started. `port`: its main one. */
+  | { kind: "unknown"; port: number }
+  /** Its command has a port in braces that isn't the project's. */
+  | { kind: "port"; why: string };
+
+/**
+ * How a project would be started now, and what is in the way of that. Changes nothing. `given`
+ * is a command to use instead of the `usual` one, which is null then. Missing dependencies are
+ * looked for apart. Throws when a worktree lacks the script that was chosen for it.
+ */
+export async function planStart(
+  project: Pick<Checkout, "dir" | "setup" | "lastRun">,
+  checkouts: Checkout[],
+  given: StartCommand | null = null,
+): Promise<{ usual: Awaited<ReturnType<typeof findStart>>; obstacle: Obstacle | null }> {
+  const { dir } = project;
+  if (!(await exists(dir))) return { usual: null, obstacle: { kind: "gone" } };
+  // With a command to use, it doesn't matter that a worktree lacks the script chosen for it.
+  const usual = given ? null : await findStart(project, checkouts);
+  const found = given ?? usual;
+  // Not what the registry has: that is only brought up to date by the run itself.
+  const { apps } = portsOf(await findProject(dir), checkouts);
+  if (!found) {
+    return { usual, obstacle: { kind: "unknown", port: apps[0]?.publicPort ?? 3000 } };
+  }
+  // The program would get the braces themselves, so it can't come up where it is expected.
+  const strange = strangePorts(found.command, apps);
+  if (strange.length === 0) return { usual, obstacle: null };
+  const why = await explainStrangePorts(dir, found.command, apps, strange, checkouts);
+  return { usual, obstacle: { kind: "port", why } };
 }
 
 type Named = Pick<Checkout, "name" | "dir">;

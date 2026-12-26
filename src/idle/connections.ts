@@ -8,6 +8,8 @@ export interface Socket {
   state: number;
   /** The process that used this end last. It may have ended since. */
   pid: number;
+  /** The user whose process opened it, also after that process has ended. */
+  uid: number;
   /** In bytes. A packet without contents still counts with its headers as received. */
   received: number;
   sent: number;
@@ -68,6 +70,7 @@ const PARTS = [
 ] as const;
 const REMOTE_PORT = 16;
 const LOCAL_PORT = 18;
+const OWNER = 64;
 const LAST_PID = 68;
 const STATE = 36;
 /** Packets and bytes received, packets and bytes sent; once for each class of traffic. */
@@ -111,8 +114,9 @@ function parseSockets(list: Buffer, ports: ReadonlySet<number>): Socket[] | null
       sent += Number(list.readBigUInt64LE(from + 24));
     }
     const pid = list.readUInt32LE(socket + LAST_PID);
+    const uid = list.readUInt32LE(socket + OWNER);
     const state = list.readUInt32LE(tcpcb + STATE);
-    sockets.push({ localPort, remotePort, state, pid, received, sent });
+    sockets.push({ localPort, remotePort, state, pid, uid, received, sent });
   }
   return sockets;
 }

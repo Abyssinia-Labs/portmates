@@ -132,6 +132,11 @@ export interface RegistryState {
   defaultName: string | null;
   /** After how many unused hours a background run is stopped. 0: never. Missing: IDLE_HOURS. */
   idleHours?: number;
+  /**
+   * When a person last stopped a project, or asked for its ports afterwards. The proxy keeps
+   * no ports for what ended before that, once nothing runs.
+   */
+  portsReleasedAt?: number;
 }
 
 export const IDLE_HOURS = 4;
@@ -178,6 +183,8 @@ export interface Registry {
    * `ports`, or on all when they are left out.
    */
   setDefault(name: string | null, ports?: number[]): Promise<void>;
+  /** The proxy gives back the ports that it keeps for projects which nobody used. */
+  releasePorts(): Promise<void>;
   remove(name: string): Promise<void>;
 }
 

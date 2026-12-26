@@ -115,7 +115,9 @@ when they log in, within these limits:
   open the browser.
 - **A graphical app.** The dashboard is in the terminal, where dev servers are started anyway.
 - **Anything that runs all the time.** What starts projects at login runs once and ends. The
-  proxy ends by itself when nothing runs.
+  proxy ends by itself after a person stopped the last project. It stays only after the last one was
+  stopped because nobody used it, so that it can be started from its address. Nothing starts the
+  proxy after a restart of the Mac.
 - **Installing packages.** Portmates says which command installs what is missing. Running a
   project's install scripts is somebody's decision.
 - **Looking for new versions by itself.** `portmates update` does it when somebody asks.

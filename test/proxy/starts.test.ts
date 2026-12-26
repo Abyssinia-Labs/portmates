@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { startTools } from "../../src/proxy/starts.ts";
+import type { Checkout } from "../../src/types.ts";
+import { FakeRegistry } from "./helpers.ts";
+
+const tools = startTools(new FakeRegistry());
+
+test("a connection counts as the person's own only when macOS says so", async (t) => {
+  for (const host of ["127.0.0.1", "::1"]) {
+    const server = createServer().listen(0, host);
+    await once(server, "listening");
+    t.after(() => server.close());
+    const { port } = server.address() as { port: number };
+    const client = connect(port, host);
+    const [socket] = (await once(server, "connection")) as [Socket];
+    t.after(() => client.destroy());
+    assert.equal(await tools.isOwnUser(socket), true, host);
+    const getuid = process.getuid as () => number;
+    process.getuid = () => 0;
+    assert.equal(await tools.isOwnUser(socket), false, "the server's user isn't the client's");
+    process.getuid = getuid;
+    // Another connection than any that there is.
+    const other = { remotePort: socket.remotePort, localPort: 1 } as Socket;
+    assert.equal(await tools.isOwnUser(other), false);
+    assert.equal(await tools.isOwnUser({} as Socket), false, "it is closed already");
+  }
+});
+
+test("plans a start as `portmates start` does", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "portmates starts-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = (name: string, content: object, more: Partial<Checkout> = {}): Checkout => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify(content));
+    const ports = [{ app: "web", publicPort: 3111, privatePort: 1 }];
+    return { name, dir, ports, run: null, ...more };
+  };
+  const plan = (checkout: Checkout) => tools.plan(checkout, [checkout]);
+
+  const dev = { scripts: { dev: "node server.js" } };
+  const bakery = project("bakery", dev, {
+    lastRun: { command: ["node", "x"], cwd: root, startedAt: 1, background: true, failed: false },
+  });
+  const ready = await plan(bakery);
+  assert.equal(ready.kind, "ready");
+  assert.deepEqual(ready.kind === "ready" && ready.start.command, ["node", "x"]);
+  assert.equal(ready.kind === "ready" && ready.start.guessed, false);
+
+  const guess = await plan(project("cafe", dev));
+  assert.equal(guess.kind === "ready" && guess.start.guessed, true);
+
+  const deli = project("deli", { ...dev, dependencies: { left: "1.0.0" } });
+  writeFileSync(join(deli.dir, "bun.lock"), "");
+  assert.equal((await plan(deli)).kind, "dependencies");
+  assert.equal((await plan(project("eatery", {}))).kind, "unknown");
+  assert.equal((await plan({ ...bakery, dir: join(root, "nowhere") })).kind, "gone");
+});

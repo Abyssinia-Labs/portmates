@@ -125,7 +125,7 @@ async function askToQuit(program: Program, port: number): Promise<void> {
   if (pid === process.pid || isProxy) {
     throw new PortmatesError(
       `${who} is Portmates itself, which shares port ${port} between your projects. ` +
-        "It stops by itself a few minutes after the last project.",
+        "`portmates stop --all` stops your projects and gives their ports back.",
     );
   }
   for (const { name, run, ports } of checkouts.filter(isRunning)) {

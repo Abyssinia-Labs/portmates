@@ -1,3 +1,5 @@
+import { exists } from "../config.ts";
+import { lastUsed } from "../status.ts";
 import type { Checkout, Registry } from "../types.ts";
 import { isProjectName } from "./hosts.ts";
 
@@ -9,6 +11,8 @@ export interface Project {
   running: boolean;
   /** Public port to private port. */
   ports: ReadonlyMap<number, number>;
+  /** All that the registry says about it. */
+  checkout: Checkout;
 }
 
 /** The registry as last read. Requests to a named project use this without waiting. */
@@ -16,6 +20,7 @@ export class Projects {
   #byName: ReadonlyMap<string, Project> = new Map();
   /** Public port to the name of the project that has plain localhost there. */
   #defaults: ReadonlyMap<number, string> = new Map();
+  #releasedAt = 0;
   #reading: Promise<void> | null = null;
   #failing = false;
   /** The runs seen alive at the last read, as "pid startedAt". */
@@ -50,6 +55,36 @@ export class Projects {
     return [...this.#byName.values()].filter((project) => project.running);
   }
 
+  /** The last one used first. */
+  stopped(): Project[] {
+    return [...this.#byName.values()]
+      .filter((project) => !project.running)
+      .toSorted((a, b) => lastUsed(b.checkout) - lastUsed(a.checkout));
+  }
+
+  /** Everything in the registry that can have an address. */
+  checkouts(): Checkout[] {
+    return [...this.#byName.values()].map(({ checkout }) => checkout);
+  }
+
+  /** The one that ended last, unless a person asked for the ports since. */
+  lastEnded(): Project | undefined {
+    const [last] = this.stopped();
+    return last && lastUsed(last.checkout) > this.#releasedAt ? last : undefined;
+  }
+
+  /** The public ports of projects that don't run, and whose folder is there. */
+  async stoppedPorts(): Promise<Set<number>> {
+    const ports = new Set<number>();
+    for (const project of this.stopped()) {
+      const more = [...project.ports.keys()].filter((port) => !ports.has(port));
+      // Most share a port, so only a few folders have to be looked at.
+      if (more.length === 0 || !(await isThere(project))) continue;
+      for (const port of more) ports.add(port);
+    }
+    return ports;
+  }
+
   /** The project for plain localhost on this port, if it is set and running. */
   defaultFor(port: number): Project | undefined {
     const name = this.#defaults.get(port);
@@ -72,11 +107,13 @@ export class Projects {
           dir: checkout.dir,
           running,
           ports: new Map(checkout.ports.map((port) => [port.publicPort, port.privatePort])),
+          checkout,
         });
       }
       this.#byName = byName;
       this.#alive = alive;
       this.#defaults = new Map(state.plainLocalhost?.map(({ port, name }) => [port, name]));
+      this.#releasedAt = state.portsReleasedAt ?? 0;
       this.#failing = false;
     } catch {
       // Keep what we knew: one unreadable moment shouldn't cut off every project.
@@ -102,3 +139,7 @@ export class Projects {
 }
 
 const runKey = ({ run }: Checkout): string => `${run?.pid} ${run?.startedAt}`;
+
+/** A folder that can't be looked at, on a disk that is asleep for example, isn't gone. */
+export const isThere = ({ dir }: Pick<Project, "dir">): Promise<boolean> =>
+  exists(dir).catch(() => true);

@@ -18,6 +18,12 @@ li { padding: .75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: any
 a, button { color: var(--link); }
 button { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; cursor: pointer; }
 small { display: block; color: var(--dim); }
+h2 { margin: 2.25rem 0 .25rem; font-size: 1rem; line-height: 1.4; }
+.go { margin: .5rem 0 1.5rem; padding: .625rem 1.25rem; border-radius: 8px; background: var(--link); color: var(--back); font-weight: 600; text-decoration: none; }
+dl { margin: 1.5rem 0 0; padding: 1rem 0 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 5rem 1fr; row-gap: .25rem; font-size: .875rem; color: var(--dim); }
+form + dl { margin-top: 0; }
+dd { margin: 0; overflow-wrap: anywhere; }
+pre { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 8px; font: .875rem/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 `;
 
 const PAGE_HEADERS = {
@@ -42,6 +48,13 @@ export interface Page {
   body: string;
   /** Seconds until the page tries again by itself. */
   retry?: number;
+  /** It goes to this address by itself, at once. */
+  next?: string;
+  /**
+   * It has a button that posts to its own address. With no-referrer, a browser sends "null"
+   * as the Origin of that. This one tells the page's address to nobody else either.
+   */
+  posts?: boolean;
 }
 
 export function sendPage(res: ServerResponse, page: Page): void {
@@ -49,7 +62,8 @@ export function sendPage(res: ServerResponse, page: Page): void {
     res.destroy();
     return;
   }
-  const retry = page.retry ? `<meta http-equiv="refresh" content="${page.retry}">\n` : "";
+  const refresh = page.next === undefined ? page.retry : `0; url=${escapeHtml(page.next)}`;
+  const retry = refresh ? `<meta http-equiv="refresh" content="${refresh}">\n` : "";
   const html = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -62,7 +76,11 @@ ${page.body}
 </main>
 </html>
 `;
-  res.writeHead(page.status, { ...PAGE_HEADERS, "Content-Length": Buffer.byteLength(html) });
+  res.writeHead(page.status, {
+    ...PAGE_HEADERS,
+    ...(page.posts && { "Referrer-Policy": "same-origin" }),
+    "Content-Length": Buffer.byteLength(html),
+  });
   res.end(res.req.method === "HEAD" ? undefined : html);
 }
 
@@ -80,18 +98,38 @@ export function sendText(res: ServerResponse, status: number, text: string): voi
 export const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
-const START = `<code>portmates run -- &lt;your dev command&gt;</code>`;
+export const START = `<code>portmates run -- &lt;your dev command&gt;</code>`;
 
-export const listPage = (status: number, running: Project[]): Page => ({
+/** Projects that don't run: the ones used last, and how many others there are. */
+export interface Stopped {
+  recent: Project[];
+  more: number;
+  worktrees: number;
+}
+
+export const listPage = (status: number, running: Project[], stopped: Stopped): Page => ({
   status,
   title: running.length > 0 ? "Running projects" : "No project is running",
   body:
-    running.length > 0
+    (running.length > 0
       ? `<p>Each project has an address of its own.</p>
 ${addressList(running)}
 <p>To send plain localhost to one of them, run <code>portmates use &lt;name&gt;</code>.</p>`
-      : `<p>Start one from its folder with ${START}.</p>`,
+      : `<p>Start one from its folder with ${START}.</p>`) + stoppedList(stopped),
 });
+
+function stoppedList({ recent, more, worktrees }: Stopped): string {
+  const others = [
+    ...(more > 0 ? [`${more} more`] : []),
+    ...(worktrees > 0 ? [`${worktrees} worktree${worktrees === 1 ? "" : "s"}`] : []),
+  ];
+  const rest = `${others.join(", and ")}: run <code>portmates</code> to see them all.`;
+  return (
+    (recent.length > 0
+      ? `\n<h2>Stopped</h2>\n<p>Open one to start it.</p>\n${addressList(recent)}`
+      : "") + (others.length > 0 ? `\n<p>${recent.length > 0 ? "" : "Stopped: "}${rest}</p>` : "")
+  );
+}
 
 export const unknownPage = (name: string, running: Project[]): Page => ({
   status: 404,
@@ -106,15 +144,9 @@ export const noSuchPortPage = (project: Project, port: number): Page => ({
   body: `<p>Its addresses are:</p>\n${addressList([project])}`,
 });
 
-export const notRunningPage = (project: Project): Page => ({
-  status: 503,
-  title: `${project.name} isn't running`,
-  body: `<p>Start it from its folder with ${START}, then reload this page.</p>`,
-});
-
 export const notAnsweringPage = (project: Project, port: number, canRetry: boolean): Page => ({
   status: 502,
-  title: `${project.name} isn't answering yet`,
+  title: `${project.name} isn’t answering yet`,
   body: `<p>It is running, but nothing answers for port ${port}. Its server may still be starting.</p>
 <p>${canRetry ? "This page tries again every 2 seconds." : "Try again in a moment."} If it stays like this, run <code>portmates doctor</code>.</p>`,
   ...(canRetry ? { retry: 2 } : {}),
@@ -137,7 +169,6 @@ export function chooserPage(
   form: string | null,
 ): Page {
   const candidates = running.filter((project) => project.ports.has(port));
-  if (candidates.length === 0) return listPage(404, running);
   const url = (project: Project) => escapeHtml(namedOrigin(project.name, port) + path);
   const items = candidates.map((project) =>
     form === null
@@ -152,7 +183,7 @@ export function chooserPage(
   return {
     status: 200,
     title: "Which project is this login for?",
-    body: `<p>Portmates didn't see this login start. Choose the project you were logging in to.</p>
+    body: `<p>Portmates didn’t see this login start. Choose the project you were logging in to.</p>
 ${form === null ? list : `<form method="post">\n${fields.join("\n")}\n${list}\n</form>`}`,
   };
 }

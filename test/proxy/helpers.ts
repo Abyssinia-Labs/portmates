@@ -3,6 +3,7 @@ import * as http from "node:http";
 import { type AddressInfo, connect, type Server, type Socket } from "node:net";
 import type { TestContext } from "node:test";
 import { ProxyServer } from "../../src/proxy/server.ts";
+import type { Plan, StartTools } from "../../src/proxy/starts.ts";
 import type { Checkout, Registry, RegistryState } from "../../src/types.ts";
 import { freePort } from "../runner/helpers.ts";
 
@@ -30,6 +31,7 @@ export class FakeRegistry implements Registry {
   async setKeepOn(): Promise<void> {}
   async setAutostart(): Promise<void> {}
   async setIdleHours(): Promise<void> {}
+  async releasePorts(): Promise<void> {}
   async setDefault(): Promise<void> {}
   async remove(name: string): Promise<void> {
     this.state.checkouts = this.state.checkouts.filter((one) => one.name !== name);
@@ -85,7 +87,30 @@ export function track(server: Server): Set<Socket> {
   return sockets;
 }
 
+/** Tools that start nothing. Tests change them, and look at what was asked of them. */
+export interface FakeTools extends StartTools {
+  plan: (checkout: Checkout) => Promise<Plan>;
+  launched: string[];
+}
+
+export function fakeTools(): FakeTools {
+  const launched: string[] = [];
+  return {
+    launched,
+    async plan({ name, dir }) {
+      const start = { command: ["bun", "run", "dev", name], cwd: dir };
+      return { kind: "ready", start: { ...start, from: "last", guessed: false }, main: null };
+    },
+    async launch({ name }) {
+      launched.push(name);
+    },
+    answers: async () => false,
+    isOwnUser: async () => true,
+  };
+}
+
 export interface Setup {
+  tools: FakeTools;
   proxy: ProxyServer;
   registry: FakeRegistry;
   port: number;
@@ -112,6 +137,7 @@ async function tryProxy(port: number, projects: Record<string, App>): Promise<Se
   const registry = new FakeRegistry();
   const log: string[] = [];
   const clock = { now: 1_000_000 };
+  const tools = fakeTools();
   const add: Setup["add"] = (name, privatePort, more) => {
     const checkout: Checkout = {
       name,
@@ -129,9 +155,10 @@ async function tryProxy(port: number, projects: Record<string, App>): Promise<Se
     isRunning,
     log: (message) => log.push(message),
     now: () => clock.now,
+    tools,
   });
   await proxy.sync();
-  return { proxy, registry, port, log, clock, add };
+  return { proxy, registry, port, log, clock, tools, add };
 }
 
 export interface Reply {

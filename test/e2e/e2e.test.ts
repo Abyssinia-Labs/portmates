@@ -88,6 +88,57 @@ describe("end to end", { concurrency: true }, () => {
     await alpha.shows(/^alpha user=alpha/);
   });
 
+  it("a stopped project starts from its address", { skip: noChrome }, async (t) => {
+    const w = await world(t);
+    const [alpha, beta] = [w.folder("alpha"), w.folder("beta")];
+    await w.register(alpha, beta);
+    // Its page leads on to another site, as an app does that wants a sign-in first.
+    const server = `require("http").createServer((req, res) => req.url === "/login"
+      ? res.writeHead(302, { Location: "${w.storage}/" }).end()
+      : res.end("alpha at " + req.url)).listen(${w.port})`;
+    writeFileSync(join(alpha, "server.cjs"), server);
+    const started = await w.portmates(
+      alpha,
+      "start",
+      "--wait",
+      "--",
+      process.execPath,
+      "server.cjs",
+    );
+    assert.equal(started.code, 0, started.text);
+    await w.run(beta, "beta");
+    assert.equal((await w.portmates(alpha, "stop")).code, 0);
+
+    const page = await tab(w.plainChrome());
+    const site = `http://alpha.localhost:${w.port}`;
+    const press = `document.querySelector("button").click()`;
+    await page.go(`${site}/orders?id=1&x=a%20b`);
+    await page.shows(/alpha isn’t running\n.*It was stopped (just now|\d seconds ago)\./s);
+    await page.evaluate(press);
+    await page.shows(/^alpha at \/orders\?id=1&x=a%20b @ /);
+    assert.equal(await page.evaluate("location.href"), `${site}/orders?id=1&x=a%20b`);
+
+    assert.equal((await w.portmates(alpha, "stop")).code, 0);
+    await page.go(`${site}/login`);
+    await page.shows(/alpha isn’t running/);
+    await page.evaluate(press);
+    await page.shows(/^stored @ /);
+
+    // It ends at once from now on.
+    assert.equal((await w.portmates(alpha, "stop")).code, 0);
+    writeFileSync(join(alpha, "server.cjs"), `console.error("a secret"); process.exit(3)`);
+    await page.go(`${site}/orders`);
+    await page.shows(/alpha isn’t running/);
+    await page.evaluate(press);
+    const failed = String(await page.shows(/alpha didn’t start/));
+    assert.match(failed, /It ended with an error after 1 second\. .*portmates output alpha/);
+    assert.doesNotMatch(failed, /secret/);
+    assert.match((await w.portmates(alpha, "output")).text, /a secret/);
+    writeFileSync(join(alpha, "server.cjs"), server);
+    await page.evaluate(press);
+    await page.shows(/^alpha at \/orders @ /);
+  });
+
   it("daily use: worktrees, use, list, doctor, restart and stop", async (t) => {
     const w = await world(t);
     const main = w.folder("shop");

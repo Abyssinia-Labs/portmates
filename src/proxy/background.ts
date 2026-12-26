@@ -25,7 +25,10 @@ export interface BackgroundOptions {
   unused: Pick<IdleOptions, "ownPids" | "stop">;
 }
 
-/** Runs the one proxy of this home folder until it has been idle for a while. */
+/**
+ * Runs the one proxy of this home folder until no project has run for a while. It stays when
+ * the last one was stopped because nobody used it, so that its address can start it again.
+ */
 export async function runBackground(options: BackgroundOptions): Promise<void> {
   const { registry, isRunning, build, idleMs = IDLE_MS } = options;
   mkdirSync(home(), { recursive: true, mode: 0o700 });
@@ -45,7 +48,7 @@ export async function runBackground(options: BackgroundOptions): Promise<void> {
   const check = async (): Promise<void> => {
     await proxy.sync();
     void endLeftovers();
-    if (proxy.anyRunning) lastRunning = Date.now();
+    if (proxy.anyRunning || proxy.isWaiting) lastRunning = Date.now();
     if (proxy.ports.join() !== ports) {
       ports = proxy.ports.join();
       writeStatus();
@@ -97,7 +100,8 @@ export async function runBackground(options: BackgroundOptions): Promise<void> {
   for (;;) {
     await sleep(CHECK_MS);
     await check();
-    if (!proxy.anyRunning && Date.now() - Math.max(lastRunning, lastWanted()) > idleMs) break;
+    const isWanted = proxy.anyRunning || proxy.isWaiting;
+    if (!isWanted && Date.now() - Math.max(lastRunning, lastWanted()) > idleMs) break;
   }
   idle.close();
   // It listens nowhere now. Nothing may come between the look above and this.

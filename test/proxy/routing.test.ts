@@ -249,16 +249,18 @@ test("clear pages for projects that can't answer", async (t) => {
   await bakery.stop();
   const silent = await visit("bakery");
   assert.equal(silent.status, 502);
-  assert.match(silent.body, /bakery isn&#39;t answering yet/);
+  assert.match(silent.body, /bakery isn’t answering yet/);
 
   await registry.setRun("bakery", null);
   const stopped = await visit("bakery");
   assert.equal(stopped.status, 503);
-  assert.match(stopped.body, /bakery isn&#39;t running/);
+  assert.match(stopped.body, /bakery isn’t running/);
 
   for (const page of [unknown, silent, stopped]) {
     assert.equal(page.headers["cache-control"], "no-store");
-    assert.equal(page.headers["referrer-policy"], "no-referrer");
+    // With no-referrer, the page's button would have no Origin to show.
+    const referrer = page === stopped ? "same-origin" : "no-referrer";
+    assert.equal(page.headers["referrer-policy"], referrer);
     const policy = String(page.headers["content-security-policy"]);
     assert.match(policy, /default-src 'none'/);
     assert.match(policy, /frame-ancestors 'none'/);
