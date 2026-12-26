@@ -170,10 +170,15 @@ provider sends you back to plain `localhost:3000`, and the proxy knows which pro
 started that sign-in and brings you there. If it didn't see the sign-in start, it asks you
 which project it was for.
 
-**Plain `localhost:3000`** in your usual browser shows the list of running projects. For
-tools that can't use another address, `portmates use shop` sends it to one project. Each port
-can have its own: this changes only the ports that shop has. Projects that take turns there see
-each other's cookies.
+**A project that is stopped** can be started from its address. The page there says why it isn't
+running, and has a button. Once the project answers, the address that you asked for opens. Only that
+button starts it, never a request alone. This works while another project runs, and after the last one
+was stopped because nobody used it.
+
+**Plain `localhost:3000`** in your usual browser shows the list of running projects, and the stopped
+ones that you used last. For tools that can't use another address, `portmates use shop` sends it to
+one project. Each port can have its own: this changes only the ports that shop has. Projects that
+take turns there see each other's cookies.
 
 ## Worktrees
 
@@ -295,10 +300,10 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates update`             | Installs the latest version of Portmates, and says what changed   |
 | `portmates update --check`     | Only says whether there is one                                    |
 
-A project in the background that nobody used for 4 hours is stopped. Using it means that
-something connects to it, or stays connected, as an open page with live reload does. It starts
-again like any other. Projects in a terminal are never stopped. After an hour without use, the
-dashboard says when a project will stop, and `i` keeps it on.
+A project in the background that nobody used for 4 hours is stopped. Using it means that something
+connects to it, or stays connected, as an open page with live reload does. It starts again like any
+other, or from the page at its address. Projects in a terminal are never stopped. After an hour
+without use, the dashboard says when a project will stop, and `i` keeps it on.
 
 **To have a project after a restart of the Mac**, press `l` in the dashboard, or run
 `portmates autostart on shop`. It then starts in the background each time you log in, and stays on
@@ -311,6 +316,11 @@ failed, and `portmates output shop` says why.
   run, and their windows work, but named addresses on that port lead to the other program.
   `portmates doctor` names it. Stop it, or start it through Portmates: when it is one
   of your projects, `m` in the dashboard does both. The addresses work a few seconds later.
+- **A server that you start without Portmates finds its port in use**: Portmates listens on the ports
+  of all your projects while any of them runs, not only on those of the running ones, so that a
+  stopped one can be started from its address. It goes on after the last one was stopped because
+  nobody used it. `portmates stop --all` gives the ports back, and so does stopping the last project
+  yourself. Portmates never takes a port that another program has.
 - **A project doesn't become ready**: `portmates output` shows what it printed. If its
   server is on another port than 3000, set that with `portmates setup --port <port>`. Portmates
   gives you the exact command when it finds the port. In the dashboard, `enter` sets it.
@@ -318,8 +328,8 @@ failed, and `portmates output shop` says why.
   and a project ends with its command. Portmates names the program and its port. Start the
   command that keeps running instead, often called `serve`.
 - **A project stopped by itself**: nobody had used it for a while. The last line of
-  `portmates output` says so. Start it again. In the dashboard, `i` keeps it on from
-  then on. See also `portmates idle`.
+  `portmates output` says so, and the page at its address. Start it again there. In the dashboard,
+  `i` keeps it on from then on. See also `portmates idle`.
 - **A project didn't start when you logged in**: `portmates doctor` checks the login item, and
   says how to put it right. `portmates autostart run` does now what a login does.
 - **Portmates itself was killed**, by `kill -9` for example: what the project had left running
@@ -345,8 +355,8 @@ failed, and `portmates output shop` says why.
   during development, doesn't reach itself there.
 - Each folder runs once. For a second copy of a project, use a git worktree.
 - A project in the background can't ask you questions. Start it with `portmates run` then.
-- After a restart of the Mac, only projects that you chose for it start, once you log
-  in. `portmates resume` starts the others that ran.
+- After a restart of the Mac, addresses answer only once a project runs again. Only projects that
+  you chose for it start, once you log in. `portmates resume` starts the others that ran.
 - It is young: until version 1.0, commands and files may still change. The
   [changelog](CHANGELOG.md) says what did.
 
@@ -385,7 +395,8 @@ Don't type secrets into the start command, since that is kept. Variables you set
 aren't.
 
 **What Portmates itself never stores or logs:** the pages you open, query strings, cookies,
-sign-in codes, tokens, and what requests and replies contain. To bring a sign-in back to the
+sign-in codes, tokens, and what requests and replies contain. Nor does the page that starts a project
+show what the project printed: it says how to see that. To bring a sign-in back to the
 right project, the proxy keeps a hash of its `state` value in memory, for 10 minutes at most.
 
 **What it does to your projects:** it sets `PORT` and `PORTMATES_PORTS`, and adds a small file to
@@ -394,11 +405,13 @@ the usual port to a private one, between 42000 and 42999, and leads the project'
 its usual port there too. It does nothing else, and Portmates never changes your project's
 files.
 
-**Who can reach your projects:** the proxy, and the Node servers it moved, only listen on this
-Mac, even if a server asks for every network interface. For other servers, `portmates doctor`
-tells you when one is open to other devices. The proxy only answers to addresses that end in
-`localhost` and to this Mac's own `127.0.0.1` and `[::1]`, so that a website can't reach your
-projects through a name of its own. Any program on this Mac can reach them, as with any dev server.
+**Who can reach your projects:** the proxy, and the Node servers it moved, only listen on this Mac,
+even if a server asks for every network interface. For other servers, `portmates doctor` tells you
+when one is open to other devices. The proxy only answers to addresses that end in `localhost` and
+to this Mac's own `127.0.0.1` and `[::1]`, so that a website can't reach your projects through a
+name of its own. No website, no other project and no other user of this Mac can start a project
+through its page: that takes a press of the button there. Any program on this Mac can reach them, as
+with any dev server.
 
 ## Uninstall
 
@@ -429,7 +442,7 @@ projects through a name of its own. Any program on this Mac can reach them, as w
    rm -rf ~/.claude/skills/portmates-dev-server ~/.agents/skills/portmates-dev-server
    ```
 
-The proxy ends by itself about three minutes after the last project. A `portmates.json` in your
+The proxy ends by itself about three minutes after `portmates stop --all`. A `portmates.json` in your
 projects is the only other thing left, and it is yours: delete it if you don't need it.
 
 ## Help, and working on Portmates

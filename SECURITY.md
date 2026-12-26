@@ -30,6 +30,8 @@ Anything that breaks what the README promises under
 - a sign-in ends up at another project than the one that started it, or a code or token does
 - Portmates logs or stores query strings, cookies, sign-in codes, tokens, or what requests and
   replies contain
+- something other than a press of the button on a stopped project's page starts it: a website,
+  another project, another user of the Mac, or a request alone
 - another user of the Mac can read what is in `~/.portmates`
 - a project's name, folder or output makes Portmates run something, or control the terminal
 - Portmates stops or changes something that it shouldn't touch

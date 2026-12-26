@@ -167,10 +167,9 @@ Each part is tested against small fakes of the others, kept in its own test fold
 
 ## Proxy
 
-- Listens on 127.0.0.1 and ::1 only, on each public port of a running checkout.
-  Follows the registry. `proxy.lock` in the home folder makes sure there is one,
-  and holds its pid, ports and build. Exits after a few idle minutes with nothing running.
-  If a port is taken by something else, the other ports still work.
+- Listens on 127.0.0.1 and ::1 only. Follows the registry. `proxy.lock` in the home folder
+  makes sure there is one, and holds its pid, ports and build. Exits after a few minutes with
+  nothing running, unless it waits (see "Which ports").
 - `portmates.localhost:<port>/health` identifies it, for `isOurProxy`.
 - **Host:** must be exactly `<name>.localhost:<port>`, `localhost:<port>`,
   `127.0.0.1:<port>` or `[::1]:<port>`. Anything else gets 421. Rewriting Host
@@ -193,7 +192,69 @@ Each part is tested against small fakes of the others, kept in its own test fold
   cookies are.
 - **Other requests to plain localhost:** the project that was chosen for this port, if
   there is one and it runs, unchanged and without redirects; otherwise the list of projects.
-- The pages send no-store, no-referrer and a strict Content-Security-Policy.
+- The pages send no-store, no-referrer and a strict Content-Security-Policy, and have no scripts.
+  Only the page with the start button sends `same-origin` as its Referrer-Policy, because browsers
+  send `Origin: null` with a form from a page with no-referrer.
+
+### Which ports
+
+- **While any project runs:** the public ports of all known checkouts whose folder is there. So
+  a stopped project's address answers, and it can be started there.
+- **While none runs, it waits** with these ports, and doesn't end, when the checkout that ended
+  last was stopped for not being used, or was being started from its page, also in vain.
+- **Otherwise they are given back.** A stop by a person, of one project or of all, notes
+  `portsReleasedAt` in the registry, and only what ended after that can make the proxy wait.
+  `portmates stop`, with or without `--all`, notes it as well when nothing runs any more but
+  the proxy has ports, and says so. That way it needs no channel to the proxy.
+- **A port that another program holds** is left to it, and the other ports still work. For a
+  running project it is tried again every 5 seconds, and the log says that it is taken. When only
+  stopped projects would have it, it is tried once a minute and nothing is logged. When one of
+  them starts, it is tried at once. `doctor` has a note about it, which is no problem and
+  leaves its exit code 0. It also has one about ports that the proxy keeps for stopped projects.
+- After a restart of the Mac nothing starts the proxy until a project starts.
+
+### Starting from the page
+
+- `src/proxy/start-pages.ts` has the pages, `starts.ts` what a press does, and `tokens.ts` and
+  `environment.ts` what these two need.
+- **A stopped project's page** says why it isn't running, the command and the folder, all from
+  the registry and `planStart` (`src/commands/start.ts`), which `portmates start` uses too. A
+  guessed command is asked about, as in the dashboard. A folder that is gone, an unknown
+  command, missing dependencies and a wrong port each get a page that says what to do, without
+  a button.
+- **The button** is a form that posts to `/.portmates/start` at the project's own address. The
+  proxy answers everything at that path itself, whether the project runs or not, and passes
+  nothing of it on. A GET there leads to `/`. WebSockets get 400.
+- **It starts something only when all of this holds**, and nothing else ever does:
+  - `Origin` is exactly the project's own address. `Sec-Fetch-Site` and `Sec-Fetch-Mode`, when
+    sent, are `same-origin` and `navigate`.
+  - The connection belongs to the user whose proxy this is. The kernel's list of TCP connections
+    has the user of each end (`Socket.uid` in `src/idle/connections.ts`). Every program can send
+    any header, and other users can reach the port too. When it can't be told, it is refused.
+  - The token in the form was made by this proxy for this project, folder, port and command,
+    less than an hour ago, and wasn't used yet. A token is signed with a key that is only in
+    memory. So nothing has to be kept for one that is only given out, and asking for many
+    pages can't push others out. With a token that is too old, the page comes again with a new one.
+- **Other users of this Mac** see neither the command nor the folder, which the registry keeps from
+  them too. They get a short page without a button.
+- **Only what a person looks at gets a button and a token:** a GET or POST that is for a whole
+  page, as `Sec-Fetch-Dest` says. Images, scripts, frames, HEAD and WebSockets get a
+  short 503 page with a link.
+- **After a press** the browser is sent (303) to the path that was asked for, always written
+  after the project's own origin. Until the project answers, that shows a page that tries
+  again every 2 seconds, and then the proxy just passes the request on. A press for a project that
+  runs by then gets a page that goes on by itself: Chrome holds redirects after a form to the
+  page's `form-action`, which would stop a project's own redirect to a sign-in.
+- The path can hold codes. It is in the page's form and in the address bar, and nowhere else. The
+  page that waits shows it without what comes after `?`.
+- **Starting** is `startInBackground`, with the environment of a new terminal: the proxy's own has
+  the `PATH` of whoever started it, perhaps the login item. So it starts the person's shell
+  (`-l -i`, in the project's folder), as the login item does, and reads what `env` says between two
+  marks. After 30 seconds without an answer, its own has to do. When the command's program
+  isn't on that `PATH`, the page says so and to start it in a terminal.
+- **When it ends before it answers**, the page says after how long and names `portmates output`.
+  It never shows the output, or an error that quotes it. What kept a run from starting is
+  written to the project's output, as at login. How starts went is only in memory.
 
 ### After an update of Portmates
 
@@ -220,6 +281,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   page that asks which project it belongs to, and choosing goes on with it. One that began at
   plain localhost has its cookies there, so it has to be started again. Handing them over
   would take a channel between proxies, or the disk, for something this rare.
+- One that waits is replaced too, and the new one waits on. Only a start from a page that failed
+  is forgotten, and then the ports are given back.
 - An older proxy that is kept goes on working. `doctor` mentions it.
 
 ## Updating
@@ -252,7 +315,7 @@ Each part is tested against small fakes of the others, kept in its own test fold
 - **What running parts still need from the disk:** `portmates run` and the proxy have loaded all
   their code when they start, and the hook is a copy. An open dashboard starts other parts of
   Portmates from its own folder. That has the new version by then, or with pnpm still the old one.
-- **The proxy:** if a project runs, `ensureProxy` of the new version's `dist/proxy/index.js` is
+- **The proxy:** if a project runs, or the proxy waits, `ensureProxy` of the new version's `dist/proxy/index.js` is
   called in a process of its own, because the running program has only its old code. That name has
   to stay, as an older version calls it. A failure is only a warning.
 - **Agent instructions** that `portmates skill install` wrote are replaced, also when Portmates was
@@ -287,7 +350,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   proxy, or a process of a running project. If it hasn't ended after 5 seconds,
   that is an error giving the `kill -9` command.
 - `portmates stop <name>` stops a project, for scripts. Not running is not an
-  error: it says so and gives 0.
+  error: it says so and gives 0. When no project runs, it also gives back the ports that the
+  proxy keeps (see "Which ports").
 - After a port was freed, the proxy is started again if a project is running.
 - **`doctor`** names projects whose folder is gone. Several are one problem with one command,
   `portmates forget --gone`. That leaves out running ones, so `doctor` says to stop those before.
@@ -332,7 +396,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   tells it that it is one; the project itself doesn't get to see that variable.
 - It resolves when the registry holds the new process. If that ends before, the
   error has the last lines it printed. Starting one that already runs is an error.
-- The environment is that of the program that asks. Variables typed in front of
+- The environment is that of the program that asks, except for a start from a project's page (see
+  "Starting from the page"). Variables typed in front of
   an earlier `portmates run` are not kept, because they often hold secrets.
 - **Output** goes to `outputFile(name)`, folder 0700 and file 0600, at most about
   2 MB: the oldest part goes first, while the project runs on. It can hold
@@ -607,6 +672,7 @@ Each part is tested against small fakes of the others, kept in its own test fold
   was no look for 30 seconds, or one failed or took longer than 10. A project that listens
   on none of its private ports, or that has `run.elsewhere`, isn't stopped.
 - Requests only ever count as use. No request can cause a stop or bring one closer.
+- The proxy keeps the ports after the last project was stopped this way (see "Which ports").
 - Right before stopping, the registry is read again and the connections are looked at once
   more.
 - Without a proxy nothing is stopped. That a public port is taken doesn't matter.
