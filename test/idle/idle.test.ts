@@ -103,6 +103,7 @@ const listening = (localPort: number): Socket => ({
   remotePort: 0,
   state: LISTEN,
   pid: OWN,
+  uid: 501,
   received: 0,
   sent: 0,
 });
@@ -113,6 +114,7 @@ const client = (more: Partial<Socket> = {}): Socket => ({
   remotePort: PORT,
   state: TIME_WAIT,
   pid: STRANGER,
+  uid: 501,
   received: 352,
   sent: 79,
   ...more,
@@ -124,6 +126,7 @@ const server = (more: Partial<Socket> = {}): Socket => ({
   remotePort: 60_000,
   state: TIME_WAIT,
   pid: OWN,
+  uid: 501,
   received: 131,
   sent: 300,
   ...more,
