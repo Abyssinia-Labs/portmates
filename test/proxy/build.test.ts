@@ -63,7 +63,8 @@ test("every copy of a build is the same build, and any change makes another", as
 
   const hook = join(dir, "src/hook/port-hook.cjs");
   appendFileSync(hook, "// Changed.\n");
-  const later = new Date(Date.now() + 60_000);
+  // A whole second: Node 22 writes about half of all other times 1 ms too early.
+  const later = new Date(Math.ceil(Date.now() / 1000) * 1000 + 60_000);
   utimesSync(hook, later, later);
   assert.notEqual(copy.readBuild().hash, here.hash);
   assert.equal(copy.readBuild().changedAt, later.getTime());
