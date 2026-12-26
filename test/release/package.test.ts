@@ -11,7 +11,6 @@ import {
   openSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -22,6 +21,7 @@ import { delimiter, dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { RegistryState } from "../../src/types.ts";
+import { removeFolder } from "../remove.ts";
 import { freePort, isAlive, until } from "../runner/helpers.ts";
 
 const REPOSITORY = fileURLToPath(new URL("../../", import.meta.url));
@@ -58,7 +58,7 @@ function run(cwd: string, env: NodeJS.ProcessEnv, program: string, ...args: stri
 async function install(later: Cleanup) {
   // A space, since a home folder can have one.
   const root = realpathSync(mkdtempSync(join(tmpdir(), "portmates release ")));
-  later(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  later(() => removeFolder(root));
   const copy = join(root, "copy");
   mkdirSync(copy);
   const { files } = JSON.parse(readFileSync(join(REPOSITORY, "package.json"), "utf8")) as {

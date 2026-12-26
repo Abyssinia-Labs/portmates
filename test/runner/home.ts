@@ -1,5 +1,5 @@
 // A home of its own with the real registry, for tests that start projects in the background.
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { readStatus } from "../../src/proxy/lock.ts";
 import { openRegistry } from "../../src/registry.ts";
 import { stopProject } from "../../src/stop.ts";
 import type { Checkout, Extra, StartCommand, StopReason } from "../../src/types.ts";
+import { removeFolder } from "../remove.ts";
 import { fixture, freePort, isAlive, privateRangePort, until } from "./helpers.ts";
 
 /** With this many projects registered. Everything is stopped and removed after the tests. */
@@ -36,7 +37,7 @@ export async function realHome(projects: number) {
     const proxy = await until("the proxy", () => readStatus());
     process.kill(proxy.pid, "SIGTERM");
     await until("the proxy to end", () => !isAlive(proxy.pid));
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await removeFolder(root);
   });
 
   return { root, project: (t: TestContext) => project(t, unused.pop() as Checkout) };

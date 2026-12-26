@@ -4,7 +4,6 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -14,6 +13,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Checkout } from "../../src/types.ts";
+import { removeFolder } from "../remove.ts";
 
 const FAKE_CHROME = fileURLToPath(new URL("fake-chrome.mjs", import.meta.url));
 
@@ -27,7 +27,7 @@ export function tempHome(t: TestContext): string {
     restore("PORTMATES_HOME", before.home);
     restore("PORTMATES_CHROME", before.chrome);
     await Promise.all(started.splice(0).map((dir) => quit(dir)));
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeFolder(root);
   });
   return root;
 }

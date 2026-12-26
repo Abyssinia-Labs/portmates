@@ -10,7 +10,6 @@ import {
   openSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -21,6 +20,7 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { RegistryState } from "../../src/types.ts";
 import { Screen } from "../dashboard/screen.ts";
+import { removeFolder } from "../remove.ts";
 import { quit } from "../window/helpers.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
@@ -76,8 +76,17 @@ export async function world(t: TestContext) {
   const env = { ...process.env, PORTMATES_HOME: home, PORTMATES_CHROME: chrome };
   const children: ChildProcess[] = [];
   const profiles: string[] = [];
+  /** What must end even when the cleanup before it fails. If not, this file's tests never end. */
+  const last: (() => unknown)[] = [];
 
   t.after(async () => {
+    try {
+      await cleanUp();
+    } finally {
+      for (const end of last) await end();
+    }
+  });
+  const cleanUp = async () => {
     for (const child of children) {
       if (child.exitCode !== null || child.signalCode !== null) continue;
       child.kill("SIGTERM");
@@ -97,14 +106,14 @@ export async function world(t: TestContext) {
       process.kill(pid, "SIGTERM");
       await until(() => readFileSync(lock, "utf8") === "", "the proxy to stop");
     }
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    closeSync(reserved);
-  });
+    await removeFolder(root);
+  };
+  last.push(() => closeSync(reserved));
 
   const serve = async (handler: (req: IncomingMessage, res: ServerResponse) => void) => {
     const server = createServer(handler).listen(0, "127.0.0.1");
     await once(server, "listening");
-    t.after(() => {
+    last.push(() => {
       server.close();
       server.closeAllConnections();
     });
@@ -215,7 +224,7 @@ export async function world(t: TestContext) {
       shown.write(output.slice(output.indexOf("\x1b[?1049h"), Math.max(end, 0)));
       return shown.text();
     };
-    t.after(async () => {
+    last.push(async () => {
       if (child.exitCode !== null) return;
       child.stdin.write("\x03\x03");
       child.stdin.end();
