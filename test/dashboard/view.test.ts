@@ -1002,6 +1002,31 @@ describe("what a project uses", () => {
     assert.doesNotMatch(shown(one(412, 2)), /Uses/, "the list says it all");
   });
 
+  it("nothing moves when a measurement goes missing, or everything stops", () => {
+    const branch = "main";
+    const known = status([project("shop", { usage: uses(412, 2), branch }), gallery]);
+    const missing = status([project("shop", { usage: null, branch }), gallery]);
+    const none = status([gallery]);
+    const at = (state: State, columns: number) => lines(state, columns, 26);
+    for (const columns of [60, 80, 100]) {
+      const before = at(after(known), columns);
+      const now = at(withStatus(after(known), missing), columns);
+      // Only the numbers differ, and the row and the details stay where they were.
+      const without = before.map((line) =>
+        line
+          .replace(/^( {2}Uses {6}).*/, "$1…")
+          .replace("412 MB", "     …")
+          .replace("2%", " …"),
+      );
+      assert.deepEqual(now, without, `${columns}`);
+      assert.match(now.join("\n"), columns < 90 ? /Uses {6}…\n/ : /Ready +… +… {3}1m\n/);
+    }
+    const stopped = at(withStatus(after(known), none), 100).join("\n");
+    assert.match(stopped, /Stopped +Port +Status +Memory +CPU +Running for\n/);
+    const first = at(after(missing), 100).join("\n");
+    assert.doesNotMatch(first, /Memory|…/, "never measured");
+  });
+
   it("a program and a stopped project have none", () => {
     const read = status([shop, gallery], heldBy("travel"));
     const row = (name: string) =>

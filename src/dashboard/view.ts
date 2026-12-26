@@ -508,7 +508,7 @@ function bodyLines(state: State, screen: Screen): Body {
   }
 
   const room = screen.columns - 2;
-  const at = columnsFor(status, screen);
+  const at = columnsFor(state, screen);
   const shown = groups(state);
   const idle = status.projects.length > 0 && runningProjects(status).length === 0;
   if (idle && shown.length > 0 && search === null && !choices(state).resume) {
@@ -601,10 +601,10 @@ interface Columns {
 }
 
 /** Names get what the others leave. What a project uses has columns once that was measured. */
-function columnsFor(status: Status, { columns }: Screen): Columns {
+function columnsFor({ measured }: State, { columns }: Screen): Columns {
   const none = { memory: null, cpu: null, time: null };
   if (columns < WIDE_COLUMNS) return { ...none, port: columns - 24, status: columns - 16 };
-  if (runningProjects(status).some(({ usage }) => usage)) {
+  if (measured) {
     const isWide = columns >= CPU_COLUMNS;
     const time = columns - (isWide ? 14 : 12);
     const cpu = isWide ? time - 7 : null;
@@ -657,15 +657,16 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   until(at.status);
   spans.push(span(word, colored));
   const quiet: Style = selected ? {} : { faint: true };
-  const usage = row.kind === "project" && isRunning(row.project) ? row.project.usage : undefined;
+  const uses = row.kind === "project" && isRunning(row.project);
+  const usage = uses ? row.project.usage : undefined;
   // On the right, so that a bigger number is a longer one.
-  if (at.memory !== null && usage) {
+  if (at.memory !== null && uses) {
     until(at.memory);
-    spans.push(span(memory(usage.memory).padStart(6), quiet));
+    spans.push(span((usage ? memory(usage.memory) : UNKNOWN).padStart(6), quiet));
   }
-  if (at.cpu !== null && usage) {
+  if (at.cpu !== null && uses) {
     until(at.cpu);
-    spans.push(span(share(usage).padStart(4), quiet));
+    spans.push(span((usage ? share(usage) : UNKNOWN).padStart(4), quiet));
   }
   if (at.time !== null && startedAt !== null) {
     until(at.time);
@@ -674,8 +675,11 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   return { spans, selected };
 }
 
+/** What a project uses, while that isn't measured. */
+const UNKNOWN = "…";
+
 /** Of one core, as Activity Monitor counts. It takes two looks, so at first there is none. */
-const share = ({ cpu }: Usage): string => (cpu === null ? "…" : `${Math.round(cpu)}%`);
+const share = ({ cpu }: Usage): string => (cpu === null ? UNKNOWN : `${Math.round(cpu)}%`);
 
 function describe(row: Row, state: State) {
   const yellow = "yellow" as const;
@@ -895,12 +899,14 @@ function addressNote(
 /** What it uses, when the list has no column for all of that. */
 function usageLines(
   { usage }: ProjectStatus,
-  { status }: State,
+  state: State,
   screen: Screen,
   detail: Detail,
   room: number,
 ): Line[] {
-  if (!usage || !status || columnsFor(status, screen).cpu !== null) return [];
+  if (!state.measured || columnsFor(state, screen).cpu !== null) return [];
+  // The line stays, so that nothing below it moves.
+  if (!usage) return [detail("Uses", UNKNOWN)];
   const cpu = usage.cpu === null ? "" : `, ${share(usage)} CPU`;
   const uses = `${memory(usage.memory)} of memory${cpu}`;
   const all = `${uses}, with everything it started`;

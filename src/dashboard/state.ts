@@ -113,6 +113,11 @@ export interface State {
   status: DashboardStatus | null;
   /** Whether the art may still be shown. It is only for the opening, and doesn't come back. */
   opening: boolean;
+  /**
+   * Whether what a project uses was ever measured. The list then keeps its columns for that, so
+   * that nothing moves when a measurement is missing for a moment.
+   */
+  measured: boolean;
   /** Why the last read failed. */
   problem: string | null;
   /** The id of a row. */
@@ -136,6 +141,7 @@ export interface State {
 export const initialState: State = {
   status: null,
   opening: true,
+  measured: false,
   problem: null,
   selected: null,
   index: 0,
@@ -762,6 +768,7 @@ export function withStatus(before: State, status: DashboardStatus, settled: stri
   const state: State = {
     ...before,
     status,
+    measured: before.measured || status.projects.some(({ usage }) => usage !== undefined),
     problem: null,
     busy: before.busy.filter((id) => !settled.includes(id)),
   };

@@ -1128,8 +1128,10 @@ has its boat, as many as fit beside the name:
   get the room that is left. A name too long for it keeps its start and end,
   with … in between: worktrees differ at the end.
 - What a project uses is counted with everything it started. The CPU is in percent of one
-  core, so it can be over 100, and `…` until it was measured twice. Without any measurement,
-  the list has no columns for it. Only projects have these numbers: of a program from outside,
+  core, so it can be over 100, and `…` until it was measured twice. The first
+  measurement takes about 2 seconds, and until then the list has no columns for it. After that
+  they stay until the dashboard is closed: a number that is missing for a moment, as after the
+  Mac slept, is `…`. Only projects have these numbers: of a program from outside,
   Portmates doesn't know what belongs to it. The list isn't sorted by them, and no number is
   a warning.
 - Under 90 columns the CPU goes from the list, and under 80 the memory too. The details then
