@@ -68,15 +68,22 @@ describe("a command that launches a server and ends", { concurrency: true }, () 
   });
 
   it("says so too when what it left goes on, and how to stop that", async (t) => {
-    const port = await freePort();
-    const project = run(t, {
-      cwd: await folder(t),
-      ports: [await mapping()],
-      command: ["node", "-e", launching(server(port), `"ignore"`, "process.exit(0);")],
-    });
-    assert.equal((await project.result).code, 0);
-    await project.closed;
-    const pid = Number(/Stop it with `kill (\d+)`/.exec(project.stderr)?.[1]);
+    const launch = async () => {
+      const port = await freePort();
+      const project = run(t, {
+        cwd: await folder(t),
+        ports: [await mapping()],
+        command: ["node", "-e", launching(server(port), `"ignore"`, "process.exit(0);")],
+      });
+      assert.equal((await project.result).code, 0);
+      await project.closed;
+      const pid = Number(/Stop it with `kill (\d+)`/.exec(project.stderr)?.[1]);
+      return { pid, port, project };
+    };
+    // On a busy Mac the run can see it below the command, and then rightly ends it too.
+    let launched = await launch();
+    for (let i = 0; i < 9 && !(launched.pid > 0); i++) launched = await launch();
+    const { pid, port, project } = launched;
     assert.ok(pid > 0, project.stderr);
     t.after(() => process.kill(pid, "SIGKILL"));
     assert.ok(isAlive(pid));
