@@ -10,7 +10,7 @@ import type { DashboardOptions } from "../../src/dashboard.ts";
 import { LABEL, openLoginItem } from "../../src/login-item.ts";
 import { type Checkout, PortmatesError, type Program } from "../../src/types.ts";
 import { config, folder, tempFolder } from "../registry/helpers.ts";
-import { fake } from "./fakes.ts";
+import { fake, proxyOn3000 } from "./fakes.ts";
 
 const terminal = {
   input: process.stdin,
@@ -21,7 +21,7 @@ const vite: Program = { pid: 900, command: "node", dir: null, startedAt: 1 };
 /** Opens a fake dashboard with one stopped project, shop, and uses it as `use` says. */
 async function setUp(t: TestContext) {
   const root = tempFolder(t);
-  const tools = fake(root, { terminal, isOurProxy: async () => true });
+  const tools = fake(root, { terminal, ...proxyOn3000 });
   const shop = await tools.context.registry.ensure(folder(root, "shop"));
   const inDashboard = async (use: (options: DashboardOptions) => Promise<void>) => {
     tools.calls.length = 0;
@@ -553,6 +553,7 @@ test("setting a port there restarts a project in the background, and only that",
 
 test("stop ends a running project, and is content with a stopped one", async (t) => {
   const { portmates, context, calls, running } = await setUp(t);
+  context.proxyPorts = () => []; // It would say that it gives them back.
   assert.deepEqual(await portmates("stop", "shop"), {
     code: 0,
     out: "shop isn't running.\n",

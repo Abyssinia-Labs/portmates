@@ -13,6 +13,15 @@ export interface Fake {
   portmates(...argv: string[]): Promise<{ code: number; out: string; err: string }>;
 }
 
+/**
+ * For tests that read the status of projects on port 3000: with this it is our proxy that has
+ * the port. Otherwise the real one would be asked, which people's projects use.
+ */
+export const proxyOn3000 = {
+  isOurProxy: async () => true,
+  proxyPorts: () => [3000],
+} satisfies Partial<Context>;
+
 /** The real registry in the test's own PORTMATES_HOME, with everything else faked. */
 export function fake(cwd: string, overrides: Partial<Context> = {}): Fake {
   const calls: string[] = [];

@@ -7,7 +7,7 @@ import type { DashboardOptions } from "../../src/dashboard.ts";
 import { findStart, lookForStart } from "../../src/status.ts";
 import { type Checkout, PortmatesError } from "../../src/types.ts";
 import { folder, git, repository, tempFolder } from "../registry/helpers.ts";
-import { fake } from "./fakes.ts";
+import { fake, proxyOn3000 } from "./fakes.ts";
 
 const SCRIPTS = { dev: "convex dev && vite", "dev:local": "node local.mjs", convex: "convex dev" };
 
@@ -23,7 +23,7 @@ async function setUp(t: TestContext) {
   write(tree, SCRIPTS);
   writeFileSync(join(main, "bun.lock"), "");
   writeFileSync(join(tree, "pnpm-lock.yaml"), "");
-  const tools = fake(main);
+  const tools = fake(main, proxyOn3000);
   const { registry } = tools.context;
   await registry.ensure(main);
   await registry.ensure(tree);

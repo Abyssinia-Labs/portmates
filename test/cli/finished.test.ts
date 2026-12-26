@@ -7,7 +7,7 @@ import { registryFile } from "../../src/paths.ts";
 import { type Checkout, PortmatesError, type RegistryState } from "../../src/types.ts";
 import { commit, repositories } from "../finished/helpers.ts";
 import { folder, git } from "../registry/helpers.ts";
-import { fake } from "./fakes.ts";
+import { fake, proxyOn3000 } from "./fakes.ts";
 
 const DAY = 24 * 3600_000;
 
@@ -35,7 +35,7 @@ function lastRan(days: number | null): void {
 async function setUp(t: TestContext) {
   const place = repositories(t);
   const { root, shop, worktree } = place;
-  const tools = fake(root);
+  const tools = fake(root, proxyOn3000);
   const { registry } = tools.context;
   await registry.ensure(shop);
   const dirs = new Map<string, string>();

@@ -255,9 +255,11 @@ describe("stopProgram", { concurrency: true }, () => {
   });
 
   it("refuses the processes of a running project, also those without a parent", async (t) => {
-    const cwd = await folder(t);
-    const privatePort = await privateRangePort();
-    const port = { app: "web", publicPort: await freePort(), privatePort };
+    const [publicPort, privatePort] = [await freePort(), await privateRangePort()];
+    // Without this file it would be given port 3000, which people's projects use.
+    const config = JSON.stringify({ apps: { web: { port: publicPort } } });
+    const cwd = await folder(t, { "portmates.json": config });
+    const port = { app: "web", publicPort, privatePort };
     const checkout: Checkout = { name: "bakery", dir: cwd, ports: [port], run: null };
     const state = { version: 1, checkouts: [checkout], defaultName: null };
     await writeFile(join(home, "registry.json"), JSON.stringify(state));

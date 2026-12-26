@@ -32,7 +32,8 @@ export async function until<T>(
   look: () => T | Promise<T>,
   what: string | (() => string),
 ): Promise<NonNullable<Awaited<T>>> {
-  const deadline = Date.now() + 10_000;
+  // Long, for a slow Mac that also runs the other tests. It only counts when something is wrong.
+  const deadline = Date.now() + 30_000;
   for (;;) {
     const found = await look();
     if (found) return found as NonNullable<Awaited<T>>;
@@ -196,7 +197,10 @@ export async function world(t: TestContext) {
       PROVIDER: provider,
       LOGIN: login,
     });
-    await until(() => project.output.text.includes(" is ready at "), `${name} to be ready`);
+    await until(
+      () => project.output.text.includes(" is ready at "),
+      () => `${name} to be ready; it says ${project.output.text}`,
+    );
     return project;
   };
 
