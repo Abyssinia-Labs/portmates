@@ -53,31 +53,44 @@ const marked = async ({ registry }: Context): Promise<Checkout[]> =>
   (await registry.read()).checkouts.filter((checkout) => checkout.autostart);
 
 async function turnOn(context: Context, checkout: Checkout): Promise<void> {
-  const { registry, loginItem, out, err } = context;
+  const { registry, out, err } = context;
   const { name } = checkout;
-  const start = await knownStart(context, checkout);
-  // First, so that nothing is marked when it can't be written.
-  await loginItem.install();
-  await registry.setAutostart(name, true);
+  const { start, problems } = await startAtLogin(context, checkout);
   out(
     `${name} starts in the background when you log in, with: ${withExtras(start)}\n` +
       `macOS may tell you about a new background item, ${ITEM_NAME}. It runs once at login, and ends.`,
   );
   const { idleHours = IDLE_HOURS } = await registry.read();
-  if (idleHours > 0 && !checkout.keepOn) {
-    out(
-      `Like any other, it is stopped when nobody uses it for a while. To leave it on: ` +
-        `portmates idle keep ${name}`,
-    );
-  }
-  const problems = await loginItem.problems([name]);
+  if (idleHours > 0) out("From now on it also stays on when nobody uses it.");
+  for (const text of problems) err(text);
+}
+
+/**
+ * Has a project start when the person logs in. Prints nothing: `problems` say why that
+ * may not work yet. Throws, and changes nothing, when it isn't known how to start it.
+ */
+export async function startAtLogin(
+  context: Context,
+  checkout: Checkout,
+): Promise<{ start: StartCommand; problems: string[] }> {
+  const { registry, loginItem } = context;
+  const start = await knownStart(context, checkout);
+  // First, so that nothing is marked when it can't be written.
+  await loginItem.install();
+  await registry.setAutostart(checkout.name, true);
+  const problems = await loginItem.problems([checkout.name]);
   const problem = searchProblem(await loginItem.check());
-  for (const text of [...problems, ...(problem === null ? [] : [problem])]) err(text);
+  return { start, problems: problem === null ? problems : [...problems, problem] };
+}
+
+/** Undoes startAtLogin. Prints nothing. */
+export async function dontStartAtLogin(context: Context, name: string): Promise<void> {
+  await context.registry.setAutostart(name, false);
+  await dropUnusedItem(context);
 }
 
 async function turnOff(context: Context, { name }: Checkout): Promise<void> {
-  await context.registry.setAutostart(name, false);
-  await dropUnusedItem(context);
+  await dontStartAtLogin(context, name);
   context.out(`${name} doesn't start when you log in.`);
 }
 

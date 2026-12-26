@@ -70,6 +70,10 @@ test("idle keep and allow are for one project, by name or by folder", async (t) 
   assert.match((await portmates("idle")).out, /\nNever stopped for that: blog and shop\.\n/);
 
   assert.match((await portmates("idle", "allow")).out, /^shop is stopped when .* 4 hours\.\n$/);
+  await registry.setAutostart("shop", true);
+  assert.match((await portmates("idle")).out, /\nNever stopped for that: blog and shop\.\n/);
+  assert.match((await portmates("idle", "allow")).out, /^shop still stays on.*autostart off shop/);
+  await registry.setAutostart("shop", false);
   await portmates("idle", "off");
   assert.match((await portmates("idle", "allow", "blog")).out, /^blog .*`portmates idle 4`/);
   assert.deepEqual(await kept(), []);

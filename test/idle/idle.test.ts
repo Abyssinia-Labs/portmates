@@ -428,6 +428,7 @@ test("only background runs that may be stopped are watched, and otherwise nothin
   const { mac, stopped, add, pass, state } = setup();
   add("terminal", 42_001, { run: { pid: 1, startedAt: 1 } });
   add("kept", 42_002, { keepOn: true });
+  add("at login", 42_006, { autostart: true });
   add("ended", 42_003, { run: null });
   add("stopping", 42_004, { run: { pid: 4, startedAt: 1, background: true, stop: "one" } });
   await pass(5 * HOUR);

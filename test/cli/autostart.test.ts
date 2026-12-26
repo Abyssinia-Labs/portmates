@@ -33,9 +33,12 @@ test("on marks a project and off undoes it; the last one takes the login item al
   context.cwd = join(root, "shop");
   const on = await portmates("autostart", "on");
   assert.deepEqual([on.code, on.err], [0, ""]);
-  assert.match(on.out, /^shop starts .* with: vite shop\n.*portmates-login.*idle keep shop\n$/s);
-  await portmates("idle", "keep", "blog");
-  assert.doesNotMatch((await portmates("autostart", "on", "Blog")).out, /idle keep/);
+  assert.match(
+    on.out,
+    /^shop starts .* with: vite shop\n.*portmates-login.*stays on when nobody uses it\.\n$/s,
+  );
+  await portmates("idle", "off");
+  assert.doesNotMatch((await portmates("autostart", "on", "Blog")).out, /stays on/);
   assert.deepEqual(await marked(), ["blog", "shop"]);
   assert.match((await portmates("autostart")).out, /^When you log in, blog and shop start /);
 

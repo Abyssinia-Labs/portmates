@@ -295,8 +295,9 @@ again like any other. Projects in a terminal are never stopped. After an hour wi
 dashboard says when a project will stop, and `i` keeps it on.
 
 **To have a project after a restart of the Mac**, mark it with `portmates autostart on shop`. It then
-starts in the background each time you log in. None does unless you say so. If one doesn't start,
-the dashboard shows it as failed, and `portmates output shop` says why.
+starts in the background each time you log in, and stays on when nobody uses it. None does unless
+you say so. If one doesn't start, the dashboard shows it as failed, and `portmates output shop` says
+why.
 
 ## When something doesn't work
 

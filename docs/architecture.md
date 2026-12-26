@@ -421,7 +421,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
 
 - `portmates autostart on [name]` sets `autostart` on the checkout, and `off` removes it. `on`
   refuses a project whose start would be a guess, or whose folder is gone. It then also says
-  what `doctor` would say about the login item.
+  what `doctor` would say about the login item. A marked project is never stopped for being unused,
+  as with `keepOn`: `staysOn` in `src/types.ts` is where that is decided.
 - **The login item** (`src/login-item.ts`) is one LaunchAgent,
   `~/Library/LaunchAgents/com.portmates.login.plist`, there only while a project is marked.
   `off` and `forget` remove it with the last one. It has `RunAtLoad` and no `KeepAlive`, so it runs

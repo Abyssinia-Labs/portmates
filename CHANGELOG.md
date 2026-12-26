@@ -3,6 +3,10 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- A project that starts when you log in now also stays on when nobody uses it.
+
 ## 0.3.0
 
 - `portmates update` installs the latest version, with the package manager that installed the one

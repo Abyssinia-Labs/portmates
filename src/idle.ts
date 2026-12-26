@@ -1,5 +1,5 @@
 import { ESTABLISHED, LISTEN, type Look, readSockets, type Socket } from "./idle/connections.ts";
-import { type Checkout, IDLE_HOURS, type Registry } from "./types.ts";
+import { type Checkout, IDLE_HOURS, type Registry, staysOn } from "./types.ts";
 
 export interface IdleOptions {
   registry: Pick<Registry, "read" | "noteRun">;
@@ -141,7 +141,8 @@ export class IdleWatch {
     const due = new Map<Watched, () => void>();
     const { checkouts, idleHours = IDLE_HOURS } = await registry.read();
     const watched = checkouts.filter(
-      ({ run, keepOn }) => idleHours > 0 && run?.background && !run.stop && !keepOn,
+      (checkout) =>
+        idleHours > 0 && checkout.run?.background && !checkout.run.stop && !staysOn(checkout),
     );
     const entries = watched.map((checkout) => {
       const key = `${checkout.name} ${checkout.run?.pid} ${checkout.run?.startedAt}`;

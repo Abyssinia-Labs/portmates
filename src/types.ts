@@ -101,7 +101,7 @@ export interface Checkout {
   lastRun?: LastRun;
   /** Never stopped for not being used. */
   keepOn?: true;
-  /** Started when the person logs in to the Mac. */
+  /** Started when the person logs in to the Mac. It then stays on too: see staysOn. */
   autostart?: true;
 }
 
@@ -128,6 +128,10 @@ export interface RegistryState {
 }
 
 export const IDLE_HOURS = 4;
+
+/** Never stopped for not being used: chosen, or because it starts at login. */
+export const staysOn = ({ keepOn, autostart }: Pick<Checkout, "keepOn" | "autostart">): boolean =>
+  keepOn === true || autostart === true;
 
 /** How a run ended, as far as the runner can tell. */
 export interface Ending {
@@ -217,6 +221,14 @@ export interface WrongPort {
   isSet?: true;
 }
 
+/** What a running project uses, with everything it started. */
+export interface Usage {
+  /** In bytes, as Activity Monitor counts it, or as near to that as can be had. */
+  memory: number;
+  /** In percent of one core, so it can be over 100. Null until it was measured twice. */
+  cpu: number | null;
+}
+
 export interface ProjectStatus {
   checkout: Checkout;
   state: ProjectState;
@@ -233,6 +245,8 @@ export interface ProjectStatus {
   gone?: boolean;
   /** Whether there is output of a background run to read. */
   hasOutput?: boolean;
+  /** Only of a running one. Missing until it was measured, or when it can't be. */
+  usage?: Usage;
   /** Only while it doesn't answer where it should. */
   wrongPort?: WrongPort;
   /**

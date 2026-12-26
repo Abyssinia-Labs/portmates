@@ -1,4 +1,4 @@
-import { IDLE_HOURS, PortmatesError } from "../types.ts";
+import { IDLE_HOURS, PortmatesError, staysOn } from "../types.ts";
 import { type Context, joined, printable, UsageError } from "./context.ts";
 import { findKnown } from "./start.ts";
 
@@ -24,7 +24,7 @@ export async function idle(
   if (what !== undefined) await registry.setIdleHours(what === "off" ? 0 : hoursFrom(what));
 
   const { idleHours = IDLE_HOURS, checkouts } = await registry.read();
-  const kept = checkouts.filter(({ keepOn }) => keepOn).map((checkout) => checkout.name);
+  const kept = checkouts.filter(staysOn).map((checkout) => checkout.name);
   out(
     idleHours === 0
       ? "Projects that nobody uses are left running."
@@ -58,7 +58,12 @@ async function setKeepOn(
   await registry.setKeepOn(checkout.name, keepOn);
   const { idleHours = IDLE_HOURS } = await registry.read();
   if (keepOn) out(`${checkout.name} is never stopped for not being used.`);
-  else if (idleHours > 0) {
+  else if (checkout.autostart) {
+    out(
+      `${checkout.name} still stays on, because it starts when you log in. ` +
+        `\`portmates autostart off ${checkout.name}\` undoes that.`,
+    );
+  } else if (idleHours > 0) {
     out(`${checkout.name} is stopped when nobody has used it for ${spoken(idleHours)}.`);
   } else {
     out(
