@@ -16,6 +16,14 @@ export interface ProcessInfo {
   command: string;
 }
 
+/** With what it uses. ps tells that in the same look, at no extra cost. */
+export interface MeasuredProcess extends ProcessInfo {
+  /** The CPU time it has used since it began, in ms. */
+  cpu: number;
+  /** Its part of the Mac's memory in bytes, with what it shares with others. */
+  resident: number;
+}
+
 /** Enough to recognise a process: its number alone can belong to another one later. */
 export type Known = Pick<ProcessInfo, "pid" | "startedAt">;
 
@@ -63,16 +71,32 @@ export async function projectProcesses(
 }
 
 /** Every process on this machine, or only the one with this pid. */
-export async function listProcesses(pid?: number): Promise<ProcessInfo[]> {
+export async function listProcesses(pid?: number): Promise<MeasuredProcess[]> {
   const which = pid === undefined ? ["-ax"] : ["-p", String(pid)];
-  const output = await ps([...which, "-o", "pid=,ppid=,pgid=,uid=,stat=,lstart=,ucomm="]);
+  const output = await ps([
+    ...which,
+    "-o",
+    "pid=,ppid=,pgid=,uid=,stat=,rss=,time=,lstart=,ucomm=",
+  ]);
   return output.split("\n").flatMap((line) => {
     // The start is five words, like "Tue Dec 22 22:33:52 2026".
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+((?:\S+\s+){4}\S+)\s+(.*?)\s*$/.exec(
-      line,
-    );
+    const match =
+      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+([\d:.]+)\s+((?:\S+\s+){4}\S+)\s+(.*?)\s*$/.exec(
+        line,
+      );
     if (!match) return [];
-    const [, pid, parent, group, user, state = "", started = "", command = ""] = match;
+    const [
+      ,
+      pid,
+      parent,
+      group,
+      user,
+      state = "",
+      resident,
+      time = "",
+      started = "",
+      command = "",
+    ] = match;
     return {
       pid: Number(pid),
       parent: Number(parent),
@@ -81,6 +105,8 @@ export async function listProcesses(pid?: number): Promise<ProcessInfo[]> {
       zombie: state.startsWith("Z"),
       startedAt: Date.parse(`${started} UTC`),
       command,
+      cpu: inMs(time),
+      resident: Number(resident) * 1024,
     };
   });
 }
@@ -100,14 +126,15 @@ export async function commandLines(
 export async function cpuTimes(pids: number[]): Promise<Map<number, number>> {
   const times = new Map<number, number>();
   for (const line of (await ps(["-o", "pid=,time=", "-p", pids.join(",")])).split("\n")) {
-    // "0:01.25", in minutes and seconds, with hours in front if there are any.
     const match = /^\s*(\d+)\s+([\d:.]+)\s*$/.exec(line);
-    if (!match?.[2]) continue;
-    const seconds = match[2].split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
-    times.set(Number(match[1]), seconds * 1000);
+    if (match?.[2]) times.set(Number(match[1]), inMs(match[2]));
   }
   return times;
 }
+
+/** Of "0:01.25", in minutes and seconds, with hours in front if there are any. */
+const inMs = (time: string): number =>
+  Math.round(time.split(":").reduce((sum, part) => sum * 60 + Number(part), 0) * 1000);
 
 /**
  * What each process has of Portmates' own in its environment, like "PORTMATES_RUN=1-2".

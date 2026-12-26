@@ -16,6 +16,7 @@ change it there instead of working around it, and look at every part that uses i
 | Release               | `README.md`, `CHANGELOG.md`, `package.json`, `.github/`                                               | `test/release/`               |
 | Agent skill           | `skill/`, `src/commands/skill.ts`                                                                     | `test/skill/`                 |
 | Updating              | `src/commands/update.ts`, `src/commands/package-managers.ts`                                          | `test/update/`                |
+| Memory and CPU        | `src/usage.ts`                                                                                        | `test/cli/`                   |
 | All parts together    | everything else in `src/`                                                                             | `test/e2e/`                   |
 
 Each part is tested against small fakes of the others, kept in its own test folder.
@@ -288,6 +289,40 @@ Each part is tested against small fakes of the others, kept in its own test fold
 - `portmates stop <name>` stops a project, for scripts. Not running is not an
   error: it says so and gives 0.
 - After a port was freed, the proxy is started again if a project is running.
+- **`doctor`** names projects whose folder is gone. Several are one problem with one command,
+  `portmates forget --gone`. That leaves out running ones, so `doctor` says to stop those before.
+
+### Memory and CPU
+
+`watchStatus` adds `usage` to running projects. `src/usage.ts` measures it.
+
+- **What counts:** the processes that stopping the project would end, as `projectProcesses` finds
+  them: `portmates run` itself, the command, the extras, everything below them, and what launchd
+  adopted from them in the same process group. Not a daemon that left on purpose, nor the project
+  window. A project that was started from inside another one only counts for itself.
+- One case is missed: what an extra started in a process group of its own, after that extra ended
+  without ending it. Only the run itself remembers that.
+- **Memory** is the "physical footprint", the same number that Activity Monitor and `top` show as
+  Memory: what a process has for itself, also when macOS compressed it. The usual number, RSS,
+  has the program and libraries that processes share in it once for each process, and leaves out
+  what is compressed. So it is too high for several Node processes, and too low for a project
+  that nobody used for a while.
+- `ps` doesn't have the footprint, and `top` takes 2.5 s of CPU time to tell it. So `osascript`,
+  which is part of macOS, asks for it with `proc_pid_rusage` from `<libproc.h>`. For a process that
+  macOS doesn't tell it about, such as another user's, RSS counts. So it does for all when
+  `osascript` fails or takes longer than 3 seconds.
+- **CPU** is the time used between two looks, in percent of one core. A process is known by its
+  number and start, so a number that is used again is a new process. One that began since the last
+  look counts with all its time. What one used that ended since is lost, so many short commands
+  show less than they use. After 30 seconds without a look, as when the Mac slept, it begins anew.
+- **Cost:** a look every 5 seconds takes one `ps` and one `osascript`, about 80 ms of CPU time
+  together, also for 30 projects with 120 processes. That is less than 2% of one core, and only
+  while the dashboard is open. The second look comes sooner, because without it there is no CPU.
+- **It never holds the status up:** a read starts a look when it is time, and has the numbers of
+  the last one. When `ps` fails, `usage` is missing until it answers again. When it hangs, no
+  second one is started, and the last numbers go after 30 seconds.
+- `forget()` leaves this alone. One-off reads (`readStatus`, `list`) have no `usage`: CPU would
+  take two looks some time apart.
 
 ## Starting in the background
 

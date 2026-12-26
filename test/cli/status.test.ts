@@ -19,6 +19,7 @@ import {
   watchStatus,
 } from "../../src/status.ts";
 import type { Checkout, LastRun, Listener, Program, RegistryState } from "../../src/types.ts";
+import type { UsageWatch } from "../../src/usage.ts";
 import { config, folder, git, repository, tempFolder } from "../registry/helpers.ts";
 import { freePort } from "../runner/helpers.ts";
 
@@ -77,6 +78,8 @@ function sources(checkouts: Checkout[], overrides: Partial<StatusSources> = {}):
   };
 }
 
+const noUsage: UsageWatch = { of: () => new Map() };
+
 const program = (pid: number, dir: string | null): Program => ({
   pid,
   command: "node",
@@ -119,6 +122,38 @@ test("with our proxy or nobody on every port, no slow program is started", async
     ].sort((a, b) => a.port - b.port),
   );
   assert.deepEqual(status.plainLocalhost, []);
+});
+
+test("a watch adds what running projects use, and forgetting keeps it", async (t) => {
+  const [port, up] = [await freePort(), await takenPort(t)];
+  const asked: string[][] = [];
+  const usage = { memory: 1024, cpu: 12.5 };
+  const watch = watchStatus(
+    sources([
+      project("shop", [[port, up]], Date.now()),
+      project("blog", [[port, up]], Date.now()),
+      project("ant", [[port, up]]),
+    ]),
+    () => [],
+    {
+      of: (running) => {
+        asked.push(running.map(({ name }) => name).sort());
+        // blog wasn't measured yet.
+        return new Map([["shop", usage]]);
+      },
+    },
+  );
+  const used = async () =>
+    new Map((await watch.read()).projects.map((one) => [one.checkout.name, one.usage]));
+  const expected = new Map([
+    ["shop", usage],
+    ["blog", undefined],
+    ["ant", undefined],
+  ]);
+  assert.deepEqual(await used(), expected);
+  watch.forget();
+  assert.deepEqual(await used(), expected);
+  assert.deepEqual(asked, Array(2).fill(["blog", "shop"]));
 });
 
 test("ready needs every app; not answering is starting first, then silent", async (t) => {
@@ -407,7 +442,7 @@ function watched(port: number, overrides: Partial<StatusSources> = {}, proxyPort
     },
     ...overrides,
   });
-  const watch = watchStatus(all, () => proxyPorts);
+  const watch = watchStatus(all, () => proxyPorts, noUsage);
   const holder = async () => (await watch.read()).ports[0]?.holder;
   return { asked, found, watch, holder };
 }
@@ -510,6 +545,7 @@ test("a project's own server is remembered only as long as its run lasts", async
       findProgram: async (pid) => program(pid, null),
     }),
     () => [],
+    noUsage,
   );
   const holder = async () => (await watch.read()).ports[0]?.holder;
   assert.deepEqual(await holder(), { kind: "project", name: "shop" });
@@ -708,9 +744,11 @@ test("status says the branch, the main checkout, and which folders are gone", as
   git(main, "checkout", "-q", "-b", "trunk");
   const [shop, { mainDir: _, ...fix }] = checkouts;
   const gone = { ...project("gone", [[1024, 1027]]), dir: join(tree, "nope"), mainDir: main };
-  const watch = watchStatus(sources([shop, fix, gone], { isOurProxy: async () => true }), () => [
-    1024,
-  ]);
+  const watch = watchStatus(
+    sources([shop, fix, gone], { isOurProxy: async () => true }),
+    () => [1024],
+    noUsage,
+  );
   const look = async () =>
     (await watch.read()).projects.map(({ checkout, branch, gone }) => [
       checkout.name,
@@ -797,7 +835,11 @@ test("package.json is only read again after a change", async (t) => {
   });
   const [first] = checkouts;
   assert.ok(first);
-  const watch = watchStatus(sources(checkouts, { isOurProxy: async () => true }), () => [1024]);
+  const watch = watchStatus(
+    sources(checkouts, { isOurProxy: async () => true }),
+    () => [1024],
+    noUsage,
+  );
   const starts = async () =>
     (await watch.read()).projects.map(({ start }) => start?.command.join(" "));
 

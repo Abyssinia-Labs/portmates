@@ -6,6 +6,9 @@ What changes for people who use Portmates. Versions follow
 ## Unreleased
 
 - A project that starts when you log in now also stays on when nobody uses it.
+- Portmates measures how much memory and CPU each running project uses, with everything it started.
+- `portmates doctor` names all projects whose folder is gone in one line, with the one command that
+  forgets them: `portmates forget --gone`.
 
 ## 0.3.0
 

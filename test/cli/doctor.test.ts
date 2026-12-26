@@ -171,6 +171,26 @@ test("a folder that is gone", async (t) => {
   assert.equal((await context.registry.read()).checkouts.length, 2);
 });
 
+test("several folders that are gone are one problem", async (t) => {
+  const { doctor, blog, shop, root, context, running } = await setUp(t);
+  const docs = await context.registry.ensure(folder(root, "docs"));
+  for (const { dir } of [blog, docs]) rmSync(dir, { recursive: true });
+  assert.deepEqual(await doctor(), {
+    code: 1,
+    out:
+      "- The folders of 2 projects are gone: blog and docs. If that is for good, run " +
+      "`portmates forget --gone`. It shows the folders and asks first.\n\n1 problem found.\n",
+  });
+
+  rmSync(shop.dir, { recursive: true });
+  assert.match(
+    (await doctor()).out,
+    /of 3 projects are gone: .*asks first\. It leaves out shop, which still runs: stop it before\.\n\n1 problem found/,
+  );
+  running.add("docs");
+  assert.match((await doctor()).out, /leaves out shop and docs, which still run: stop them before/);
+});
+
 test("a failed port check doesn't hide the other results", async (t) => {
   const { doctor, blog, context } = await setUp(t);
   rmSync(blog.dir, { recursive: true });

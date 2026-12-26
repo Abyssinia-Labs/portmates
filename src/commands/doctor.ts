@@ -1,8 +1,8 @@
-import { exists } from "../config.ts";
 import { type Look, lookAt, type OwnerOf, publicPorts, whoListens } from "../status.ts";
 import type { Checkout, Listener } from "../types.ts";
 import { searchProblem } from "./autostart.ts";
 import { type Context, errorText, joined, printable } from "./context.ts";
+import { isGone } from "./forget.ts";
 
 /** Looks for problems and says how to solve them. Changes nothing. */
 export async function doctor(context: Context): Promise<number> {
@@ -10,7 +10,7 @@ export async function doctor(context: Context): Promise<number> {
   const problems = [
     ...(await browserProblems(context, checkouts)),
     ...(await portProblems(context, checkouts)),
-    ...(await folderProblems(checkouts)),
+    ...(await folderProblems(context, checkouts)),
     ...(await loginProblems(context, checkouts)),
   ];
   for (const problem of problems) context.out(`- ${problem}`);
@@ -69,16 +69,29 @@ async function loginProblems({ loginItem }: Context, checkouts: Checkout[]): Pro
   }
 }
 
-async function folderProblems(checkouts: Checkout[]): Promise<string[]> {
-  const problems: string[] = [];
-  for (const { name, dir } of checkouts) {
-    if (await exists(dir)) continue;
-    problems.push(
-      `${name}: its folder is gone (${printable(dir)}). ` +
-        `If that is for good, run \`portmates forget ${name}\`.`,
-    );
+async function folderProblems({ isRunning }: Context, checkouts: Checkout[]): Promise<string[]> {
+  const are = await Promise.all(checkouts.map(isGone));
+  const gone = checkouts.filter((_, i) => are[i]);
+  const [first] = gone;
+  if (!first) return [];
+  if (gone.length === 1) {
+    return [
+      `${first.name}: its folder is gone (${printable(first.dir)}). ` +
+        `If that is for good, run \`portmates forget ${first.name}\`.`,
+    ];
   }
-  return problems;
+  const names = (some: Checkout[]) => joined(some.map(({ name }) => name));
+  // `forget --gone` leaves these out.
+  const running = gone.filter(isRunning);
+  const isOne = running.length === 1;
+  return [
+    `The folders of ${gone.length} projects are gone: ${names(gone)}. If that is for good, run ` +
+      "`portmates forget --gone`. It shows the folders and asks first." +
+      (running.length === 0
+        ? ""
+        : ` It leaves out ${names(running)}, which still ${isOne ? "runs" : "run"}: stop ` +
+          `${isOne ? "it" : "them"} before.`),
+  ];
 }
 
 async function portProblems(context: Context, checkouts: Checkout[]): Promise<string[]> {

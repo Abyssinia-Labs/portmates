@@ -29,6 +29,7 @@ import {
   type StartCommand,
   type Status,
 } from "./types.ts";
+import { type UsageWatch, watchUsage } from "./usage.ts";
 
 export interface StatusSources {
   registry: Registry;
@@ -59,7 +60,10 @@ interface Kept {
 /** What earlier reads found out about ports that our proxy doesn't have. */
 type Memory = Map<number, Kept>;
 
-/** Reads everything the dashboard shows, and changes nothing. */
+/**
+ * Reads everything the dashboard shows, and changes nothing. Without `usage`: that takes
+ * two looks some time apart, and slow programs.
+ */
 export function readStatus(sources: StatusSources): Promise<Status> {
   return read(sources, new Map(), new Map(), () => true);
 }
@@ -76,8 +80,15 @@ export interface StatusWatch {
  *
  * `proxyPorts` are the ports our proxy says it has. Only those are asked whether
  * they are our proxy: an outside program would log that request every time.
+ *
+ * `usage` measures what the projects use. A read never waits for that, and has what was
+ * measured last. forget() leaves it alone: it is about one run, so it can't become wrong.
  */
-export function watchStatus(sources: StatusSources, proxyPorts: () => number[]): StatusWatch {
+export function watchStatus(
+  sources: StatusSources,
+  proxyPorts: () => number[],
+  usage: UsageWatch = watchUsage(),
+): StatusWatch {
   let memory: Memory;
   let isRunning: StatusSources["isRunning"];
   let folders: Folders;
@@ -92,9 +103,21 @@ export function watchStatus(sources: StatusSources, proxyPorts: () => number[]):
     forget,
     async read() {
       const claimed = new Set(proxyPorts());
-      return read({ ...sources, isRunning }, memory, folders, (port) => claimed.has(port));
+      const mayBeProxy = (port: number) => claimed.has(port);
+      const status = await read({ ...sources, isRunning }, memory, folders, mayBeProxy);
+      return withUsage(status, usage);
     },
   };
+}
+
+function withUsage(status: Status, watch: UsageWatch): Status {
+  const isUp = ({ state }: ProjectStatus) => state !== "stopped" && state !== "failed";
+  const usages = watch.of(status.projects.filter(isUp).map(({ checkout }) => checkout));
+  const projects = status.projects.map((project) => {
+    const usage = isUp(project) ? usages.get(project.checkout.name) : undefined;
+    return usage ? { ...project, usage } : project;
+  });
+  return { ...status, projects };
 }
 
 /**
