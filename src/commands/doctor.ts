@@ -1,6 +1,7 @@
 import { exists } from "../config.ts";
 import { type Look, lookAt, type OwnerOf, publicPorts, whoListens } from "../status.ts";
 import type { Checkout, Listener } from "../types.ts";
+import { searchProblem } from "./autostart.ts";
 import { type Context, errorText, joined, printable } from "./context.ts";
 
 /** Looks for problems and says how to solve them. Changes nothing. */
@@ -10,6 +11,7 @@ export async function doctor(context: Context): Promise<number> {
     ...(await browserProblems(context, checkouts)),
     ...(await portProblems(context, checkouts)),
     ...(await folderProblems(checkouts)),
+    ...(await loginProblems(context, checkouts)),
   ];
   for (const problem of problems) context.out(`- ${problem}`);
   if (problems.length === 0) context.out("No problems found.");
@@ -52,6 +54,19 @@ async function browserProblems(context: Context, checkouts: Checkout[]): Promise
   // A window only opens in the browser that made its profile, which can be gone.
   const own = await Promise.all(checkouts.map(({ name }) => problemWith(name)));
   return own.filter((problem) => problem !== null);
+}
+
+async function loginProblems({ loginItem }: Context, checkouts: Checkout[]): Promise<string[]> {
+  const marked = checkouts.filter(({ autostart }) => autostart).map(({ name }) => name);
+  try {
+    const problems = await loginItem.problems(marked);
+    // What a login would find only matters for an item that is in order.
+    if (problems.length > 0 || marked.length === 0) return problems;
+    const problem = searchProblem(await loginItem.check());
+    return problem === null ? [] : [problem];
+  } catch (error) {
+    return [`The login item could not be checked: ${errorText(error)}`];
+  }
 }
 
 async function folderProblems(checkouts: Checkout[]): Promise<string[]> {

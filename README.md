@@ -275,6 +275,7 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates stop --all`         | Stops every project                                               |
 | `portmates resume`             | Starts again what ran before `stop --all` or a restart of the Mac |
 | `portmates open [name]`        | Opens the project's own browser window                            |
+| `portmates autostart`          | Shows what starts at login. `on [name]` and `off [name]` choose   |
 | `portmates idle [hours]`       | Shows or chooses when unused projects are stopped. `off`: never   |
 | `portmates idle keep [name]`   | Never stops this project for that. `allow` undoes it              |
 | `portmates list`               | Shows the projects and their addresses. `--json` for scripts      |
@@ -293,6 +294,10 @@ something connects to it, or stays connected, as an open page with live reload d
 again like any other. Projects in a terminal are never stopped. After an hour without use, the
 dashboard says when a project will stop, and `i` keeps it on.
 
+**To have a project after a restart of the Mac**, mark it with `portmates autostart on shop`. It then
+starts in the background each time you log in. None does unless you say so. If one doesn't start,
+the dashboard shows it as failed, and `portmates output shop` says why.
+
 ## When something doesn't work
 
 - **"Port 3000 is in use"**: another program was started without Portmates. Projects still
@@ -308,6 +313,8 @@ dashboard says when a project will stop, and `i` keeps it on.
 - **A project stopped by itself**: nobody had used it for a while. The last line of
   `portmates output` says so. Start it again. In the dashboard, `i` keeps it on from
   then on. See also `portmates idle`.
+- **A project didn't start when you logged in**: `portmates doctor` checks the login item, and
+  says how to put it right. `portmates autostart run` does now what a login does.
 - **Portmates itself was killed**, by `kill -9` for example: what the project had left running
   is ended within seconds, or at its next start. `portmates output` says so.
 - **A project window still uses old ports**: quit that browser with Cmd+Q and open it again.
@@ -331,7 +338,8 @@ dashboard says when a project will stop, and `i` keeps it on.
   during development, doesn't reach itself there.
 - Each folder runs once. For a second copy of a project, use a git worktree.
 - A project in the background can't ask you questions. Start it with `portmates run` then.
-- Nothing starts by itself after a restart of the Mac. `portmates resume` starts what ran.
+- After a restart of the Mac, only projects marked with `portmates autostart on` start, once you log
+  in. `portmates resume` starts the others that ran.
 - It is young: until version 1.0, commands and files may still change. The
   [changelog](CHANGELOG.md) says what did.
 
@@ -353,8 +361,15 @@ your ordinary browser, which talks to its maker as it always does.
 | `registry.json` | Each project's name, folder, ports, and the command it was started with, exactly as you typed it   |
 | `profiles/`     | The browser profile of each project window, with its cookies and sign-ins                          |
 | `output/`       | Everything that projects in the background print, about 2 MB of each at most, until the next start |
+| `login.log`     | What Portmates said when it started your projects at the last login                                |
 | `proxy.log`     | When the proxy and projects started and stopped, and errors. Nothing of what was in a request      |
 | `hook/`         | The small file that your projects load, see below                                                  |
+
+If you marked a project with `portmates autostart on`, there is also `portmates-login`, the script
+that macOS runs when you log in, and one file outside that folder that tells macOS to:
+`~/Library/LaunchAgents/com.portmates.login.plist`. The script runs once and ends. It opens your own
+shell to find your programs, and has none of your variables in it. Both files go when no project
+is marked any more.
 
 Two more files there, `registry.json.lock` and `proxy.lock`, keep processes out of each
 other's way.
@@ -393,10 +408,12 @@ projects through a name of its own. Any program on this Mac can reach them, as w
    npm uninstall -g portmates
    ```
 
-4. Remove what it stored. This also deletes the sign-ins in your project windows:
+4. Remove what it stored. This also deletes the sign-ins in your project windows. The second file
+   is only there if you used `portmates autostart`:
 
    ```sh
    rm -rf ~/.portmates
+   rm -f ~/Library/LaunchAgents/com.portmates.login.plist
    ```
 
 5. If you installed the skill, remove it from both places:

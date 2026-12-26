@@ -85,6 +85,7 @@ async function forScripts(context: Context) {
       // It answers on these instead of its own ports, so its portmates.json may be wrong.
       elsewhere: isUp(state) ? (checkout.run?.elsewhere ?? []) : null,
       keepOn: checkout.keepOn === true,
+      autostart: checkout.autostart === true,
       // About the last run, so null for one that runs.
       idleStopped: isUp(state) ? null : wasIdle(checkout),
       // About the next one, so null for one that runs.

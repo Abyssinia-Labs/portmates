@@ -12,6 +12,7 @@ change it there instead of working around it, and look at every part that uses i
 | Project window        | `src/window.ts` (and `src/window/` if needed)                                                         | `test/window/`                |
 | Proxy                 | `src/proxy/`                                                                                          | `test/proxy/`                 |
 | Idle servers          | `src/idle.ts`, `src/idle/`                                                                            | `test/idle/`                  |
+| Starting at login     | `src/login-item.ts`, `src/commands/autostart.ts`                                                      | `test/login/`, `test/cli/`    |
 | Release               | `README.md`, `CHANGELOG.md`, `package.json`, `.github/`                                               | `test/release/`               |
 | Agent skill           | `skill/`, `src/commands/skill.ts`                                                                     | `test/skill/`                 |
 | Updating              | `src/commands/update.ts`, `src/commands/package-managers.ts`                                          | `test/update/`                |
@@ -416,6 +417,49 @@ Each part is tested against small fakes of the others, kept in its own test fold
   that fails doesn't keep the others from starting. The exit code is then 1.
 - Starting a project in any way takes it off the list.
 
+## Starting at login
+
+- `portmates autostart on [name]` sets `autostart` on the checkout, and `off` removes it. `on`
+  refuses a project whose start would be a guess, or whose folder is gone. It then also says
+  what `doctor` would say about the login item.
+- **The login item** (`src/login-item.ts`) is one LaunchAgent,
+  `~/Library/LaunchAgents/com.portmates.login.plist`, there only while a project is marked.
+  `off` and `forget` remove it with the last one. It has `RunAtLoad` and no `KeepAlive`, so it runs
+  once per login. Portmates only writes and deletes the file, and never loads it: macOS does
+  that at the next login. `ProcessType` is Interactive, since macOS would otherwise slow down
+  the projects too.
+- It runs the script `portmates-login` in Portmates' folder. System Settings shows that name.
+- **Environment:** a login has no variables of a terminal, such as the PATH with bun. So the script
+  starts the person's shell as a terminal does (`-l -i`, from `SHELL` or else the user's record)
+  and goes on inside it. What that shell prints is dropped. When it ends early, or takes longer
+  than 30 seconds, the script goes on without it, and says so in the log.
+- **Finding Portmates:** first `portmates` on that shell's PATH, which is the one that a terminal
+  would use, so updates and other versions of Node don't matter. If there is none, or it doesn't
+  run with its Node or is too old for this, then the Node and Portmates that made the login item:
+  their places are in the script, and nothing else from the environment. That Node's folder
+  then goes at the end of PATH. If those are gone too, the log says so and nothing starts.
+- It ends with `portmates autostart run`, which starts all marked projects that don't run, side by
+  side, each as `portmates start <name>` would without `--wait`, and the proxy.
+  - **Already running**, or started by somebody at that moment: left alone, and no error.
+  - **One that can't be started**, without packages in a worktree for example: recorded as a run in
+    the background that failed, with the reason as its output. So the dashboard, `list --json` and
+    `output` show it like others. One whose folder is gone only gets the output, since the
+    dashboard shows that already. It isn't unmarked: the disk may be connected next time.
+  - One that begins and then fails is an ordinary failed run.
+- **With `resume`:** a marked project that starts at login is taken off its list, like any that is
+  started. The others stay there for the command. The dashboard offers them only while nothing
+  runs, so not while a project from login does.
+- **Idle:** these projects are stopped like others when nobody uses them. `on` says so.
+- **`login.log`** in Portmates' folder has what the last login start said (0600, replaced each
+  time). It ends with "Finished." when Portmates did its part.
+- **`doctor`** looks at this only while a project is marked: whether the item is there, and is
+  what this version would write; whether it is turned off (`launchctl print-disabled`); whether it
+  ran since the Mac was restarted; and whether the last run finished. When all that is in order,
+  it runs the script with `check`, in a session of its own and with an environment as at login. That
+  goes the whole way through the shell to Portmates, and starts nothing.
+- With another `PORTMATES_HOME`, an item that is there for a different one is never replaced or
+  removed.
+
 ## For scripts and agents
 
 - `start --wait` resolves when every port answers (`ready`), and prints one line
@@ -435,8 +479,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   registered name, or null), `apps` (`app`, `port`, `url`, `privatePort`, and
   `plainLocalhost`: whether `portmates use` chose it for that port),
   `background`, `extras`, `start` (`command` as typed, `guessed`), `elsewhere` (the
-  ports it answers on instead of its own), `keepOn` (never stopped for being unused)
-  and `idleStopped` (its last run was). Values that don't apply are null, never left out. Fields may be added, not changed.
+  ports it answers on instead of its own), `keepOn` (never stopped for being unused),
+  `autostart` (starts at login) and `idleStopped` (its last run was stopped for being unused). Values that don't apply are null, never left out. Fields may be added, not changed.
 - `portmates skill` prints `skill/SKILL.md`. `portmates skill install` writes it to
   where Claude Code and Codex look for a person's skills. It says where, asks
   first unless `--yes`, and replaces only a file that Portmates wrote.

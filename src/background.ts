@@ -10,7 +10,7 @@ import {
   renameSync,
   writeSync,
 } from "node:fs";
-import { chmod, mkdir, open, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -136,6 +136,15 @@ export async function addToOutput(name: string, message: string): Promise<void> 
   // Not created: a project in a terminal has no output here.
   const file = await open(outputFile(name), constants.O_WRONLY | constants.O_APPEND);
   await file.write(`${NEW_LINE}portmates: ${message}\n`).finally(() => file.close());
+}
+
+/** Puts a line of Portmates' own in place of a project's output, for a start that never began. */
+export async function replaceOutput(name: string, message: string): Promise<void> {
+  const file = outputFile(name);
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const ownFile = `${file}.${randomUUID()}`;
+  await writeFile(ownFile, `portmates: ${message}\n`, { mode: 0o600 });
+  await rename(ownFile, file);
 }
 
 /** Deletes a project's output. None is fine. */

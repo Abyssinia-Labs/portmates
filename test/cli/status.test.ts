@@ -63,6 +63,7 @@ function sources(checkouts: Checkout[], overrides: Partial<StatusSources> = {}):
       setPort: never("setPort"),
       noteRun: never("noteRun"),
       setKeepOn: never("setKeepOn"),
+      setAutostart: never("setAutostart"),
       setIdleHours: never("setIdleHours"),
       setDefault: never("setDefault"),
       remove: never("remove"),

@@ -1,5 +1,7 @@
 import { type ParseArgsConfig, parseArgs } from "node:util";
+import { ITEM_NAME } from "../login-item.ts";
 import { IDLE_HOURS, PortmatesError } from "../types.ts";
+import { autostart } from "./autostart.ts";
 import { type Context, errorText, printable, UsageError } from "./context.ts";
 import { dashboard } from "./dashboard.ts";
 import { doctor } from "./doctor.ts";
@@ -30,6 +32,7 @@ Usage: portmates [command]
   stop --all        Stop every project
   resume            Start again what ran before everything was stopped
   idle [hours]      Show or choose when projects that nobody uses are stopped
+  autostart         Show or choose which projects start when you log in
   open [name]       Open a project's own browser window
   list              Show the projects and their addresses
   use <name>        Send plain localhost to a project
@@ -183,6 +186,26 @@ A change also counts for projects that run already, within a few minutes.`,
     maxNames: 2,
     start: (context, [what, name]) => idle(context, what, name),
   },
+  autostart: {
+    help: `Usage: portmates autostart
+       portmates autostart on [name]
+       portmates autostart off [name]
+       portmates autostart run
+
+Chooses projects that start when you log in to this Mac, such as after a restart.
+None does unless you say so. on marks one, and off undoes it. Without a name, those
+are about the project of the current folder. Alone, it shows which are marked.
+
+They start in the background as \`portmates start <name>\` starts them, so each needs to
+have run here before, or to have its command chosen in \`portmates setup\`. One that
+doesn't start is shown as failed, and \`portmates output <name>\` says why.
+
+While at least one is marked, macOS has one login item for all, called ${ITEM_NAME}. It
+runs once when you log in, starts them, and ends. run does the same now: it starts the
+marked projects that don't run. \`portmates doctor\` checks the login item.`,
+    maxNames: 2,
+    start: (context, [what, name]) => autostart(context, what, name),
+  },
   open: {
     help: `Usage: portmates open [name]
 
@@ -226,8 +249,8 @@ has now. Other ports stay as they are, so each port can have its own project.
     help: `Usage: portmates doctor
 
 Looks for a missing browser, ports held by other programs, servers that don't
-listen on their private port, and projects whose folder is gone. It only
-reports. The exit code is 1 when it finds a problem. A proxy that still runs from
+listen on their private port, projects whose folder is gone, and a login item that
+doesn't work. It only reports. The exit code is 1 when it finds a problem. A proxy that still runs from
 another build of Portmates is only mentioned.`,
     maxNames: 0,
     start: (context) => doctor(context),

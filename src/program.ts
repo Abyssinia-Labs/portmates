@@ -1,11 +1,12 @@
 /** The program itself. `cli.ts` starts it, after checking which Node this is. */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { readOutput, removeOutput, startInBackground } from "./background.ts";
+import { readOutput, removeOutput, replaceOutput, startInBackground } from "./background.ts";
 import { main } from "./commands/index.ts";
 import { confirm, currentFolder, parents } from "./commands/system.ts";
 import { runDashboard } from "./dashboard.ts";
 import { findListeners } from "./listeners.ts";
+import { openLoginItem } from "./login-item.ts";
 import { ensureProxy, isOurProxy, otherProxy } from "./proxy/index.ts";
 import { readStatus as readProxyStatus } from "./proxy/lock.ts";
 import { isRunning, openRegistry } from "./registry.ts";
@@ -42,6 +43,7 @@ process.exitCode = await main(process.argv.slice(2), {
   startInBackground,
   readOutput,
   removeOutput,
+  replaceOutput,
   stopProject,
   stopProgram,
   findProgram,
@@ -56,6 +58,7 @@ process.exitCode = await main(process.argv.slice(2), {
   isTaken,
   findListeners,
   findBrowser,
+  loginItem: openLoginItem(),
   parents,
   confirm: stdin.isTTY && stdout.isTTY ? confirm : null,
   terminal: stdin.isTTY && stdout.isTTY ? { input: stdin, output: stdout } : null,

@@ -729,6 +729,7 @@ test("a last run that makes no sense is left out, and everything else stays", as
   for (const [key, values] of Object.entries({
     mainDir: ["here", 1, null],
     keepOn: [false, "yes", 1, null],
+    autostart: [false, "yes", 1, null],
     setup: [null, {}, { extras: [{}] }, { start: { command: ["x"] }, extras: [] }],
   })) {
     for (const value of values) {

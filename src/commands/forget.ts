@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { isMissing } from "../config.ts";
 import { type Checkout, PortmatesError } from "../types.ts";
+import { dropUnusedItem } from "./autostart.ts";
 import { type Context, errorText, findByName, printable, UsageError } from "./context.ts";
 
 export async function forget(
@@ -89,11 +90,13 @@ async function isConfirmed(context: Context, what: string, explanation: string):
 /** Forgets a project after the question was answered. Prints nothing. */
 export async function forgetNow(context: Context, name: string): Promise<void> {
   // It may have been started while the question was open. Its profile must survive then.
-  if (context.isRunning(findByName(await context.registry.read(), name))) {
+  const checkout = findByName(await context.registry.read(), name);
+  if (context.isRunning(checkout)) {
     throw new PortmatesError(`${name} was started just now, so it was not forgotten.`);
   }
   // The profile goes first: when its window is still open this throws, and the record stays too.
   await context.removeProfile(name);
   await context.removeOutput(name);
   await context.registry.remove(name);
+  if (checkout.autostart) await dropUnusedItem(context);
 }

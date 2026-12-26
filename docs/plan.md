@@ -59,6 +59,22 @@ Portmates separates addresses, not data. [backends.md](backends.md) shows how a 
 each worktree a backend of its own. Portmates knows nothing about particular backends, so that
 any of them works.
 
+## Starting at login
+
+After a restart of the Mac nothing runs, and `portmates resume` needs somebody to type it. Coding
+agents then can't reach a project that they rely on. So a person can choose projects that start
+when they log in, within these limits:
+
+- **Off by default.** Nothing is installed until somebody marks a project.
+- **Chosen per project.** What ran before isn't started by itself: that stays with `resume`.
+- **One login item, only while a project is marked.** It goes with the last of them.
+- **It runs once and ends.** Nothing keeps it alive, and nothing starts a project again that
+  ended or was stopped.
+- **Nothing is guessed.** At login nobody can be asked, so only a project whose command is known
+  can be marked.
+- **Nothing from the environment is kept.** The login item starts the person's own shell to find
+  their programs, as a terminal does.
+
 ## Known limits
 
 - A project started in the background has no terminal: it can't ask questions, and it gets the
@@ -92,8 +108,8 @@ any of them works.
   places: to find who holds a port, to see whether a project is used, to lock its files and to
   open the browser.
 - **A graphical app.** The dashboard is in the terminal, where dev servers are started anyway.
-- **Starting by itself after a restart of the Mac.** `portmates resume`, or one key in the
-  dashboard, starts what ran. Nothing is installed that runs all the time.
+- **Anything that runs all the time.** What starts projects at login runs once and ends. The
+  proxy ends by itself when nothing runs.
 - **Installing packages.** Portmates says which command installs what is missing. Running a
   project's install scripts is somebody's decision.
 - **Looking for new versions by itself.** `portmates update` does it when somebody asks.

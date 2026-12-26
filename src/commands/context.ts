@@ -1,6 +1,7 @@
 import type { ReadStream, WriteStream } from "node:tty";
 import { stripVTControlCharacters } from "node:util";
 import type { DashboardOptions } from "../dashboard.ts";
+import type { LoginItem } from "../login-item.ts";
 import type { OtherProxy } from "../proxy/index.ts";
 import type { Status as ProxyStatus } from "../proxy/lock.ts";
 import type { RunOptions } from "../runner.ts";
@@ -28,6 +29,8 @@ export interface Context {
   /** "" when there is none. */
   readOutput(name: string): Promise<string>;
   removeOutput(name: string): Promise<void>;
+  /** Leaves only this message as what the project printed last. */
+  replaceOutput(name: string, message: string): Promise<void>;
   /** "all": together with every other project, so that `portmates resume` starts it again. */
   stopProject(checkout: Checkout, how?: "one" | "all"): Promise<void>;
   stopProgram(program: Program, port: number): Promise<void>;
@@ -48,6 +51,7 @@ export interface Context {
   findListeners(ports: number[]): Promise<Listener[]>;
   /** The browser for a project's window, or for a new one. Throws, saying what to do, without one. */
   findBrowser(project?: string): Promise<Browser>;
+  loginItem: LoginItem;
   /** Every process on this machine: pid to parent pid. */
   parents(): Promise<Map<number, number>>;
   /** Asks a yes/no question, or null when nobody is there to answer. */

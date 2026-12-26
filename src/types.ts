@@ -101,6 +101,8 @@ export interface Checkout {
   lastRun?: LastRun;
   /** Never stopped for not being used. */
   keepOn?: true;
+  /** Started when the person logs in to the Mac. */
+  autostart?: true;
 }
 
 export type StopReason = "one" | "all" | "idle";
@@ -155,6 +157,7 @@ export interface Registry {
   /** Null: back to how it is without a choice. A running project keeps its ports until its next run. */
   setPort(name: string, port: number | null): Promise<void>;
   setKeepOn(name: string, keepOn: boolean): Promise<void>;
+  setAutostart(name: string, autostart: boolean): Promise<void>;
   /** Null: back to IDLE_HOURS. */
   setIdleHours(hours: number | null): Promise<void>;
   /**

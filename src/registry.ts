@@ -136,6 +136,13 @@ export function openRegistry(): Registry {
         else delete checkout.keepOn;
       }),
 
+    setAutostart: (name, autostart) =>
+      change((state) => {
+        const checkout = find(state, name);
+        if (autostart) checkout.autostart = true;
+        else delete checkout.autostart;
+      }),
+
     setIdleHours: (hours) =>
       change((state) => {
         if (hours === null) {
@@ -538,12 +545,13 @@ const isCheckout = (value: unknown): value is Checkout =>
  * making the whole registry unreadable.
  */
 function dropNonsense(checkout: Checkout): void {
-  const { mainDir, setup, chosenPort, lastRun, run, keepOn } = checkout;
+  const { mainDir, setup, chosenPort, lastRun, run, keepOn, autostart } = checkout;
   if (mainDir !== undefined && !isFolder(mainDir)) delete checkout.mainDir;
   if (setup !== undefined && !isSetup(setup)) delete checkout.setup;
   if (chosenPort !== undefined && !isPublicPort(chosenPort)) delete checkout.chosenPort;
   if (lastRun !== undefined && !isLastRun(lastRun)) delete checkout.lastRun;
   if (keepOn !== undefined && keepOn !== true) delete checkout.keepOn;
+  if (autostart !== undefined && autostart !== true) delete checkout.autostart;
   if (run === null) return;
   if (run.start !== undefined && !isStart(run.start)) delete run.start;
   if (run.background !== undefined && typeof run.background !== "boolean") delete run.background;

@@ -158,6 +158,7 @@ test("list --json has every field for every project", async (t) => {
   });
   await registry.setKeepOn("shop-fix", true);
   await registry.setDefault("shop-fix");
+  await registry.setAutostart("shop-fix", true);
   running.add("shop");
   const { code, out } = await portmates("list", "--json");
   assert.equal(code, 0);
@@ -182,6 +183,7 @@ test("list --json has every field for every project", async (t) => {
         extras: [{ name: "dev:convex", state: "failed" }],
         elsewhere: [5173],
         keepOn: false,
+        autostart: false,
         idleStopped: null,
         start: null,
       },
@@ -197,6 +199,7 @@ test("list --json has every field for every project", async (t) => {
         extras: null,
         elsewhere: null,
         keepOn: true,
+        autostart: true,
         idleStopped: false,
         start: { command: "vite 'it'\\''s'", guessed: true, extras: [] },
       },

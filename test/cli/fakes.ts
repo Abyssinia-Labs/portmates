@@ -37,6 +37,19 @@ export function fake(cwd: string, overrides: Partial<Context> = {}): Fake {
     removeOutput: async (name) => {
       calls.push(`removeOutput ${name}`);
     },
+    replaceOutput: async (name, message) => {
+      calls.push(`replaceOutput ${name}: ${message}`);
+    },
+    loginItem: {
+      install: async () => {
+        calls.push("install login item");
+      },
+      remove: async () => {
+        calls.push("remove login item");
+      },
+      problems: async () => [],
+      check: async () => "yes",
+    },
     stopProject: async ({ name }, how) => {
       calls.push(`stopProject ${name}${how === "all" ? " with all" : ""}`);
     },

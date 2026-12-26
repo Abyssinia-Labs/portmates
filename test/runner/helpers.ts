@@ -41,6 +41,7 @@ export class FakeRegistry implements Registry {
   async setPort(): Promise<void> {}
   async noteRun(): Promise<void> {}
   async setKeepOn(): Promise<void> {}
+  async setAutostart(): Promise<void> {}
   async setIdleHours(): Promise<void> {}
 
   async setDefault(name: string | null): Promise<void> {
