@@ -232,7 +232,7 @@ export const beside = (shop: ProjectStatus): Status =>
     { kind: "proxy" },
     "accounting",
   );
-/** Two run, and nine are stopped. */
+/** Two run. The stopped ones are on eleven lines. */
 export const manyStopped = status(
   [
     accounting,
@@ -245,7 +245,7 @@ export const manyStopped = status(
     ranBefore("bakery-calendar-47b45f", { of: "bakery" }),
     gallery,
     bakery,
-    ...Array.from({ length: 4 }, (_, i) => ranBefore(`older-${i + 1}`)),
+    ...Array.from({ length: 8 }, (_, i) => ranBefore(`older-${i + 1}`)),
   ],
   { kind: "proxy" },
   "accounting",
@@ -601,11 +601,81 @@ export const idleStopped = status(
   "accounting",
 );
 
+// What the ones about stopped worktrees show.
+
+const EARLIER = [3, 6, 6, 7, 8, 9];
+const worktreesOf = (main: string, names: string[], settings: Settings = {}): ProjectStatus[] =>
+  names.map((name, i) =>
+    ranBefore(`${main}-${name}`, {
+      of: main,
+      branch: `claude/${name}`,
+      hasOutput: true,
+      lastRun: { startedAt: NOW - (EARLIER[i] ?? 9) * DAY },
+      ...settings,
+    }),
+  );
+/** Six stopped worktrees of bakery. All but the first are finished. */
+export const bakeryWorktrees = worktreesOf("bakery", [
+  "opening-hours-5fa531",
+  "order-form-82a02d",
+  "delivery-dates-226ecf",
+  "price-list-c27fd5",
+  "photo-sizes-b26d3d",
+  "gift-cards",
+]);
+/** What the dashboard knows when these are finished, and their work is in main. */
+export const finishedIn = (
+  projects: ProjectStatus[],
+  main: string | null = "main",
+): NonNullable<DashboardStatus["finished"]> =>
+  new Map(projects.map(({ checkout }) => [checkout.name, { main }]));
+
+/** Two run. The stopped ones have nineteen worktrees, and stand on eight lines. */
+export const families: DashboardStatus = {
+  ...status([
+    project("tickets", {
+      age: 14 * HOUR + 20 * MINUTE,
+      ports: [["web", 4519, 42021]],
+      background: true,
+      autostart: true,
+      usage: uses(312, 1),
+    }),
+    project("accounting", { age: 5 * HOUR + 12 * MINUTE, usage: uses(1130, 4) }),
+    ...worktreesOf("tickets", ["a", "b", "c", "d", "e", "f", "g", "h"], {
+      ports: [["web", 4519, 42022]],
+    }),
+    ranBefore("travel"),
+    ...worktreesOf("travel", ["maps", "hotels"]),
+    ranBefore("shop"),
+    ranBefore("gallery", { ports: [["web", 3005, 42009]] }),
+    ranBefore("shop-try"),
+    ranBefore("bakery", {
+      hasOutput: true,
+      lastRun: {
+        startedAt: NOW - 2 * DAY - 6 * HOUR,
+        endedAt: NOW - 2 * DAY,
+        idle: true,
+        idleHours: 4,
+      },
+    }),
+    ...bakeryWorktrees,
+    ranBefore("notes"),
+    ...worktreesOf("notes", ["search", "tags"]),
+    ranBefore("weather"),
+  ]),
+  ports: [3000, 4519].map((port) => ({ port, holder: { kind: "proxy" } })),
+  finished: finishedIn(bakeryWorktrees.slice(1)),
+};
+/** The keys that select bakery in it. */
+export const TO_BAKERY = [..."jjjjjjj"];
+
 // Without a terminal
 
 const named: Record<string, Key> = {
   up: { kind: "up" },
   down: { kind: "down" },
+  left: { kind: "left" },
+  right: { kind: "right" },
   enter: { kind: "enter" },
   esc: { kind: "escape" },
   backspace: { kind: "backspace" },
@@ -843,7 +913,7 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
         state: "stopped",
       })),
     ),
-    forgetGone: note("forgetGone", ({ projects }, checkouts: Checkout[]) => ({
+    clear: note("clear", ({ projects }, checkouts: Checkout[], _finished: Checkout[]) => ({
       projects: projects.filter(({ checkout }) => !namesOf(checkouts).includes(checkout.name)),
     })),
     errors: {

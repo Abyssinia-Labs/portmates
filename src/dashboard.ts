@@ -81,8 +81,8 @@ export interface DashboardOptions {
   resume(checkouts: Checkout[]): Promise<void>;
   /** So that they can be resumed together. */
   stopAll(checkouts: Checkout[]): Promise<void>;
-  /** Forgets each whose folder still isn't there. */
-  forgetGone(checkouts: Checkout[]): Promise<void>;
+  /** Forgets each that still is what it was: `finished`, or else its folder is gone. */
+  clear(checkouts: Checkout[], finished: Checkout[]): Promise<void>;
   /** Where the reason goes when an action fails after quitting. process.stderr by default. */
   errors?: { write(text: string): unknown };
   /**
@@ -295,8 +295,8 @@ function run(
         return options.resume(action.checkouts);
       case "stopAll":
         return options.stopAll(action.checkouts);
-      case "forgetGone":
-        return options.forgetGone(action.checkouts);
+      case "clear":
+        return options.clear(action.checkouts, action.finished);
       case "quit":
         return Promise.resolve();
     }

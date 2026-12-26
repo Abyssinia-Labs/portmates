@@ -1,6 +1,8 @@
 import { address, joined, localhosts } from "../commands/context.ts";
 import { either } from "../elsewhere.ts";
+import type { Finished } from "../finished.ts";
 import { wasIdle } from "../registry.ts";
+import { lastUsed } from "../status.ts";
 import type {
   Checkout,
   LastRun,
@@ -25,7 +27,12 @@ import {
 import {
   type AutostartAction,
   allOf,
+  type ClearAction,
   choices,
+  counted,
+  type Family,
+  type FamilyRow,
+  finishedOf,
   type Group,
   groups,
   hiddenGone,
@@ -37,6 +44,7 @@ import {
   moreStopped,
   type PortAction,
   type ProgramRow,
+  type ProjectRow,
   plainName,
   portWords,
   type Question,
@@ -45,6 +53,8 @@ import {
   type State,
   searchTerm,
   selectedRow,
+  shortName,
+  whatIsCleared,
 } from "./state.ts";
 import {
   ago,
@@ -95,6 +105,8 @@ const WIDE_COLUMNS = 80;
 const CPU_COLUMNS = 90;
 /** A name leaves at least this much free for "at login" to stand behind it. */
 const NOTE_ROOM = 10;
+/** A name is cut to no less than this, to say how many worktrees it has. */
+const NAME_ROOM = 8;
 const DETAIL_LINES = 5;
 /** Fewer lines of the list than this aren't worth keeping something else for. */
 const LIST_LINES = 5;
@@ -156,7 +168,7 @@ function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
   const problem: Message | null =
     state.message ?? (state.problem ? { text: state.problem, error: true } : null);
   const message = problem ? messageLines(problem, screen) : null;
-  const question = state.question ? questionLines(state.question, screen) : null;
+  const question = state.question ? questionLines(state.question, state, screen) : null;
   const row = selectedRow(state);
   // What ran before takes some lines of the list, and stopped projects have less to say.
   // It doesn't scroll with the list, because r starts all that it names.
@@ -718,7 +730,7 @@ function headerLine(title: string, at: Columns | null): Line {
 function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   const selected = row.id === state.selected;
   const { symbol, word, color, startedAt } = describe(row, state);
-  const stopped = word.startsWith("Stopped");
+  const stopped = word.startsWith("Stopped") || word === "Finished";
   const main: Style = stopped && !selected ? { faint: true } : {};
   const colored: Style = color ? { color } : { faint: true };
 
@@ -726,16 +738,25 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
     selected ? bold("› ") : span("  "),
     span(`${symbol} `, selected && color ? { ...colored, bold: true } : colored),
   ];
-  const name = row.kind === "program" ? row.name : row.project.checkout.name;
-  const term = state.search === null ? "" : searchTerm(state.search);
-  const below = row.kind === "project" ? row.below : undefined;
-  if (below !== undefined) spans.push(span("  "));
-  const room = at.port - 2 - lineWidth(spans);
-  spans.push(...nameSpans(clean(below ?? name), term, room, { ...main, bold: selected }));
+  const free = () => at.port - 2 - lineWidth(spans);
+  const style = { ...main, bold: selected };
+  if (row.kind === "family") spans.push(...familySpans(row.family, state, free(), style));
+  else {
+    const name = row.kind === "program" ? row.name : row.project.checkout.name;
+    const term = state.search === null ? "" : searchTerm(state.search);
+    const below = row.kind === "project" ? row.below : undefined;
+    if (below !== undefined) spans.push(span("  "));
+    const notes = row.kind === "project" ? foldedNotes(row, state) : [];
+    const least = width(notes.at(-1) ?? "");
+    const room = free() - least < NAME_ROOM ? free() : free() - least;
+    spans.push(...nameSpans(clean(below ?? name), term, room, style));
+    const starts = row.kind === "project" && row.project.checkout.autostart;
+    if (starts && free() >= NOTE_ROOM + least) spans.push(faint("  at login"));
+    const note = notes.find((each) => width(each) <= free());
+    if (note !== undefined) spans.push(faint(note));
+  }
   const until = (column: number) =>
     spans.push(span(" ".repeat(Math.max(0, column - lineWidth(spans)))));
-  const starts = row.kind === "project" && row.project.checkout.autostart;
-  if (starts && at.port - 2 - lineWidth(spans) >= NOTE_ROOM) spans.push(faint("  at login"));
   until(at.port);
   spans.push(span(portColumn(row, at.status - at.port - 1), main));
   until(at.status);
@@ -759,6 +780,29 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   return { spans, selected };
 }
 
+/** How many worktrees are folded into a project's line: all that can be said, or less. */
+function foldedNotes({ family, below }: ProjectRow, state: State): string[] {
+  if (!family || family.isOpen || below !== undefined) return [];
+  const all = `  ${counted(family.worktrees.length, "worktree")}`;
+  const { length } = finishedIn(family, state);
+  return length > 0 ? [`${all}, ${length} finished`, all] : [all];
+}
+
+/** "8 worktrees of shop  3 finished" */
+function familySpans(family: Family, state: State, room: number, style: Style): Span[] {
+  const all = counted(family.worktrees.length, "worktree");
+  const left = room - width(all) - 4;
+  // The number says more than a piece of the name.
+  const name = left < NAME_ROOM ? "" : ` of ${cut(clean(family.name), left)}`;
+  const { length } = finishedIn(family, state);
+  const note = length > 0 ? `  ${length} finished` : "";
+  const text = all + name;
+  return [span(text, style), ...(width(text + note) <= room ? [faint(note)] : [])];
+}
+
+const finishedIn = ({ worktrees }: Family, state: State) =>
+  worktrees.flatMap((project) => finishedOf(state, project) ?? []);
+
 /** What a project uses, while that isn't measured. */
 const UNKNOWN = "…";
 
@@ -767,6 +811,7 @@ const share = ({ cpu }: Usage): string => (cpu === null ? UNKNOWN : `${Math.roun
 
 function describe(row: Row, state: State) {
   const yellow = "yellow" as const;
+  if (row.kind === "family") return { symbol: "○", word: "Stopped", color: null, startedAt: null };
   const startedAt =
     row.kind === "program" ? row.program.startedAt : (row.project.checkout.run?.startedAt ?? null);
   if (isStopping(state, row)) {
@@ -780,6 +825,9 @@ function describe(row: Row, state: State) {
   }
   if (!isRunning(row.project) && row.project.gone) {
     return { symbol: "✕", word: "Folder gone", color: yellow, startedAt: null };
+  }
+  if (finishedOf(state, row.project)) {
+    return { symbol: "✓", word: "Finished", color: null, startedAt: null };
   }
   const { wrongPort } = row.project;
   if (wrongPort) {
@@ -829,12 +877,18 @@ function nameSpans(name: string, term: string, room: number, style: Style): Span
 
 /** "3000 3001", or "3000 +2" when they don't all fit. "13001+2" in a narrow window. */
 function portColumn(row: Row, room: number): string {
-  const ports =
-    row.kind === "program" ? row.ports : row.project.checkout.ports.map((each) => each.publicPort);
+  const ports = portsIn(row);
   const all = ports.join(" ");
   if (all.length <= room) return all;
   const short = `${ports[0]} +${ports.length - 1}`;
   return short.length <= room ? short : start(short.replace(" ", ""), room);
+}
+
+function portsIn(row: Row): number[] {
+  if (row.kind === "program") return row.ports;
+  const projects = row.kind === "family" ? row.family.worktrees : [row.project];
+  const ports = projects.flatMap(({ checkout }) => checkout.ports.map((each) => each.publicPort));
+  return [...new Set(ports)];
 }
 
 /**
@@ -912,6 +966,8 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
     ];
   }
 
+  if (row.kind === "family") return familyLines(row, state, screen, detail);
+
   const { checkout, gone } = row.project;
   const title = line(bold(`  ${cut(clean(checkout.name), screen.columns - 2)}`));
   const shown = extra.branch ? row.project.branch : undefined;
@@ -926,6 +982,10 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
     return [
       title,
       ...startLines(row.project, state, screen, detail, places),
+      ...(row.family && row.below === undefined
+        ? [worktreesLine(row.family, state, detail, room)]
+        : worktreeLines(checkout, detail)),
+      ...finishedLines(row.project, state, detail, room),
       ...loginLines(checkout, state, detail, room),
     ];
   }
@@ -960,6 +1020,62 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
     ...loginLines(checkout, state, detail, room),
     ...idleLines(row.project, state, screen, detail),
   ];
+}
+
+/** About stopped worktrees whose project has no line with them. */
+function familyLines({ family }: FamilyRow, state: State, screen: Screen, detail: Detail): Line[] {
+  const room = screen.columns - 2 - LABEL_WIDTH;
+  const { dir, name, worktrees } = family;
+  const names = worktrees.map(({ checkout }) => clean(shortName(checkout.name, name)));
+  const title = `${counted(worktrees.length, "worktree")} of ${clean(name)}`;
+  const last = Math.max(...worktrees.map(({ checkout }) => lastUsed(checkout)));
+  return [
+    line(bold(`  ${cut(title, screen.columns - 2)}`)),
+    detail(names.length === 1 ? "Name" : "Names", someOf(names, room)),
+    detail("Project", shortPath(tilde(dir, screen.homeDir), room)),
+    ...(last > 0 ? [detail("Last run", capital(ago(last, screen.now)))] : []),
+    worktreesLine(family, state, detail, room),
+  ];
+}
+
+/** "6 stopped. 5 are finished: their work is in main. They start with dev:local" */
+function worktreesLine(family: Family, state: State, detail: Detail, room: number): Line {
+  const finished = finishedIn(family, state);
+  const main = state.status?.projects.find(({ checkout }) => checkout.dir === family.dir)?.checkout;
+  const start = main ? worktreesStart(main) : null;
+  const they = family.worktrees.length === 1 ? "It starts" : "They start";
+  const parts = (withWhy: boolean) => {
+    const { length } = finished;
+    const why = withWhy ? whereWorkIs(finished) : null;
+    return [
+      `${family.worktrees.length} stopped`,
+      ...(length > 0
+        ? [`${length} ${length === 1 ? "is" : "are"} finished${why === null ? "" : `: ${why}`}`]
+        : []),
+      ...(start === null ? [] : [start.replace("start", they)]),
+    ].join(". ");
+  };
+  const all = parts(true);
+  return detail("Worktrees", width(all) <= room ? all : parts(false));
+}
+
+/** "their work is in main". Null when that isn't the same for all of them. */
+function whereWorkIs(finished: Finished[]): string | null {
+  const [main, ...others] = new Set(finished.map((each) => each.main));
+  if (main === undefined || others.length > 0) return null;
+  const whose = finished.length === 1 ? "its" : "their";
+  return main === null
+    ? `${whose} work was pushed and ${whose} remote ${finished.length === 1 ? "branch is" : "branches are"} gone`
+    : `${whose} work is in ${clean(main)}`;
+}
+
+/** Why it counts as finished. */
+function finishedLines(project: ProjectStatus, state: State, detail: Detail, room: number): Line[] {
+  const finished = finishedOf(state, project);
+  const why = finished && whereWorkIs([finished]);
+  if (!why) return [];
+  const all = `${capital(why)}, and nothing in it is unsaved`;
+  return [detail("Finished", width(all) <= room ? all : capital(why))];
 }
 
 /** Which app it is, and that plain localhost leads there too, as far as there is room. */
@@ -1195,7 +1311,6 @@ function startLines(
     const where = room >= 52 ? ", in that folder" : "";
     lines.push(...places, detail("Start it", `${BY_HAND}${where}`));
   }
-  lines.push(...worktreeLines(checkout, detail));
   if (lastRun) {
     let ran = capital(ago(lastRun.endedAt ?? lastRun.startedAt, screen.now));
     if (project.state === "failed") ran = failedText(lastRun);
@@ -1229,7 +1344,7 @@ function windowText(checkout: Checkout, room: number): string {
 }
 
 /** Null when the line with the keys is the whole question. */
-function questionLines(question: Question, screen: Screen): Line[] | null {
+function questionLines(question: Question, state: State, screen: Screen): Line[] | null {
   const room = screen.columns - 2;
   const text = (words: string, style: Style = {}) =>
     wrap(words, room).map((each) => line(span(`  ${each}`, style)));
@@ -1239,22 +1354,7 @@ function questionLines(question: Question, screen: Screen): Line[] | null {
   if (question.kind === "move") return moveQuestion(question, screen, text);
   if (question.kind === "setAutostart") return loginQuestion(question, text);
   if (question.kind === "setPort") return portQuestion(question, text);
-  if (question.kind === "forgetGone") {
-    const names = question.checkouts.map(({ name }) => clean(name));
-    const listed =
-      names.length > NAMED
-        ? `${names.slice(0, NAMED).join(", ")} and ${names.length - NAMED} more`
-        : joined(names);
-    return [
-      ...text(`Forget ${names.length} projects whose folders are gone?`, red),
-      ...text(listed),
-      ...text("Their sign-ins and kept output are deleted."),
-      BLANK,
-      ...text("If a folder is on a disk that isn’t plugged in, keep them for now.", {
-        faint: true,
-      }),
-    ];
-  }
+  if (question.kind === "clear") return clearQuestion(question, state, screen, text, red);
   if (question.kind === "forget") {
     const { name, dir } = question.checkout;
     const deleted = "Its browser profile is deleted, with every sign-in in its project window.";
@@ -1275,6 +1375,97 @@ function questionLines(question: Question, screen: Screen): Line[] | null {
     ];
   }
   return null;
+}
+
+const IF_UNPLUGGED = "If a folder is on a disk that isn’t plugged in, keep them for now.";
+
+function clearQuestion(
+  question: ClearAction,
+  state: State,
+  screen: Screen,
+  text: (words: string, style?: Style) => Line[],
+  red: Style,
+): Line[] {
+  const { checkouts, finished } = question;
+  const gone = checkouts
+    .filter((checkout) => !finished.includes(checkout))
+    .map(({ name }) => clean(name));
+  const title = text(`Forget ${whatIsCleared(question)}?`, red);
+  const goneNames =
+    gone.length > NAMED
+      ? `${gone.slice(0, NAMED).join(", ")} and ${gone.length - NAMED} more`
+      : joined(gone);
+  if (finished.length === 0) {
+    return [
+      ...title,
+      ...text(goneNames),
+      ...text("Their sign-ins and kept output are deleted."),
+      BLANK,
+      ...text(IF_UNPLUGGED, { faint: true }),
+    ];
+  }
+
+  const one = finished.length === 1;
+  const found = finished.flatMap(({ name }) => state.status?.finished?.get(name) ?? []);
+  const why = whereWorkIs(found) ?? "their work is in main or was pushed";
+  const reason = one
+    ? `${why}, nothing in it is unsaved, and it wasn’t started for 2 days.`
+    : `${why}, nothing in them is unsaved, and none was started for 2 days.`;
+  const names = finishedNames(finished, state, screen);
+  if (gone.length === 0) {
+    return [
+      ...title,
+      ...names.flatMap((each) => text(each)),
+      ...text(
+        `Portmates deletes ${one ? "its" : "their"} sign-ins and kept output. ` +
+          `${one ? "Its folder and branch" : "Their folders and branches"} stay.`,
+      ),
+      BLANK,
+      ...text(capital(reason), { faint: true }),
+    ];
+  }
+  return [
+    ...title,
+    ...names.flatMap((each) => text(`Finished, of ${each}`)),
+    ...text(`Folder gone: ${goneNames}`),
+    ...text(
+      "Portmates deletes their sign-ins and kept output. It never touches a folder or a branch.",
+    ),
+    BLANK,
+    ...text(`The finished ${one ? "one" : "ones"}: ${reason}`, { faint: true }),
+    ...text(IF_UNPLUGGED, { faint: true }),
+  ];
+}
+
+/** "shop: fix-login and party-supplies" for each project, with as many names as there is room for. */
+function finishedNames(finished: Checkout[], state: State, screen: Screen): string[] {
+  const byProject = new Map<string, string[]>();
+  for (const checkout of finished) {
+    const main = mainName(checkout, state.status);
+    byProject.set(main, [...(byProject.get(main) ?? []), clean(shortName(checkout.name, main))]);
+  }
+  const first = (count: number): string[] => {
+    let left = count;
+    const lines: string[] = [];
+    for (const [main, names] of byProject) {
+      const shown = names.slice(0, left);
+      left -= shown.length;
+      if (shown.length === 0) break;
+      const more = finished.length - count;
+      const isLast = left === 0 && more > 0;
+      const words = isLast ? `${shown.join(", ")} and ${more} more` : joined(shown);
+      lines.push(`${clean(main)}: ${words}`);
+    }
+    return lines;
+  };
+  const limit = Math.max(1, Math.floor(screen.rows / 4) - 1);
+  // The longest way in which one of these lines begins.
+  const room = screen.columns - 2 - "Finished, of ".length;
+  for (let count = finished.length; count > 1; count -= 1) {
+    const lines = first(count);
+    if (lines.flatMap((each) => wrap(each, room)).length <= limit) return lines;
+  }
+  return first(1);
 }
 
 /** Only for the first one: it adds Portmates to what macOS starts. */
@@ -1388,8 +1579,9 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     const words = `Start ${clean(checkout.name)} with ${command}?`;
     return asked(words, { bold: true }, [key("y", "start it"), key("esc", "cancel")], screen);
   }
-  if (question?.kind === "forgetGone") {
-    return flow([key("y", "forget them"), key("esc", "keep them")], columns);
+  if (question?.kind === "clear") {
+    const which = question.checkouts.length === 1 ? "it" : "them";
+    return flow([key("y", `forget ${which}`), key("esc", `keep ${which}`)], columns);
   }
   if (question?.kind === "setAutostart") {
     return flow([key("y", "start it at login"), key("esc", "not now")], columns);
@@ -1428,12 +1620,17 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     keys.push(key("esc", "clear search"));
     return flow(keys, columns);
   }
-  const { setDefault, resume, autostart, forgetGone } = found;
+  const { setDefault, resume, autostart, clear } = found;
   if (resume) {
     const { length } = resume.checkouts;
     keys.push(key("r", length === 1 ? "start that one" : `start those ${length}`));
   }
   if (enter) keys.push(key("enter", enter));
+  if (found.unfold) keys.push(key("→", `show ${whichWorktrees(row, found.unfold)}`));
+  if (found.fold) {
+    const which = found.fold.isOpen ? whichWorktrees(row, found.fold) : "this worktree";
+    keys.push(key("←", `hide ${which}`));
+  }
   if (found.keepOn && row?.kind === "project" && !isRunning(row.project)) {
     keys.push(key("i", found.keepOn.keepOn ? "keep it on from now on" : KEEPS_OFF));
   }
@@ -1457,10 +1654,7 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     keys.push(key("i", found.keepOn.keepOn ? "keep it on" : KEEPS_OFF));
   } else before = 0;
   if (found.toggleStopped) keys.push(key("s", state.showAll ? "show fewer" : "show all"));
-  if (forgetGone) {
-    const which = forgetGone.kind === "forgetGone" ? allOf(forgetGone.checkouts) : "1";
-    keys.push(key("c", `forget ${which} gone`));
-  }
+  if (clear) keys.push(key("c", clearWords(clear)));
   if (found.stopAll) keys.push(key("X", "stop all"));
   keys.push(key("q", "quit"));
   const lines = flow(keys, columns);
@@ -1471,6 +1665,23 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
 }
 
 const KEEPS_OFF = "let it stop when unused";
+
+function whichWorktrees(row: Row | null, { worktrees, isOpen }: Family): string {
+  const what = worktrees.length === 1 ? "worktree" : "worktrees";
+  if (row?.kind === "project") {
+    if (row.below === undefined) return `its ${what}`;
+    if (!isOpen) return "the others";
+  }
+  return `${worktrees.length === 1 ? "this" : "these"} ${what}`;
+}
+
+function clearWords(question: Question): string {
+  if (question.kind !== "clear") return "forget 1 gone";
+  const { checkouts, finished } = question;
+  if (finished.length === 0) return `forget ${allOf(checkouts)} gone`;
+  const gone = checkouts.length - finished.length;
+  return `clear ${finished.length} finished${gone > 0 ? ` and ${gone} gone` : ""}`;
+}
 
 const key = (name: string, does: string): Span[] => [bold(name), faint(` ${does}`)];
 

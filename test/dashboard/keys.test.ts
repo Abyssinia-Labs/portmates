@@ -38,6 +38,7 @@ describe("keys", () => {
     for (const pieces of cuts("\x1b[A")) assert.deepEqual(read(...pieces), ["up"]);
     for (const pieces of cuts("\x1bOB")) assert.deepEqual(read(...pieces), ["down"]);
     assert.deepEqual(read("\x1b", "[", "1", ";", "5", "B"), ["down"]);
+    assert.deepEqual(read("\x1b[C\x1b[D\x1bOC\x1bOD"), ["right", "left", "right", "left"]);
   });
 
   it("page up and down, with modifiers, and cut anywhere", () => {

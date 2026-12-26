@@ -49,6 +49,7 @@ export function openRegistry(): Registry {
             dir: project.dir,
             ...(project.mainDir !== undefined && { mainDir: project.mainDir }),
             ports: await assignPorts(apps, [], state),
+            registeredAt: Date.now(),
             run: null,
           };
           state.checkouts.push(checkout);
@@ -558,6 +559,8 @@ const isCheckout = (value: unknown): value is Checkout =>
  */
 function dropNonsense(checkout: Checkout): void {
   const { mainDir, setup, worktreeScript, chosenPort, lastRun, run, keepOn, autostart } = checkout;
+  const { registeredAt } = checkout;
+  if (registeredAt !== undefined && !isTime(registeredAt)) delete checkout.registeredAt;
   if (mainDir !== undefined && !isFolder(mainDir)) delete checkout.mainDir;
   if (setup !== undefined && !isSetup(setup)) delete checkout.setup;
   if (worktreeScript !== undefined && !isScriptName(worktreeScript)) {

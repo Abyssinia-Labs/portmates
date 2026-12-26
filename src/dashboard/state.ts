@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { joined, onLocalhost } from "../commands/context.ts";
+import type { Finished } from "../finished.ts";
 import { wasIdle } from "../registry.ts";
 import type { Script } from "../status.ts";
 import type { Checkout, Program, ProjectStatus, StartCommand, Status } from "../types.ts";
@@ -7,6 +8,7 @@ import type { Key } from "./keys.ts";
 import { type Output, openOutput, type Page, scroll } from "./output.ts";
 import {
   isCurrent,
+  mainName,
   makeMain,
   markForWorktrees,
   moveInSetup,
@@ -64,8 +66,16 @@ export type Question =
   /** `gone`: its folder isn't there. */
   | { kind: "forget"; checkout: Checkout; gone?: true }
   | { kind: "stopAll"; checkouts: Checkout[] }
-  /** Every project whose folder is gone. */
-  | { kind: "forgetGone"; checkouts: Checkout[] };
+  | ClearAction;
+
+/** Forgets every project whose folder is gone, and every finished worktree. */
+export interface ClearAction {
+  kind: "clear";
+  /** All of them. */
+  checkouts: Checkout[];
+  /** The ones among these that are finished. */
+  finished: Checkout[];
+}
 
 /** On which of the selected project's ports plain localhost goes to it, or no longer does. */
 export interface PlainChange {
@@ -107,6 +117,8 @@ export interface Message {
 export interface DashboardStatus extends Status {
   /** The login item is turned off in macOS, so no project starts at login. */
   loginItemOff?: boolean;
+  /** The finished worktrees, by name, as far as that is known. Missing: nothing is. */
+  finished?: Map<string, Finished>;
 }
 
 export interface State {
@@ -127,6 +139,8 @@ export interface State {
   index: number;
   /** Whether all stopped projects are listed, or only the ones used last. */
   showAll: boolean;
+  /** The folders of the main checkouts whose stopped worktrees are all listed. */
+  unfolded: string[];
   /** What was typed after /, or null outside the search. */
   search: string | null;
   /** The output that covers the list, or null. */
@@ -147,6 +161,7 @@ export const initialState: State = {
   selected: null,
   index: 0,
   showAll: false,
+  unfolded: [],
   search: null,
   output: null,
   setup: null,
@@ -161,6 +176,26 @@ export interface ProjectRow {
   project: ProjectStatus;
   /** It is shown below its project, by this name. */
   below?: string;
+  /** Of a stopped one: the worktrees that share its line, or among which it is itself. */
+  family?: Family;
+}
+
+/** The stopped worktrees of one project, which share a line. */
+export interface Family {
+  /** The folder of their main checkout. */
+  dir: string;
+  /** What to call that. */
+  name: string;
+  worktrees: ProjectStatus[];
+  /** All of them are listed below that line. */
+  isOpen: boolean;
+}
+
+/** The line for stopped worktrees whose project isn't stopped, or isn't there. */
+export interface FamilyRow {
+  kind: "family";
+  id: string;
+  family: Family;
 }
 
 export interface ProgramRow {
@@ -175,7 +210,7 @@ export interface ProgramRow {
   project?: string;
 }
 
-export type Row = ProjectRow | ProgramRow;
+export type Row = ProjectRow | ProgramRow | FamilyRow;
 
 export interface Group {
   title: string;
@@ -183,8 +218,8 @@ export interface Group {
 }
 
 const SEARCH_LIMIT = 100;
-/** How many stopped projects are listed without asking. */
-const STOPPED_LISTED = 5;
+/** How many stopped projects are listed without asking, each with its worktrees as one. */
+const STOPPED_LISTED = 8;
 
 /** "port 3000", "ports 3000 and 3001" */
 export const portWords = (ports: number[]): string =>
@@ -225,7 +260,7 @@ export function actionIds(action: Action): string[] {
     }
     case "resume":
       return action.checkouts.map(({ name }) => `start ${name}`);
-    case "forgetGone":
+    case "clear":
       return action.checkouts.map(({ name }) => `forget ${name}`);
     default:
       return [action.kind];
@@ -236,7 +271,7 @@ export function actionIds(action: Action): string[] {
 export const canHalfFail = (action: Action): boolean =>
   "checkouts" in action || action.kind === "move" || action.kind === "setPort";
 
-export const isStopping = (state: State, row: Row): boolean =>
+export const isStopping = (state: State, row: ProjectRow | ProgramRow): boolean =>
   state.busy.includes(row.kind === "program" ? row.id : stopId(row.project.checkout));
 
 /** From the key until a read shows how it went. */
@@ -251,6 +286,15 @@ export const runningProjects = (status: Status): ProjectStatus[] =>
 
 export const stoppedProjects = (status: Status): ProjectStatus[] =>
   status.projects.filter((project) => !isRunning(project));
+
+/** What makes a worktree finished, or null when it isn't, or isn't known to be. */
+export const finishedOf = (
+  { status }: Pick<State, "status">,
+  project: ProjectStatus,
+): Finished | null =>
+  isRunning(project) || project.gone
+    ? null
+    : (status?.finished?.get(project.checkout.name) ?? null);
 
 function programRows(status: Status): ProgramRow[] {
   const rows: ProgramRow[] = [];
@@ -278,30 +322,90 @@ const projectRow = (project: ProjectStatus): ProjectRow => ({
   project,
 });
 
+const familyId = (dir: string): string => `worktrees ${dir}`;
+
+/** One line of the stopped projects, with what stands below it. */
+interface Entry {
+  line: ProjectRow | FamilyRow;
+  below: ProjectRow[];
+  /** It is there even when it wasn't used for long. */
+  isKept: boolean;
+}
+
 /**
- * The ones used last, those that start at login, and the selected one: a search may have found
- * it further down. The ones whose folder is gone have a line of their own instead.
+ * The stopped projects, each on one line with its stopped worktrees, in the order in which any
+ * of those was used last. The ones whose folder is gone stand alone: they only wait to be
+ * forgotten.
  */
-function listedStopped({ showAll, selected }: State, status: Status): ProjectRow[] {
+function stoppedEntries(state: State, status: Status): Entry[] {
+  const found = new Map<string, ProjectStatus[]>();
+  for (const project of stoppedProjects(status)) {
+    const { name, dir, mainDir } = project.checkout;
+    const key = project.gone ? `gone ${name}` : (mainDir ?? dir);
+    found.set(key, [...(found.get(key) ?? []), project]);
+  }
+  return [...found].map(([dir, members]): Entry => {
+    const main = members.find(({ checkout, gone }) => gone || checkout.dir === dir);
+    const worktrees = members.filter((member) => member !== main);
+    const [first] = worktrees;
+    const isSelected = ({ id }: Row) => id === state.selected;
+    if (!first) {
+      const line = projectRow(main as ProjectStatus);
+      const isLogin = line.project.checkout.autostart === true && !line.project.gone;
+      return { line, below: [], isKept: isLogin || isSelected(line) };
+    }
+    const isOpen = state.unfolded.includes(dir);
+    const name = main?.checkout.name ?? mainName(first.checkout, status);
+    const family: Family = { dir, name, worktrees, isOpen };
+    const line: Entry["line"] = main
+      ? { ...projectRow(main), family }
+      : { kind: "family", id: familyId(dir), family };
+    const isWanted = (row: ProjectRow) =>
+      isSelected(row) ||
+      row.project.checkout.autostart === true ||
+      isBeingStarted(state, row.project);
+    const all = worktrees.map((project) => ({
+      ...projectRow(project),
+      below: shortName(project.checkout.name, name),
+      family,
+    }));
+    const isKept =
+      isSelected(line) || main?.checkout.autostart === true || all.some((row) => isWanted(row));
+    return { line, below: isOpen ? all : all.filter(isWanted), isKept };
+  });
+}
+
+/** What a worktree is called below its project. */
+export const shortName = (name: string, main: string): string =>
+  name.startsWith(`${main}-`) ? name.slice(main.length + 1) : name;
+
+const isGoneEntry = ({ line }: Entry): boolean =>
+  line.kind === "project" && line.project.gone === true;
+
+/**
+ * The ones used last, and those that are kept: the selected one, which a search may have found
+ * further down, and what starts at login. The ones whose folder is gone have a line of their
+ * own instead.
+ */
+function listedStopped(state: State, status: Status): Entry[] {
   let recent = 0;
-  return stoppedProjects(status)
-    .map(projectRow)
-    .filter(({ id, project }) => {
-      if (!project.gone) recent += 1;
-      const isListed = recent <= STOPPED_LISTED || project.checkout.autostart === true;
-      return showAll || id === selected || (isListed && !project.gone);
-    });
+  return stoppedEntries(state, status).filter((entry) => {
+    if (state.showAll) return true;
+    if (isGoneEntry(entry)) return entry.isKept;
+    recent += 1;
+    return entry.isKept || recent <= STOPPED_LISTED;
+  });
 }
 
 /** The ones whose folder is gone and that aren't listed. */
 export function hiddenGone(state: State, status: Status): Checkout[] {
-  const listed = new Set(listedStopped(state, status).map(({ id }) => id));
+  if (state.showAll) return [];
   return stoppedProjects(status)
-    .filter((project) => project.gone && !listed.has(projectRow(project).id))
+    .filter((project) => project.gone && projectRow(project).id !== state.selected)
     .map(({ checkout }) => checkout);
 }
 
-/** Puts worktrees below their project when that is among these too, where the first of them was. */
+/** Puts running worktrees below their project when that runs too, where the first of them was. */
 function families(rows: ProjectRow[]): ProjectRow[] {
   const mains = new Map(rows.map(({ project }) => [project.checkout.dir, project.checkout.name]));
   const found = new Map<string, ProjectRow[]>();
@@ -312,26 +416,22 @@ function families(rows: ProjectRow[]): ProjectRow[] {
     const family = found.get(key) ?? [];
     found.set(key, family);
     if (main === undefined) family.unshift(row);
-    else
-      family.push({
-        ...row,
-        below: name.startsWith(`${main}-`) ? name.slice(main.length + 1) : name,
-      });
+    else family.push({ ...row, below: shortName(name, main) });
   }
   return [...found.values()].flat();
 }
 
-/** How many stopped projects aren't listed, besides the ones whose folder is gone. */
-export const moreStopped = (state: State, status: Status): number =>
-  stoppedProjects(status).length -
-  listedStopped(state, status).length -
-  hiddenGone(state, status).length;
+/** How many lines of stopped projects aren't listed, besides the ones whose folder is gone. */
+export function moreStopped(state: State, status: Status): number {
+  const count = (entries: Entry[]) => entries.filter((entry) => !isGoneEntry(entry)).length;
+  return count(stoppedEntries(state, status)) - count(listedStopped(state, status));
+}
 
 /** Whether there is a difference between listing all stopped projects and only some. */
 function canToggleStopped(state: State, status: Status): boolean {
   const selected = state.showAll ? null : state.selected;
   const few = listedStopped({ ...state, showAll: false, selected }, status);
-  return few.length < stoppedProjects(status).length;
+  return few.length < stoppedEntries(state, status).length;
 }
 
 /** What the search looks for: names have no spaces or capitals. */
@@ -350,7 +450,10 @@ export function groups(state: State): Group[] {
   return [
     { title: "Running", rows: families(runningProjects(status).map(projectRow)) },
     { title: "Started outside Portmates", rows: programRows(status) },
-    { title: "Stopped", rows: families(listedStopped(state, status)) },
+    {
+      title: "Stopped",
+      rows: listedStopped(state, status).flatMap(({ line, below }) => [line, ...below]),
+    },
   ].filter(hasRows);
 }
 
@@ -363,19 +466,45 @@ export const selectedRow = (state: State): Row | null =>
 
 /** Keeps the selection on its row. When that went, the one that took its place. */
 function settle(before: State): State {
-  const rows = rowsOf(before);
-  // At first a project, so that enter does something: the first running one, or else the
-  // one that was used last. Not a program from outside, which may be above those.
-  const last = before.status?.projects.find((project) => !isRunning(project) && !project.gone);
-  const isIdle = before.status !== null && runningProjects(before.status).length === 0;
-  const first =
-    rows.find((row) => row.kind === "project" && (!isIdle || row.project === last)) ?? rows[0];
-  const state = before.selected === null && first ? { ...before, selected: first.id } : before;
-  const found = rows.findIndex((row) => row.id === state.selected);
+  const state = before.selected === null ? { ...before, selected: firstSelected(before) } : before;
+  const rows = rowsOf(state);
+  let found = rows.findIndex((row) => row.id === state.selected);
+  // Worktrees have another line once their project stops or starts.
+  if (found < 0) {
+    found = rows.findIndex(
+      (row) =>
+        row.kind !== "program" &&
+        row.family !== undefined &&
+        familyId(row.family.dir) === state.selected,
+    );
+  }
   // An empty list can fill again, when a letter of the search is taken back.
-  if (rows.length === 0 || found === state.index) return state;
+  if (rows.length === 0) return state;
   const index = found >= 0 ? found : Math.min(state.index, rows.length - 1);
-  return { ...state, index, selected: rows[index]?.id ?? null };
+  return select(state, rows[index]);
+}
+
+/**
+ * At first a project, so that enter does something: the first running one, or else the one
+ * that was used last. Not a program from outside, which may be above those.
+ */
+function firstSelected(state: State): string | null {
+  const { status } = state;
+  const last = status?.projects.find((project) => !isRunning(project) && !project.gone);
+  const isIdle = status !== null && runningProjects(status).length === 0;
+  // It can be a worktree, which is listed once it is selected.
+  if (isIdle && last && state.search === null) return projectRow(last).id;
+  const rows = rowsOf(state);
+  const first = rows.find((row) => row.kind === "project" && (!isIdle || row.project === last));
+  return (first ?? rows[0])?.id ?? null;
+}
+
+/** Selects this row. What is listed can depend on it, so its place is looked up after that. */
+function select(state: State, row: Row | undefined): State {
+  if (!row) return state;
+  const next = row.id === state.selected ? state : { ...state, selected: row.id };
+  const index = rowsOf(next).findIndex(({ id }) => id === row.id);
+  return index === next.index ? next : { ...next, index };
 }
 
 /** What the keys do now. The screen shows these, and any other key does nothing. */
@@ -395,8 +524,11 @@ export interface Choices {
   /** The project whose setup can be opened. */
   setup: Checkout | null;
   stopAll: Question | null;
-  /** All whose folder is gone, or the only one when that isn't selected. */
-  forgetGone: Question | null;
+  /** The finished and the gone ones. A single gone one has the question that f asks there. */
+  clear: Question | null;
+  /** The family whose worktrees can all be listed, or no longer. */
+  unfold: Family | null;
+  fold: Family | null;
   resume: { kind: "resume"; checkouts: Checkout[] } | null;
   search: boolean;
   toggleStopped: boolean;
@@ -415,6 +547,17 @@ const stoppable = (state: State, status: Status): Checkout[] =>
 const goneOnes = (state: State, status: Status): Checkout[] =>
   stoppedProjects(status)
     .filter(({ checkout, gone }) => gone && !state.busy.includes(`forget ${checkout.name}`))
+    .map(({ checkout }) => checkout);
+
+/** The finished worktrees, listed or not. */
+const finishedOnes = (state: State, status: Status): Checkout[] =>
+  stoppedProjects(status)
+    .filter(
+      (project) =>
+        finishedOf({ status }, project) !== null &&
+        !state.busy.includes(`forget ${project.checkout.name}`) &&
+        !isBeingStarted(state, project),
+    )
     .map(({ checkout }) => checkout);
 
 /** The project of a program from outside, when it can run through Portmates instead. */
@@ -499,17 +642,21 @@ export function choices(state: State): Choices {
     forget: null,
     setup: null,
     stopAll: null,
-    forgetGone: null,
+    clear: null,
+    unfold: null,
+    fold: null,
     resume: status && resumable(state, status),
     search: status !== null && status.projects.length > 0,
     toggleStopped: status !== null && canToggleStopped(state, status),
   };
   if (!status) return found;
   const lost = goneOnes(state, status);
+  const finished = finishedOnes(state, status);
   const [first] = lost;
-  if (lost.length > 1) found.forgetGone = { kind: "forgetGone", checkouts: lost };
-  else if (first && row?.id !== `project ${first.name}`) {
-    found.forgetGone = { kind: "forget", checkout: first, gone: true };
+  if (finished.length > 0 || lost.length > 1) {
+    found.clear = { kind: "clear", checkouts: [...finished, ...lost], finished };
+  } else if (first && row?.id !== `project ${first.name}`) {
+    found.clear = { kind: "forget", checkout: first, gone: true };
   }
   if (!row) return found;
   const running = stoppable(state, status);
@@ -520,6 +667,19 @@ export function choices(state: State): Choices {
     found.move = movable(state, status, row);
     return found;
   }
+  // The search has a line for each of them already.
+  if (row.family && state.search === null) {
+    const { family } = row;
+    if (!family.isOpen && hasFolded(state, family)) found.unfold = family;
+    // One can be in sight only because it is selected, and then goes back with the others.
+    const goesBack =
+      row.kind === "project" &&
+      row.below !== undefined &&
+      !row.project.checkout.autostart &&
+      !isBeingStarted(state, row.project);
+    if (family.isOpen || goesBack) found.fold = family;
+  }
+  if (row.kind === "family") return found;
   const { checkout, start, hasOutput, gone, wrongPort } = row.project;
   const isSaving = state.busy.includes(`saveSetup ${checkout.name}`);
   if (hasOutput) found.output = checkout;
@@ -556,6 +716,12 @@ export function choices(state: State): Choices {
   }
   if (free({ kind: "setDefault", ...change })) found.setDefault = change;
   return found;
+}
+
+/** Whether any of these isn't listed. */
+function hasFolded(state: State, { worktrees }: Family): boolean {
+  const listed = new Set(rowsOf(state).map(({ id }) => id));
+  return worktrees.some((project) => !listed.has(projectRow(project).id));
 }
 
 export interface Step {
@@ -596,6 +762,11 @@ export function press(before: State, key: Key, page: Page): Step {
     return begin(state, { kind: "open", checkout: open });
   }
 
+  if (key.kind === "right" && found.unfold) {
+    return only(settle({ ...state, unfolded: [...state.unfolded, found.unfold.dir] }));
+  }
+  if (key.kind === "left" && found.fold) return only(fold(state, found.fold));
+
   if (state.search !== null) {
     if (key.kind === "escape") return only(settle({ ...state, search: null }));
     if (key.kind === "backspace") {
@@ -632,7 +803,7 @@ export function press(before: State, key: Key, page: Page): Step {
     case "f":
       return ask(found.forget);
     case "c":
-      return ask(found.forgetGone);
+      return ask(found.clear);
     case "e":
       return only(found.setup ? { ...state, setup: openSetup(found.setup) } : state);
     case "r":
@@ -741,9 +912,20 @@ function isDeliberate(letter: string, { question, output, setup, search }: State
 
 function move(state: State, by: number): State {
   const rows = rowsOf(state);
-  const index = Math.max(0, Math.min(rows.length - 1, state.index + by));
-  return { ...state, index, selected: rows[index]?.id ?? state.selected };
+  return select(state, rows[Math.max(0, Math.min(rows.length - 1, state.index + by))]);
 }
+
+/** Leaves one line of them, and selects that. */
+function fold(state: State, { dir }: Family): State {
+  const folded = { ...state, unfolded: state.unfolded.filter((other) => other !== dir) };
+  const line = rowsOf(state).find((row) =>
+    row.kind === "family" ? row.family.dir === dir : row.kind === "project" && isLineOf(row, dir),
+  );
+  return select(folded, line);
+}
+
+const isLineOf = ({ family, below }: ProjectRow, dir: string): boolean =>
+  family?.dir === dir && below === undefined;
 
 function begin(state: State, action: Action): Step {
   const started = { ...state, busy: [...state.busy, ...actionIds(action)] };
@@ -801,8 +983,10 @@ function changed(question: Question): string {
   switch (question.kind) {
     case "stopAll":
       return "Another project started or one ended";
-    case "forgetGone":
-      return "Which folders are gone changed";
+    case "clear":
+      return question.finished.length > 0
+        ? "Something about these projects changed"
+        : "Which folders are gone changed";
     case "stopProgram":
       return `${clean(question.row.name)} ended or changed`;
     default:
@@ -871,7 +1055,7 @@ function stillTrue(message: Message, status: Status): Message | null {
       if (error) return whileSame(names);
       // It says that they can be started again together, which is only so while nothing runs.
       return runningProjects(status).length === 0 ? message : null;
-    case "forgetGone":
+    case "clear":
       if (error) return whileSame(names);
       return names.some(find) ? null : message;
     case "saveSetup": {
@@ -947,16 +1131,24 @@ const OUTCOME = {
   setAutostart: "changed",
   setPort: "changed",
   forget: "forgotten",
-  forgetGone: "forgotten",
+  clear: "forgotten",
 };
 
 function stillThere(question: Question, state: State, status: Status): boolean {
-  if (question.kind === "stopAll" || question.kind === "forgetGone") {
-    const isStop = question.kind === "stopAll";
-    const idOf = (each: Checkout) => (isStop ? stopId(each) : `${each.name} ${each.dir}`);
-    const ids = (checkouts: Checkout[]) => checkouts.map(idOf).sort();
-    const now = isStop ? stoppable(state, status) : goneOnes(state, status);
-    return isDeepStrictEqual(ids(now), ids(question.checkouts));
+  if (question.kind === "stopAll") {
+    const ids = (checkouts: Checkout[]) => checkouts.map(stopId).sort();
+    return isDeepStrictEqual(ids(stoppable(state, status)), ids(question.checkouts));
+  }
+  if (question.kind === "clear") {
+    const ids = (checkouts: Checkout[]) => checkouts.map(({ name, dir }) => `${name} ${dir}`);
+    const { checkouts, finished } = question;
+    const gone = checkouts.filter((checkout) => !finished.includes(checkout));
+    // Others that turn out to be finished meanwhile aren't in the question, and stay.
+    const still = new Set(ids(finishedOnes(state, status)));
+    return (
+      isDeepStrictEqual(ids(goneOnes(state, status)).sort(), ids(gone).sort()) &&
+      ids(finished).every((id) => still.has(id))
+    );
   }
   if (question.kind === "stopProgram" || question.kind === "move") {
     const { id, ports } = question.row;
@@ -1042,8 +1234,8 @@ function doing(action: Action): string {
       return `stopping ${allOf(action.checkouts)} projects`;
     case "resume":
       return `starting ${countOf(action.checkouts)}`;
-    case "forgetGone":
-      return `forgetting ${countOf(action.checkouts)}`;
+    case "clear":
+      return `forgetting ${whatIsCleared(action)}`;
     case "saveSetup":
       return `saving what starts with ${clean(action.checkout.name)}`;
     case "forget":
@@ -1060,6 +1252,21 @@ export const allOf = ({ length }: Checkout[]): string => (length === 2 ? "both" 
 
 const countOf = ([first, ...others]: Checkout[]): string =>
   others.length === 0 && first ? clean(first.name) : `${others.length + 1} projects`;
+
+/** "5 finished worktrees and 3 projects whose folders are gone" */
+export function whatIsCleared({ checkouts, finished }: ClearAction): string {
+  const gone = checkouts.length - finished.length;
+  return joined([
+    ...(finished.length > 0 ? [`${counted(finished.length, "finished worktree")}`] : []),
+    ...(gone > 0
+      ? [`${counted(gone, "project")} whose ${gone === 1 ? "folder is" : "folders are"} gone`]
+      : []),
+  ]);
+}
+
+/** "1 worktree", "6 worktrees" */
+export const counted = (count: number, what: string): string =>
+  `${count} ${what}${count === 1 ? "" : "s"}`;
 
 function done(action: Action): string {
   switch (action.kind) {
@@ -1090,8 +1297,12 @@ function done(action: Action): string {
         `Started ${countOf(action.checkouts)} in the background. ` +
         `${action.checkouts.length === 1 ? "It keeps" : "They keep"} running when you quit.`
       );
-    case "forgetGone":
-      return `Forgot ${countOf(action.checkouts)} whose folders are gone.`;
+    case "clear": {
+      const { length } = action.finished;
+      const whose = length === 1 ? "Its folder and branch" : "Their folders and branches";
+      const files = length > 0 ? ` ${whose} are still there.` : "";
+      return `Forgot ${whatIsCleared(action)}.${files}`;
+    }
     case "saveSetup": {
       const next = action.run ? " It is running, so this applies when it starts next." : "";
       const { worktrees = null } = action.choice;

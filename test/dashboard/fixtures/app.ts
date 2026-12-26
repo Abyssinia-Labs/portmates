@@ -176,7 +176,7 @@ const code = await runDashboard({
       if (found) Object.assign(found, stopped(name, Date.now() - started));
     }
   },
-  async forgetGone(checkouts) {
+  async clear(checkouts) {
     const names = checkouts.map(({ name }) => name);
     status.projects = status.projects.filter(({ checkout }) => !names.includes(checkout.name));
   },

@@ -6,7 +6,7 @@ a terminal on both ends, `portmates` prints its help instead.
 
 ## Screens, at 100 × 24
 
-Everyday. The stopped projects are listed below the others, the five used last. In a
+Everyday. The stopped projects are listed below the others, the eight used last. In a
 light terminal it is the same, in that terminal's own colours:
 
 ```text
@@ -142,7 +142,7 @@ Portmates                                                                       
   ↑↓ choose   enter open window   esc clear search
 ```
 
-More than five stopped. A line says how many there are besides the five used last,
+More than eight stopped, here at 100 × 30. A line says how many there are besides the eight used last,
 and `s` lists them too:
 
 ```text
@@ -156,20 +156,26 @@ Portmates                                                                       
 
   Stopped
   ○ shop                                  3000      Stopped
-  ○ bakery                                3000      Stopped
-› ○   bookings-004196                     3000      Stopped
-  ○   calendar-47b45f                     3000      Stopped
+› ○ bakery  2 worktrees                   3000      Stopped
   ○ gallery                               3005      Stopped
-    4 more stopped
+  ○ older-1                               3000      Stopped
+  ○ older-2                               3000      Stopped
+  ○ older-3                               3000      Stopped
+  ○ older-4                               3000      Stopped
+  ○ older-5                               3000      Stopped
+    3 more stopped
+
+
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  bakery-bookings-004196
-  Starts    bun run dev
-  Folder    ~/Projects/bakery/.claude/worktrees/bookings-004196
-  Last run  Yesterday
+  bakery
+  Starts    bun run dev, from its package.json
+  Folder    ~/Projects/bakery
+  Worktrees 2 stopped
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter start   e setup   l start at login   f forget   / search   s show all   X stop all   q quit
+  enter start   → show its worktrees   e setup   f forget   / search   s show all
+  X stop all   q quit
 ```
 
 Nothing registered yet:
@@ -332,10 +338,10 @@ Portmates                                                                       
   ○ bakery                                          3000      Stopped
   ○ travel                                          3000      Stopped
   ○ accounting                                      3000      Stopped
-    7 more stopped
-
-
-
+  ○ older-1                                         3000      Stopped
+  ○ older-2                                         3000      Stopped
+  ○ older-3                                         3000      Stopped
+    4 more stopped
 
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -362,9 +368,9 @@ Portmates                                                                       
   ● gallery-bug-123                       3005      Ready             240 MB     1%   5m
 
   Stopped
-  ○ shop                                  3000      Stopped
-  ○   party-supplies-acec8e               3000      Stopped
+  ○ shop  1 worktree                      3000      Stopped
   ○ accounting                            3000      Stopped
+
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   bakery-bookings-004196
   Window    localhost:3000, with its own sign-ins
@@ -566,13 +572,13 @@ Portmates                                                                       
 
   Stopped                                           Port      Status              Running for
 › ○ accounting                                      3000      Stopped
-  ○ bakery                                          3000      Stopped
-  ○   bookings-004196                               3000      Stopped
+  ○ bakery  1 worktree                              3000      Stopped
   ○ gallery                                         3005      Stopped
   ○ shop                                            3000      Stopped
-    7 more stopped
-
-
+  ○ older-1                                         3000      Stopped
+  ○ older-2                                         3000      Stopped
+  ○ older-3                                         3000      Stopped
+  ↓ 4 more below
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   accounting
   Starts    bun run dev, with dev:convex
@@ -716,7 +722,6 @@ Portmates                                                                       
 
 
 
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   shop-party-supplies-acec8e
   Starts    bun run dev
@@ -725,7 +730,8 @@ Portmates                                                                       
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   It was not started: it has no node_modules, so it would run with shop’s packages.
   Run this in its folder first: bun install --frozen-lockfile
-  enter start   o output   e setup   l start at login   f forget   / search   q quit
+  enter start   ← hide this worktree   o output   e setup   l start at login   f forget
+  / search   q quit
 ```
 
 Nobody has used gallery for a while:
@@ -1204,7 +1210,7 @@ Portmates                                                                       
   Last run  20 minutes ago
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter start   e setup   l start at login   f forget   / search   q quit
+  enter start   ← hide these worktrees   e setup   l start at login   f forget   / search   q quit
 ```
 
 And of one on an older branch, without that script:
@@ -1233,7 +1239,134 @@ Portmates                                                                       
   Folder    ~/Projects/shop/.claude/worktrees/old-sizes-8bb141
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  e setup   f forget   / search   q quit
+  ← hide these worktrees   e setup   f forget   / search   q quit
+```
+
+## Stopped worktrees
+
+A project and its stopped worktrees share a line, here at 100 × 34. tickets runs itself, so its
+stopped worktrees have a line of their own:
+
+```text
+Portmates                                                                                  2 running
+
+  localhost:3000  shows the project list
+  localhost:4519  shows the project list
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● tickets  at login                     4519      Ready             312 MB     1%   14h 20m
+  ● accounting                            3000      Ready             1.1 GB     4%   5h 12m
+
+  Stopped
+  ○ 8 worktrees of tickets                4519      Stopped
+  ○ travel  2 worktrees                   3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+  ○ shop-try                              3000      Stopped
+› ○ bakery  6 worktrees, 5 finished       3000      Stopped, unused
+  ○ notes  2 worktrees                    3000      Stopped
+  ○ weather                               3000      Stopped
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  bakery
+  Starts    bun run dev
+  Folder    ~/Projects/bakery
+  Last run  Stopped 2 days ago, after 4 hours without use
+  Worktrees 6 stopped. 5 are finished: their work is in main
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter start   → show its worktrees   i keep it on from now on   o output   e setup
+  l start at login   f forget   / search   c clear 5 finished   X stop all   q quit
+```
+
+`→` opens them below their project, here at 100 × 36, and `←` folds them again:
+
+```text
+Portmates                                                                                  2 running
+
+  localhost:3000  shows the project list
+  localhost:4519  shows the project list
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● tickets  at login                     4519      Ready             312 MB     1%   14h 20m
+  ● accounting                            3000      Ready             1.1 GB     4%   5h 12m
+
+  Stopped
+  ○ 8 worktrees of tickets                4519      Stopped
+  ○ travel  2 worktrees                   3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+  ○ shop-try                              3000      Stopped
+  ○ bakery                                3000      Stopped, unused
+  ○   opening-hours-5fa531                3000      Stopped
+  ✓   order-form-82a02d                   3000      Finished
+  ✓   delivery-dates-226ecf               3000      Finished
+  ✓   price-list-c27fd5                   3000      Finished
+  ✓   photo-sizes-b26d3d                  3000      Finished
+› ✓   gift-cards                          3000      Finished
+  ○ notes  2 worktrees                    3000      Stopped
+  ○ weather                               3000      Stopped
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  bakery-gift-cards
+  Starts    bun run dev
+  Folder    ~/Projects/bakery/.claude/worktrees/gift-cards
+  Branch    claude/gift-cards
+  Last run  9 days ago
+  Finished  Its work is in main, and nothing in it is unsaved
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter start   ← hide these worktrees   o output   e setup   l start at login   f forget   / search
+  c clear 5 finished   X stop all   q quit
+```
+
+`c` forgets the finished ones, after this question:
+
+```text
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Forget 5 finished worktrees?
+  bakery: order-form-82a02d, delivery-dates-226ecf, price-list-c27fd5, photo-sizes-b26d3d and
+  gift-cards
+  Portmates deletes their sign-ins and kept output. Their folders and branches stay.
+
+  Their work is in main, nothing in them is unsaved, and none was started for 2 days.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  y forget them   esc keep them
+```
+
+At 80 × 24 there is only room for how many worktrees there are:
+
+```text
+Portmates                                                              2 running
+
+  localhost:3000  shows the project list
+  localhost:4519  shows the project list
+
+  Stopped                       Port      Status           Memory   Running for
+  ↑ 3 more above
+  ○ travel  2 worktrees         3000      Stopped
+  ○ shop                        3000      Stopped
+  ○ gallery                     3005      Stopped
+  ○ shop-try                    3000      Stopped
+› ○ bakery  6 worktrees         3000      Stopped, unused
+  ○ notes  2 worktrees          3000      Stopped
+  ○ weather                     3000      Stopped
+────────────────────────────────────────────────────────────────────────────────
+  bakery
+  Starts    bun run dev
+  Folder    ~/Projects/bakery
+  Last run  Stopped 2 days ago, after 4 hours without use
+  Worktrees 6 stopped. 5 are finished: their work is in main
+────────────────────────────────────────────────────────────────────────────────
+  enter start   → show its worktrees   i keep it on from now on   o output
+  e setup   l start at login   f forget   / search   c clear 5 finished
+  X stop all   q quit
 ```
 
 ## Layout
@@ -1261,16 +1394,26 @@ Portmates                                                                       
   and `Uses` go first and then the details, before the list does. For a project on another
   port, the lines at the top go before its details, which have what puts it right. Under
   40 columns or 10 rows it only says that it needs more room.
-- Five stopped projects are listed, the ones used last, and those that start at login. When
-  there are more, a line says `4 more stopped`, and `s` lists all of them, or five again. One
-  that was found by searching stays in the list while it is selected.
-- Projects whose folder is gone take none of those five places. They share the line `✕ 3 whose
+- Eight stopped projects are listed, the ones used last, and those that start at login. A
+  project counts as used when one of its stopped worktrees was. When there are more, a line says
+  `4 more stopped`, and `s` lists all of them, or eight again. One that was found by searching
+  stays in the list while it is selected.
+- Projects whose folder is gone take none of those eight places. They share the line `✕ 3 whose
   folder is gone`, with as many names as fit, until `s` or the search shows them.
-- Worktrees follow their project, indented and without its name in front, when both
-  are in the same group. Otherwise a worktree has its full name, and so it does in
-  the search. A project and its worktrees stand where the first of them would. A name
-  is only shortened when it begins with the project's name. The five stopped ones that
-  are listed are still the five used last, so one can be there without its project.
+- Worktrees that run follow their project, indented and without its name in front, when that
+  runs too. Otherwise a worktree has its full name, and so it does in the search. A project and
+  its worktrees stand where the first of them would. A name is only shortened when it begins
+  with the project's name.
+- Stopped worktrees share the line of their project, which says how many there are and how many
+  are finished: `6 worktrees, 5 finished`, or only `6 worktrees` when there is no room for more.
+  When the project itself runs, isn't registered or its folder is gone, they have a line of
+  their own, `8 worktrees of tickets`, and the details name them. `→` lists them below that line.
+- While they are folded, one that is selected, that starts at login or that is being started is
+  still listed below the line.
+- A finished worktree says `✓ Finished`, and its details say why: `Its work is in main, and
+  nothing in it is unsaved`. docs/architecture.md, "Finished worktrees", has what that takes. Git
+  is asked for it apart from the rest, so the first screen doesn't wait for it, and when the
+  answers come only words change, never the order of the list.
 - The details have the branch, if there is one and there is room for it.
 - A project whose folder is gone says `✕ Folder gone`. It can't be started or set up.
 - A project that answers on another port than it should says `▲ On port 5100` instead of
@@ -1327,7 +1470,7 @@ Portmates                                                                       
   when too long. A question has the whole command, and the folder too when the
   details don't show it.
 - Status words: Ready `●`, Starting `◌`, No answer `▲`, Stopped `○`, Stopping
-  `◌`, Failed `✕`, Folder gone `✕`, Holds the port `▲`, On port 5100 `▲`.
+  `◌`, Finished `✓`, Failed `✕`, Folder gone `✕`, Holds the port `▲`, On port 5100 `▲`.
   Every colour comes with a symbol and a word.
 
 ## Colours
@@ -1346,6 +1489,7 @@ Portmates                                                                       
 | Key           | Does                                                                    |
 | ------------- | ----------------------------------------------------------------------- |
 | ↑ ↓, `k` `j`  | Choose. In the output: scroll, as page up and page down do              |
+| → and ←       | Lists the stopped worktrees below their line, and folds them again      |
 | enter         | Opens the running project's window, or starts the stopped one. Sets the |
 |               | port of one that answers on another, after `y`                          |
 | `x`, then `y` | Stops it. Different keys, so holding one down can't stop anything       |
@@ -1353,9 +1497,9 @@ Portmates                                                                       
 | `l`           | Starts it when you log in to the Mac, or no longer                      |
 | `o`           | Shows its output, if it was started in the background. Again: back      |
 | `/`           | Search, over all projects, stopped ones too. Letters are then only text |
-| `s`           | Lists all stopped and gone projects, or only the five used last         |
+| `s`           | Lists all stopped and gone projects, or only the eight used last        |
 | `f`, then `y` | Forgets a stopped project                                               |
-| `c`, then `y` | Forgets every project whose folder is gone, from any row                |
+| `c`, then `y` | Forgets finished worktrees and projects whose folder is gone            |
 | `e`           | Opens its setup, to choose what starts                                  |
 | `r`           | Starts again what ran before a restart, or before `X`                   |
 | `X`, then `y` | Stops every project. A capital, so that `x` is never it by accident     |
@@ -1373,11 +1517,18 @@ Portmates                                                                       
   the project's package.json is a guess, so that asks first. While a project is
   starting `enter` does nothing, so pressing it twice can't open a window that has
   nothing to show.
-- `c` is there whenever a project's folder is gone, listed or not, whatever is selected. For a
-  single one it asks what `f` asks, and isn't there when that one is selected. The question
-  about several names up to five, then `and 3 more`. Each folder is
-  looked for again right before. One that can't be forgotten, for example because its
-  window is open, doesn't stop the others.
+- `←` works from each of the worktrees too, and then selects their line. A family stays open
+  until then, also when its project starts or stops.
+- `c` is there whenever a worktree is finished or a project's folder is gone, listed or not,
+  whatever is selected. With both it is one question that tells them apart. For a
+  single one that is gone it asks what `f` asks, and isn't there when that one is selected. The
+  question names the finished ones as far as there is room, and up to five that are gone, then
+  `and 3 more`. Only what Portmates keeps of them goes: the question says that folders and
+  branches stay. Each one is looked at again right before, and one that isn't finished any more,
+  or whose folder is there again, is kept, which the message says. One that can't be forgotten,
+  for example because its window is open, doesn't stop the others.
+- When one of those that the question named isn't finished any more, or another folder is gone,
+  the question goes away.
 - `r` is there only while nothing runs, or nothing but projects that start at login, and there
   is something to resume. It starts all
   of it without asking, side by side and exactly as it ran, unless that changed since.
@@ -1415,8 +1566,9 @@ Portmates                                                                       
   terminals don't mark it, so an enter that arrives together with letters does nothing
   either, and nor do `r`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w` and space in the setup.
 - The selection begins on the first running project or, when none runs, on the one
-  used last. It stays on the same project when the list changes around it, also
-  when that is started or stopped.
+  used last, which can be a worktree. It stays on the same project when the list changes around
+  it, also when that is started or stopped. The line of a family is the same one when its project
+  starts or stops, although it has another name then.
 - The forget question says that the browser profile and its sign-ins go, and that
   the project's own files stay. When its folder is gone, it says instead to keep the
   project if that is on a disk that isn't plugged in.

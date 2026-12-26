@@ -5,6 +5,7 @@ import { exists } from "../config.ts";
 import type { SavedChoice } from "../dashboard/setup.ts";
 import { type DashboardStatus, isRunning as isUp, type PortAction } from "../dashboard/state.ts";
 import { CommandFirst } from "../dashboard.ts";
+import { watchFinished } from "../finished.ts";
 import type { Status as ProxyStatus } from "../proxy/lock.ts";
 import { startOf, wantsResume } from "../registry.ts";
 import { findStartAgain, lookForStart, readProjects, readScripts, watchStatus } from "../status.ts";
@@ -18,7 +19,7 @@ import {
 } from "../types.ts";
 import { dontStartAtLogin, startAtLogin } from "./autostart.ts";
 import { asTyped, type Context, errorText, findByName, printable } from "./context.ts";
-import { forgetNow, isGone } from "./forget.ts";
+import { forgetIfFinished, forgetNow, isGone } from "./forget.ts";
 import { choose } from "./setup.ts";
 import { findRefusal, refuseWithoutDependencies, startWithProxy } from "./start.ts";
 import { sendLocalhost } from "./use.ts";
@@ -45,13 +46,15 @@ export function dashboard(
     }
   };
   const login = watchLogin(context);
-  return context.runDashboard({
+  const work = watchFinished();
+  const code = context.runDashboard({
     ...terminal,
     homeDir: context.homeDir,
     color: context.color,
-    readStatus: explained(async () =>
-      login.addTo(withUnused(await status.read(), context.proxyStatus())),
-    ),
+    readStatus: explained(async () => {
+      const read = await login.addTo(withUnused(await status.read(), context.proxyStatus()));
+      return { ...read, finished: work.of(read.projects) };
+    }),
     openWindow: explained((checkout) => context.openWindow(checkout)),
     startProject: explained((checkout, start) => changing(startProject(context, checkout, start))),
     readOutput: explained(({ name }) => context.readOutput(name)),
@@ -80,17 +83,22 @@ export function dashboard(
     stopAll: explained((checkouts) =>
       changing(eachOf(checkouts, "stopped", (checkout) => context.stopProject(checkout, "all"))),
     ),
-    forgetGone: explained((checkouts) => {
+    clear: explained((checkouts, finished) => {
       // One after the other, as `portmates forget --gone` does it.
       let before: Promise<unknown> = Promise.resolve();
       const inTurn = (checkout: Checkout) => {
-        const forgotten = before.then(() => forgetIfGone(context, checkout));
+        const forgetIt = finished.includes(checkout) ? forgetIfFinished : forgetIfGone;
+        const forgotten = before.then(() => forgetIt(context, checkout));
+        // One that was kept may have changed, so it isn't offered again until that is known.
+        forgotten.catch(() => work.drop(checkout.name));
         before = forgotten.catch(() => {});
         return forgotten;
       };
       return changing(eachOf(checkouts, "forgotten", inTurn));
     }),
   });
+  // What git is still asked about would keep this from ending.
+  return code.finally(work.close);
 }
 
 /** Adds since when nobody uses a project, which only the proxy knows: it is what stops them. */

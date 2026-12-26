@@ -244,8 +244,9 @@ describe("the dashboard", { concurrency: true }, () => {
         );
       },
     });
-    await dashboard.shows(/party-supplies/);
+    await dashboard.shows(/shop {2}1 worktree /);
     dashboard.type("j");
+    dashboard.type("\x1b[C");
     dashboard.type("j");
     dashboard.type("\r");
     await dashboard.shows(/^ {2}It was not started: no packages\.\n {2}Run this first: npm ci$/m);
@@ -256,7 +257,7 @@ describe("the dashboard", { concurrency: true }, () => {
     const old = project("old", { age: 0 });
     // Long ago for the real clock, so that no duration changes during the test.
     if (old.checkout.run) old.checkout.run.startedAt = Date.now() - 50.5 * 24 * 3_600_000;
-    const quiet = status([old, ...idle.projects.slice(0, 6)]);
+    const quiet = status([old, ...idle.projects.slice(0, 10)]);
     const dashboard = open(t, { status: quiet });
     await dashboard.shows(/● old/);
     const { length } = dashboard.writes;
