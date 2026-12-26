@@ -28,6 +28,7 @@ test("help, version and mistakes in the command line", async (t) => {
     "doctor",
     "skill",
     "forget",
+    "update",
   ]) {
     const { code, out } = await portmates(name, "--help");
     assert.equal(code, 0);

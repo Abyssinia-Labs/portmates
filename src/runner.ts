@@ -1,6 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:os";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { adoptOutput, onNewLine } from "./background.ts";
@@ -11,6 +13,7 @@ import { Family } from "./family.ts";
 import { endLeftovers } from "./leftovers.ts";
 import { answersOn, canConnect, findListeners } from "./listeners.ts";
 import { watchElsewhere } from "./other-ports.ts";
+import { hookDir } from "./paths.ts";
 import {
   commandLines,
   cpuTimes,
@@ -97,7 +100,7 @@ export async function runProject(options: RunOptions): Promise<number> {
         if (background) say(`${name} was stopped before its command started.`);
         return exitCode(null, stop.first);
       }
-      const env = projectEnv(ports, run, await ownGroup);
+      const env = projectEnv(ports, run, await keepHook(), await ownGroup);
       const main = watch(await start(program, args, cwd, env, background), stop);
 
       let recorded: Promise<unknown> | null = null;
@@ -302,11 +305,38 @@ function sayWrongPorts(command: string[], ports: PortMapping[], extra?: string):
   }
 }
 
+/**
+ * A project loads the hook in every Node process it starts, for as long as it runs. An
+ * update of Portmates takes the program's files away, for a moment or, with pnpm, for good.
+ * So it gets a copy that no update touches. One that is there is never written to: other
+ * projects may be loading it.
+ */
+export async function keepHook(): Promise<string> {
+  try {
+    const hook = await readFile(HOOK);
+    const hash = createHash("sha256").update(hook).digest("hex").slice(0, 16);
+    const file = join(resolve(hookDir()), `port-hook-${hash}.cjs`);
+    const there = await readFile(file).catch(() => null);
+    if (there?.equals(hook)) return file;
+    await mkdir(hookDir(), { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${randomUUID()}`;
+    try {
+      await writeFile(temporary, hook, { mode: 0o600, flag: "wx" });
+      await rename(temporary, file);
+    } finally {
+      await rm(temporary, { force: true });
+    }
+    return file;
+  } catch {
+    return HOOK; // As good, until the next update.
+  }
+}
+
 /** `group`: of this process, which another program can lead, such as npm. */
-function projectEnv(ports: PortMapping[], run: Known, group = 0): NodeJS.ProcessEnv {
+function projectEnv(ports: PortMapping[], run: Known, file: string, group = 0): NodeJS.ProcessEnv {
   // Node splits NODE_OPTIONS on spaces unless quoted, and unescapes inside quotes.
   // Quotes only when needed: some tools split it themselves without knowing them.
-  const hook = /[\s"\\]/.test(HOOK) ? `"${HOOK.replace(/["\\]/g, "\\$&")}"` : HOOK;
+  const hook = /[\s"\\]/.test(file) ? `"${file.replace(/["\\]/g, "\\$&")}"` : file;
   // What only this process is meant to know.
   const env = { ...process.env };
   for (const own of ["BACKGROUND", "OUTPUT", "EXTRAS"]) delete env[`PORTMATES_${own}`];

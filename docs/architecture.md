@@ -14,6 +14,7 @@ change it there instead of working around it, and look at every part that uses i
 | Idle servers          | `src/idle.ts`, `src/idle/`                                                                            | `test/idle/`                  |
 | Release               | `README.md`, `CHANGELOG.md`, `package.json`, `.github/`                                               | `test/release/`               |
 | Agent skill           | `skill/`, `src/commands/skill.ts`                                                                     | `test/skill/`                 |
+| Updating              | `src/commands/update.ts`, `src/commands/package-managers.ts`                                          | `test/update/`                |
 | All parts together    | everything else in `src/`                                                                             | `test/e2e/`                   |
 
 Each part is tested against small fakes of the others, kept in its own test folder.
@@ -45,6 +46,10 @@ Each part is tested against small fakes of the others, kept in its own test fold
 - Sets `PORTMATES_PORTS="3000:42000,3001:42001"`, `PORT` to the main private
   port, and adds `--require <hook>` to any existing `NODE_OPTIONS` (paths with
   spaces must work).
+- **The hook is a copy** in `hookDir()`, named after its content, one for each version of it. A
+  project loads it in every Node process it starts, for as long as it runs, and an update takes
+  the program's own files away: for a moment, or with pnpm in the end for good. If it can't be
+  copied, the program's own file does.
 - **Listening:** the hook turns every way of calling `listen` on a public port
   into the private port on 127.0.0.1. A server that asks for its private port
   directly (through `PORT` or `{3000}`) also ends up on 127.0.0.1, whatever host
@@ -180,6 +185,42 @@ Each part is tested against small fakes of the others, kept in its own test fold
   plain localhost has its cookies there, so it has to be started again. Handing them over
   would take a channel between proxies, or the disk, for something this rare.
 - An older proxy that is kept goes on working. `doctor` mentions it.
+
+## Updating
+
+- `portmates update` is the only command that leads to a connection to anything outside this Mac.
+  Nothing calls it, and nothing else looks for a new version or mentions one.
+- **Portmates never talks to a registry itself.** It asks the package manager, which knows the
+  person's registry, its credentials and their proxy. It runs outside the current folder, whose
+  `.npmrc` could name another registry.
+- **Which package manager** is told from the real path of the program (`findManager`). It must be
+  certain that it updates exactly this copy, or else nothing is changed and the message says what
+  to run:
+  - npm: `<prefix>/lib/node_modules/portmates`, where the prefix has a `node` of its own, or is the
+    one that npm is set up for. Volta and mise have such folders too, with records of their own.
+    The npm of that prefix is used, and `--prefix`, so that another version of Node stays as it is.
+  - Bun: `<BUN_INSTALL>/install/global`. Yarn 1: `yarn/global`.
+  - pnpm: a folder of its store, but only when `pnpm list --global` names it. A project's own
+    copy can be in the same store.
+  - A source checkout, and so a linked one, isn't in a `node_modules`.
+- **Download first, then replace.** While npm downloads, the program is missing: for seconds, or a
+  minute on a bad network. pnpm 10 leaves none at all when the download fails. So both download
+  into their store first (`npm cache add`, `pnpm store add`), after which npm needs a few
+  milliseconds. Bun and Yarn do so by themselves.
+- Before anything is replaced: the version must be a later one, run on this Node, and the folder
+  must be writable. A version is checked for its form, since it becomes part of a command.
+- npm answers from its cache when there is no network, as if that were the latest. So it gets an
+  empty one for looking.
+- Afterwards the new program is started with `--version`. Only that counts, not what the package
+  manager reported. After a failure the message says whether the earlier version still runs.
+- **What running parts still need from the disk:** `portmates run` and the proxy have loaded all
+  their code when they start, and the hook is a copy. An open dashboard starts other parts of
+  Portmates from its own folder. That has the new version by then, or with pnpm still the old one.
+- **The proxy:** if a project runs, `ensureProxy` of the new version's `dist/proxy/index.js` is
+  called in a process of its own, because the running program has only its old code. That name has
+  to stay, as an older version calls it. A failure is only a warning.
+- **Agent instructions** that `portmates skill install` wrote are replaced, also when Portmates was
+  up to date already. A changed file stays, and the message names it. None are installed anew.
 
 ## Dashboard, status and stopping
 

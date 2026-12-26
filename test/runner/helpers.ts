@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { constants, mkdirSync, openSync } from "node:fs";
+import { constants, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -178,6 +178,16 @@ export interface RunSettings {
   detached?: boolean;
 }
 
+/**
+ * Where a run keeps its copy of the hook, never the person's own. Call `remove` once the run
+ * has ended. The space is there because a home folder can have one.
+ */
+function runHome(): { home: string; remove(): void } {
+  if (process.env.PORTMATES_HOME) return { home: process.env.PORTMATES_HOME, remove() {} };
+  const home = mkdtempSync(join(tmpdir(), "portmates home "));
+  return { home, remove: () => rmSync(home, { recursive: true, force: true }) };
+}
+
 /** Calls runProject in a process of its own, since it reacts to signals and shares its terminal. */
 export function run(t: TestContext, settings: RunSettings): Project {
   const checkout: Checkout = {
@@ -188,8 +198,9 @@ export function run(t: TestContext, settings: RunSettings): Project {
   };
   const { cwd, command, runner, realRegistry, stopAtOnce } = settings;
   const input = JSON.stringify({ checkout, cwd, command, runner, realRegistry, stopAtOnce });
+  const { home, remove } = runHome();
   const child = spawn(process.execPath, [fixture("run.ts"), input], {
-    env: { ...process.env, ...settings.env },
+    env: { ...process.env, PORTMATES_HOME: home, ...settings.env },
     stdio: ["pipe", "pipe", "pipe", "ipc"],
     detached: settings.detached ?? false,
   });
@@ -234,12 +245,14 @@ export function run(t: TestContext, settings: RunSettings): Project {
     project.stderr += data;
   });
   t.after(async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const closed = new Promise((resolve) => child.once("exit", resolve));
-    child.kill("SIGTERM");
-    child.kill("SIGINT");
-    child.kill("SIGHUP");
-    await closed;
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGTERM");
+      child.kill("SIGINT");
+      child.kill("SIGHUP");
+      await closed;
+    }
+    remove();
   });
   return project;
 }
@@ -262,7 +275,8 @@ export function runInTerminal(
   const checkout: Checkout = { name: "bakery", dir: cwd, ports, run: null };
   // script(1) runs the command in a new terminal and passes on what we type. It
   // can't read from the socket Node calls a pipe, so cat hands it a real one.
-  const child = spawn("/bin/sh", [
+  const { home, remove } = runHome();
+  const args = [
     "-c",
     `cat | /usr/bin/script -q /dev/null /bin/sh -c 'stty rows 24 cols 80; exec "$@"' sh "$@"`,
     "sh",
@@ -270,7 +284,8 @@ export function runInTerminal(
     "--no-warnings",
     fixture("run.ts"),
     JSON.stringify({ checkout, cwd, command }),
-  ]);
+  ];
+  const child = spawn("/bin/sh", args, { env: { ...process.env, PORTMATES_HOME: home } });
   const ended = new Promise((resolve) => child.once("exit", resolve));
   const terminal: Terminal = {
     output: "",
@@ -287,11 +302,13 @@ export function runInTerminal(
     terminal.output += data;
   });
   t.after(async () => {
-    if (child.exitCode !== null) return;
-    // Three times is "right now", also for a project that ignores it.
-    terminal.type("\u0003\u0003\u0003");
-    child.stdin.end();
-    await ended;
+    if (child.exitCode === null) {
+      // Three times is "right now", also for a project that ignores it.
+      terminal.type("\u0003\u0003\u0003");
+      child.stdin.end();
+      await ended;
+    }
+    remove();
   });
   return terminal;
 }

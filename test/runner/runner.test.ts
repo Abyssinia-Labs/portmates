@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { cp, readFile, writeFile } from "node:fs/promises";
+import { chmod, cp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { atMostEvery } from "../../src/runner.ts";
+import { hookDir } from "../../src/paths.ts";
+import { atMostEvery, keepHook } from "../../src/runner.ts";
+import { tempFolder } from "../registry/helpers.ts";
 import {
   fetchText,
   fixture,
@@ -293,6 +295,45 @@ test("works from the build, in a folder with a space in its name", async (t) => 
   });
   const text = await until("the server", () => fetchText(port.privatePort));
   assert.equal(text, "built");
+});
+
+test("a project can go on starting Node programs when Portmates' files are gone", async (t) => {
+  const dir = await folder(t, { "package.json": JSON.stringify({ type: "module" }) });
+  await cp(join(root, "src"), join(dir, "src"), { recursive: true });
+  const port = await mapping();
+  // As a framework does that starts a worker for each request, or again after a change.
+  const script = `const { spawnSync } = require("node:child_process");
+    require("node:http").createServer((_, response) => {
+      const { status, stderr } = spawnSync(process.execPath, ["-e", "process.exit(7)"]);
+      response.end(status + " " + stderr);
+    }).listen(${port.publicPort});`;
+  run(t, {
+    cwd: dir,
+    ports: [port],
+    command: ["node", "-e", script],
+    runner: join(dir, "src/runner.ts"),
+  });
+  assert.equal(await until("the server", () => fetchText(port.privatePort)), "7 ");
+  await rm(join(dir, "src"), { recursive: true });
+  assert.equal(await fetchText(port.privatePort), "7 ");
+});
+
+test("keeps one copy of the hook, and puts a damaged one right", async (t) => {
+  tempFolder(t);
+  const hook = await readFile(join(root, "src/hook/port-hook.cjs"), "utf8");
+  const file = await keepHook();
+  assert.ok(file.startsWith(hookDir()), file);
+  assert.equal(await readFile(file, "utf8"), hook);
+  await writeFile(file, "damaged");
+  assert.deepEqual(await Promise.all([keepHook(), keepHook()]), [file, file]);
+  assert.equal(await readFile(file, "utf8"), hook);
+  assert.equal((await readdir(hookDir())).length, 1);
+
+  // Without one, the program's own still does.
+  await rm(file);
+  await chmod(hookDir(), 0o500);
+  const own = await keepHook().finally(() => chmod(hookDir(), 0o700));
+  assert.equal(own, join(root, "src/hook/port-hook.cjs"));
 });
 
 test("notes use at once, then once for each pause in which there was more", (t) => {

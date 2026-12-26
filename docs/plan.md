@@ -96,4 +96,5 @@ any of them works.
   dashboard, starts what ran. Nothing is installed that runs all the time.
 - **Installing packages.** Portmates says which command installs what is missing. Running a
   project's install scripts is somebody's decision.
+- **Looking for new versions by itself.** `portmates update` does it when somebody asks.
 - **Telemetry and accounts.** There is nothing to send, and nobody to send it to.

@@ -8,3 +8,5 @@ export const profileDir = (name: string): string => join(home(), "profiles", nam
 /** What a project started in the background prints. */
 export const outputFile = (name: string): string => join(home(), "output", `${name}.log`);
 export const proxyLogFile = (): string => join(home(), "proxy.log");
+/** The port hook's copies, one for each version of it. */
+export const hookDir = (): string => join(home(), "hook");

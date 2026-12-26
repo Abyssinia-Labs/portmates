@@ -51,11 +51,16 @@ export async function skill(
 
 async function install(context: Context, text: string, yes: boolean): Promise<number> {
   const { homeDir, out, err } = context;
-  const tilde = (path: string) =>
-    printable(path.startsWith(`${homeDir}/`) ? `~${path.slice(homeDir.length)}` : path);
-
+  const tilde = tildeFor(homeDir);
   const { targets, problems } = await findTargets(homeDir, text, tilde);
-  for (const problem of problems) err(problem);
+  if (targets.length === 0 && problems.length === 0) {
+    throw new PortmatesError(
+      `Neither Claude Code nor Codex seems to be used here: there is no ${joined(
+        TOOLS.map(({ sign }) => `~/${sign}`),
+      )}. For another tool, save what \`portmates skill\` prints where it looks for skills.`,
+    );
+  }
+  for (const { tool, reason } of problems) err(`Not installed for ${tool}: ${reason}`);
   const failed = problems.length > 0 ? 1 : 0;
 
   for (const { tools, file, state } of targets) {
@@ -96,17 +101,44 @@ async function install(context: Context, text: string, yes: boolean): Promise<nu
   return code;
 }
 
+/**
+ * After an update: brings the installed instructions to what `source` says now. Doesn't
+ * install them anywhere else, and leaves alone what somebody changed.
+ */
+export async function refreshSkill(
+  { homeDir, out, err }: Pick<Context, "homeDir" | "out" | "err">,
+  source: string,
+): Promise<void> {
+  const tilde = tildeFor(homeDir);
+  const text = await readFile(source, "utf8").catch(() => null);
+  if (text === null) return;
+  const { targets, problems } = await findTargets(homeDir, text, tilde);
+  for (const target of targets.filter(({ state }) => state === "outdated")) {
+    const tool = joined(target.tools);
+    try {
+      await write(target, text, tilde);
+      out(`Updated the agent instructions for ${tool}: ${tilde(target.file)}`);
+    } catch (error) {
+      problems.push({ tool, reason: errorText(error) });
+    }
+  }
+  for (const { tool, reason } of problems) {
+    err(`The agent instructions for ${tool} weren't updated: ${reason}`);
+  }
+}
+
+const tildeFor = (homeDir: string) => (path: string) =>
+  printable(path.startsWith(`${homeDir}/`) ? `~${path.slice(homeDir.length)}` : path);
+
 async function findTargets(
   homeDir: string,
   text: string,
   tilde: (path: string) => string,
-): Promise<{ targets: Target[]; problems: string[] }> {
+): Promise<{ targets: Target[]; problems: { tool: string; reason: string }[] }> {
   const targets: Target[] = [];
-  const problems: string[] = [];
-  let present = 0;
+  const problems: { tool: string; reason: string }[] = [];
   for (const { tool, sign, skills: parts } of TOOLS) {
     if (!(await isFolder(join(homeDir, sign)))) continue;
-    present++;
     try {
       const skills = await resolved(join(homeDir, ...parts), tilde);
       const same = targets.find((target) => target.skills === skills);
@@ -117,15 +149,8 @@ async function findTargets(
       const file = join(skills, NAME, "SKILL.md");
       targets.push({ tools: [tool], skills, file, state: await inspect(skills, text, tilde) });
     } catch (error) {
-      problems.push(`Not installed for ${tool}: ${errorText(error)}`);
+      problems.push({ tool, reason: errorText(error) });
     }
-  }
-  if (present === 0) {
-    throw new PortmatesError(
-      `Neither Claude Code nor Codex seems to be used here: there is no ${joined(
-        TOOLS.map(({ sign }) => `~/${sign}`),
-      )}. For another tool, save what \`portmates skill\` prints where it looks for skills.`,
-    );
   }
   return { targets, problems };
 }
@@ -139,7 +164,7 @@ async function resolved(skills: string, tilde: (path: string) => string): Promis
   if (!(await isFolder(skills))) {
     throw new PortmatesError(
       `${tilde(skills)} isn't a folder, or is a link that leads nowhere. ` +
-        "Move it away or repair it, then try again.",
+        "Move it away or repair it, then run `portmates skill install`.",
     );
   }
   return realpath(skills);
@@ -166,7 +191,7 @@ async function inspect(
   if (!isSigned(there)) {
     throw new PortmatesError(
       `${tilde(file)} wasn't written by Portmates, or was changed since. ` +
-        "Move it away, then try again.",
+        "Move it away, then run `portmates skill install`.",
     );
   }
   return "outdated";
@@ -175,7 +200,7 @@ async function inspect(
 const notOurs = (path: string, what: string): PortmatesError =>
   new PortmatesError(
     `${path} is ${what === "link" ? "a link" : "something else"}, and Portmates only replaces ` +
-      "what it wrote itself. Move it away, then try again.",
+      "what it wrote itself. Move it away, then run `portmates skill install`.",
   );
 
 async function write(

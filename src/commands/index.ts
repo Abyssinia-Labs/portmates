@@ -14,6 +14,7 @@ import { setup } from "./setup.ts";
 import { skill } from "./skill.ts";
 import { start } from "./start.ts";
 import { stop } from "./stop.ts";
+import { update } from "./update.ts";
 import { use } from "./use.ts";
 
 const HELP = `Portmates runs many projects on the same localhost port, with logins that still work.
@@ -38,6 +39,8 @@ Usage: portmates [command]
   skill install     Install them for Claude Code and Codex
   forget <name>     Remove a project's record and browser profile
   forget --gone     Do that for every project whose folder is gone
+  update            Install the latest version of Portmates
+  update --check    Only say whether there is one
 
 Options: --help, --version
 \`portmates <command> --help\` says more about one command.`;
@@ -232,6 +235,19 @@ The project's own files are not touched. --yes skips the question.`,
     options: { yes: { type: "boolean", short: "y" }, gone: { type: "boolean" } },
     maxNames: 1,
     start: (context, [name], { yes, gone }) => forget(context, name, yes === true, gone === true),
+  },
+  update: {
+    help: `Usage: portmates update [--check]
+
+Installs the latest version of Portmates, with the package manager that installed this
+one, and says what changed. Projects that run keep running. Instructions for coding
+agents that \`portmates skill install\` wrote are brought up to date too, unless
+somebody changed them.
+--check only says which version is installed and which is the latest.
+Portmates never looks for a new version by itself, only when you run this.`,
+    options: { check: { type: "boolean" } },
+    maxNames: 0,
+    start: (context, _names, { check }) => update(context, check === true),
   },
 };
 

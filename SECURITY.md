@@ -33,7 +33,7 @@ Anything that breaks what the README promises under
 - another user of the Mac can read what is in `~/.portmates`
 - a project's name, folder or output makes Portmates run something, or control the terminal
 - Portmates stops or changes something that it shouldn't touch
-- Portmates connects to anything outside this Mac
+- Portmates connects to anything outside this Mac, other than for `portmates update`
 
 ## What doesn't
 

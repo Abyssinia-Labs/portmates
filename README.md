@@ -48,10 +48,14 @@ npm install -g portmates
 With nvm, a global package belongs to one version of Node. After you switch to another,
 install Portmates there too.
 
-To update, run `npm install -g portmates@latest`. Projects that run keep running. The next one
-you start also puts the new version's proxy in place of the old one, and named addresses are
-gone for a moment. If you were just signing in somewhere, Portmates may ask which project that
-was for, or you may have to start the sign-in again.
+To update, run `portmates update`. It uses the package manager that you installed Portmates
+with, whether that is npm, Bun, pnpm or Yarn 1, and says what changed. `portmates update --check`
+only looks. If you have 0.2.0 or older, run `npm install -g portmates@latest` once instead.
+
+Projects that run keep running. The new version's proxy takes the place of the old one, and named
+addresses are gone for a moment. If you were just signing in somewhere, Portmates may ask which
+project that was for, or you may have to start the sign-in again. A dashboard that is open stays
+the old version until you open it again.
 
 ## The first project
 
@@ -181,7 +185,8 @@ This tells Claude Code and Codex to start dev servers through Portmates, instead
 port 3000 or picking another one. It shows which files it writes and asks first:
 `~/.claude/skills/portmates-dev-server/SKILL.md` and
 `~/.agents/skills/portmates-dev-server/SKILL.md`, each only if you use that tool. For other
-tools, `portmates skill` prints the same text.
+tools, `portmates skill` prints the same text. `portmates update` keeps them up to date, unless you
+changed them.
 
 `portmates start --wait` and `portmates list --json` are made for scripts and agents.
 
@@ -254,6 +259,8 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates skill install`      | Installs them for Claude Code and Codex                           |
 | `portmates forget <name>`      | Removes a project's record, kept output and browser profile       |
 | `portmates forget --gone`      | Does that for every project whose folder is gone                  |
+| `portmates update`             | Installs the latest version of Portmates, and says what changed   |
+| `portmates update --check`     | Only says whether there is one                                    |
 
 A project in the background that nobody used for 4 hours is stopped. Using it means that
 something connects to it, or stays connected, as an open page with live reload does. It starts
@@ -302,10 +309,12 @@ dashboard says when a project will stop, and `i` keeps it on.
 
 ## Privacy and security
 
-**Nothing leaves your Mac.** Portmates has no telemetry, no update check and no account, and
-only ever connects to this Mac itself. It has no dependencies: what runs is Node's own library and
-the code in this repository. Project windows are your ordinary browser, which talks to its
-maker as it always does.
+**Nothing about you or your projects leaves your Mac.** Portmates has no telemetry and no account,
+and never looks for a new version by itself. It only connects to this Mac, with one exception:
+when you run `portmates update`, with or without `--check`, your package manager asks its registry
+for Portmates, as it does for any package. That is npm's, unless you chose another. Portmates has no
+dependencies: what runs is Node's own library and the code in this repository. Project windows are
+your ordinary browser, which talks to its maker as it always does.
 
 **What it stores**, all in `~/.portmates`, which only your user can open:
 
@@ -315,6 +324,7 @@ maker as it always does.
 | `profiles/`     | The browser profile of each project window, with its cookies and sign-ins                          |
 | `output/`       | Everything that projects in the background print, about 2 MB of each at most, until the next start |
 | `proxy.log`     | When the proxy and projects started and stopped, and errors. Nothing of what was in a request      |
+| `hook/`         | The small file that your projects load, see below                                                  |
 
 Two more files there, `registry.json.lock` and `proxy.lock`, keep processes out of each
 other's way.

@@ -50,6 +50,12 @@ export function isNewer(ours: Build, running: Partial<Build>): boolean {
   return ours.hash !== running.hash && ours.changedAt > running.changedAt;
 }
 
+/** Whether one version comes after another. False when either isn't a version. */
+export function isLater(version: string, than: string): boolean {
+  const [a, b] = [parseVersion(version), parseVersion(than)];
+  return a !== null && b !== null && compareVersions(a, b) > 0;
+}
+
 interface Version {
   numbers: number[];
   /** "beta.1" in 1.2.0-beta.1. Empty for a release. */
