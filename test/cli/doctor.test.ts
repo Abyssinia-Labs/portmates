@@ -185,10 +185,10 @@ test("several folders that are gone are one problem", async (t) => {
   rmSync(shop.dir, { recursive: true });
   assert.match(
     (await doctor()).out,
-    /of 3 projects are gone: .*asks first\. It leaves out shop, which still runs: stop it before\.\n\n1 problem found/,
+    /of 3 projects are gone: .*asks first\. It leaves out shop, which still runs: stop it first\.\n\n1 problem found/,
   );
   running.add("docs");
-  assert.match((await doctor()).out, /leaves out shop and docs, which still run: stop them before/);
+  assert.match((await doctor()).out, /leaves out shop and docs, which still run: stop them first/);
 });
 
 test("a failed port check doesn't hide the other results", async (t) => {

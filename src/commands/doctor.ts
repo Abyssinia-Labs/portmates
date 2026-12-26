@@ -90,7 +90,7 @@ async function folderProblems({ isRunning }: Context, checkouts: Checkout[]): Pr
       (running.length === 0
         ? ""
         : ` It leaves out ${names(running)}, which still ${isOne ? "runs" : "run"}: stop ` +
-          `${isOne ? "it" : "them"} before.`),
+          `${isOne ? "it" : "them"} first.`),
   ];
 }
 
