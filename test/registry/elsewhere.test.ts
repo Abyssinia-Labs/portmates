@@ -55,6 +55,39 @@ test("a port that was set since the project started only needs a new start", asy
   assert.match(await explain(), /on 5173\.\nPort 5173 was set for it by now/);
 });
 
+test("a server that took the next port gets its usual one", async (t) => {
+  const root = tempFolder(t);
+  const registry = openRegistry();
+  const dir = folder(root, "shop");
+  const alone = await explained(dir, [3000], [5174]);
+  assert.equal(alone.wrong.usual, undefined);
+  assert.equal(alone.wrong.choose?.port, 5174, "nobody has 5173, so 5174 is its own");
+
+  await registry.ensure(folder(root, "bakery"));
+  await registry.setPort("bakery", 5173);
+  const { lines, wrong } = await explained(dir, [3000], [5174]);
+  assert.deepEqual(lines.slice(0, 3), [
+    "shop doesn't answer on port 3000, where Portmates expects it, but it does on 5174.",
+    "Its usual port is probably 5173: another project has that one, so it took the next. " +
+      "Choose 5173, which projects can share:",
+    "portmates setup shop --port 5173",
+  ]);
+  assert.deepEqual([wrong.usual, wrong.found, wrong.choose?.port], [5173, [5174], 5173]);
+  assert.match(wrong.config, /"port": 5173/);
+  // 5174 is free, so what is on 5175 didn't come from 5173.
+  assert.equal((await explained(dir, [3000], [5175])).wrong.usual, undefined);
+  assert.equal((await explained(dir, [3000], [3001])).wrong.usual, undefined);
+
+  // Once that is chosen while it runs, it only needs a new start.
+  const { ports, ...shop } = await registry.ensure(dir);
+  await registry.setPort("shop", 5173);
+  const { checkouts } = await registry.read();
+  const said = await explainElsewhere({ ...shop, ports }, ports, [5174], checkouts);
+  assert.match(said, /\nPort 5173 was set for it by now/);
+  // It doesn't listen there after all, so nothing is gained by saying the same again.
+  assert.equal((await explained(dir, [5173], [5174])).wrong.choose?.port, 5174);
+});
+
 test("what is in a portmates.json stays, except for the port", async (t) => {
   const dir = folder(tempFolder(t), "shop");
   config(dir, {

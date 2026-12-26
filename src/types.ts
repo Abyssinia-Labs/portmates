@@ -220,6 +220,11 @@ export interface WrongPort {
   expected: number[];
   /** Where they answer instead, likeliest first. */
   found: number[];
+  /**
+   * The port that it usually has instead of `found`, where that is known: it found that one
+   * taken by another project's address, and moved on to the next.
+   */
+  usual?: number;
   /** The portmates.json that puts it right, there already or not, and all that belongs in it. */
   file: string;
   config: string;

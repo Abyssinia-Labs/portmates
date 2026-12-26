@@ -3,6 +3,32 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
+## 0.5.0
+
+- A stopped project can be started from its address. The page there says why it isn't running, has
+  a button, and opens what you asked for once the project answers.
+- The project list at plain `localhost` also names the stopped projects that you used last.
+- While any project runs, Portmates listens on the ports of all your projects, and it goes on after
+  the last one was stopped because nobody used it. A server that you start without Portmates finds
+  its port taken more often. `portmates stop --all` gives the ports back.
+- The dashboard puts a project and its stopped worktrees on one line. `→` shows them and `←` folds
+  them again. It lists the 8 projects used last, instead of 5, and a project counts as used when
+  one of its worktrees was.
+- A stopped worktree whose work is done says `✓ Finished` in the dashboard, with the reason. `c`
+  forgets those too, after a question that names them, and so does `portmates forget --finished`.
+  Their folders and branches stay.
+- `portmates setup --worktrees dev:local` chooses once what all of a project's worktrees start with.
+  In the dashboard, press `w` in the main checkout's setup. A worktree that doesn't have that script
+  isn't started with anything else: Portmates says so, and what to do.
+- `portmates list --json` has `finished`, `worktreeScript` and `missingScript`, and says in
+  `start.from` where a start command comes from.
+- The agent skill uses what was chosen for worktrees without asking, and offers to choose it when a
+  project has a script that runs its backend on this computer.
+- When a Vite or Astro server finds its port taken by another project and moves to the next one,
+  Portmates suggests its usual port instead of the one it ended up on.
+- `portmates doctor` no longer calls it a problem when another program has a port that only stopped
+  projects use, and says when Portmates keeps ports for stopped projects.
+
 ## 0.4.0
 
 - A project that starts when you log in now also stays on when nobody uses it.

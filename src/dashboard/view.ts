@@ -1044,7 +1044,7 @@ function worktreesLine(family: Family, state: State, detail: Detail, room: numbe
   const main = state.status?.projects.find(({ checkout }) => checkout.dir === family.dir)?.checkout;
   const start = main ? worktreesStart(main) : null;
   const they = family.worktrees.length === 1 ? "It starts" : "They start";
-  const parts = (withWhy: boolean) => {
+  const parts = (withWhy: boolean, withStart = true) => {
     const { length } = finished;
     const why = withWhy ? whereWorkIs(finished) : null;
     return [
@@ -1052,11 +1052,12 @@ function worktreesLine(family: Family, state: State, detail: Detail, room: numbe
       ...(length > 0
         ? [`${length} ${length === 1 ? "is" : "are"} finished${why === null ? "" : `: ${why}`}`]
         : []),
-      ...(start === null ? [] : [start.replace("start", they)]),
+      ...(start === null || !withStart ? [] : [start.replace("start", they)]),
     ].join(". ");
   };
-  const all = parts(true);
-  return detail("Worktrees", width(all) <= room ? all : parts(false));
+  // What it says about finished ones goes first: how they start is in the setup, too.
+  const all = [parts(true), parts(false), parts(true, false)];
+  return detail("Worktrees", all.find((one) => width(one) <= room) ?? parts(false, false));
 }
 
 /** "their work is in main". Null when that isn't the same for all of them. */
@@ -1137,7 +1138,7 @@ function wrongPortLines(
   screen: Screen,
 ): Line[] {
   if (!wrongPort) return [];
-  const { expected, found, file, config, shared, isGuess, choose, isSet } = wrongPort;
+  const { expected, found, usual, file, config, shared, isGuess, choose, isSet } = wrongPort;
   const room = screen.columns - 2;
   const text = (words: string, style: Style = {}) =>
     wrap(words, room).map((each) => line(span(`  ${each}`, style)));
@@ -1158,15 +1159,16 @@ function wrongPortLines(
       : "Stop it in its terminal and start it there again.";
     return [
       ...said,
-      ...text(`Port ${found[0]} is set by now, and counts from its next start. ${how}`),
+      ...text(`Port ${usual ?? found[0]} is set by now, and counts from its next start. ${how}`),
     ];
   }
   if (choose && !isGuess) {
     const how = change ? ` Press enter to set it to ${choose.port}.` : "";
-    return [
-      ...said,
-      ...text(`Its address doesn’t work until Portmates knows the right port.${how}`),
-    ];
+    const why =
+      usual === undefined
+        ? "Its address doesn’t work until Portmates knows the right port."
+        : `Its usual port is probably ${usual}: another project has that one, so it took the next.`;
+    return [...said, ...text(`${why}${how}`)];
   }
   const dir = tilde(file.slice(0, file.lastIndexOf("/")) || "/", screen.homeDir);
   const whose = shared ? " (the main checkout’s, which its worktrees use too)" : "";

@@ -32,18 +32,20 @@ export async function explainElsewhere(
   checkouts: Checkout[],
 ): Promise<string> {
   const wrong = await findWrongPort(checkout, silent, elsewhere, checkouts);
-  const { expected, found, file, config, shared, isGuess, choose, isSet } = wrong;
+  const { expected, found, usual, file, config, shared, isGuess, choose, isSet } = wrong;
   const problem =
     `${checkout.name} doesn't answer on port ${either(expected)}, where Portmates expects it, ` +
     `but it does on ${listed(found)}.`;
   if (isSet) {
-    return `${problem}\nPort ${found[0]} was set for it by now, and counts from its next start.`;
+    return `${problem}\nPort ${usual ?? found[0]} was set for it by now, and counts from its next start.`;
   }
   if (choose) {
     const { name, port, isMain } = choose;
     return [
       problem,
-      `If ${port} is where it always runs, choose that port${isMain ? FOR_MAIN : ""}:`,
+      usual === undefined
+        ? `If ${port} is where it always runs, choose that port${isMain ? FOR_MAIN : ""}:`
+        : `${movedOn(usual)} Choose ${port}${isMain ? FOR_MAIN : ""}, which projects can share:`,
       choosing(name, port),
       ...(isGuess ? ["Check which of these is the app first: that is a guess."] : []),
       "If its server isn't a Node program, its start command has to take the port from " +
@@ -52,7 +54,7 @@ export async function explainElsewhere(
   }
   return [
     problem,
-    `If that is where it always runs, this has to be in ${printable(file)}` +
+    `${usual === undefined ? "If that is where it always runs, this" : `${movedOn(usual)} This`} has to be in ${printable(file)}` +
       `${shared ? " (the main checkout's, which its worktrees use too)" : ""}:`,
     config,
     ...(isGuess ? ["Check which port belongs to which app first: that is a guess."] : []),
@@ -67,15 +69,21 @@ export async function findWrongPort(
   checkouts: Checkout[],
 ): Promise<WrongPort> {
   const expected = silent.map(({ publicPort }) => publicPort);
+  const others = checkouts.filter((one) => one.dir !== dir).flatMap((one) => one.ports);
+  const taken = new Set(others.map(({ publicPort }) => publicPort));
+  const [first] = elsewhere;
+  const before = first === undefined ? undefined : movedFrom(first, taken);
+  // It was told to use that one and still isn't there, so it means the port that it has.
+  const usual = before !== undefined && !expected.includes(before) ? before : undefined;
   // In order, because nothing says which is which. Usually there is one of each.
   const found = new Map(
     silent.flatMap(({ app }, i) => {
-      const port = elsewhere[i];
+      const port = i === 0 ? (usual ?? elsewhere[i]) : elsewhere[i];
       return port === undefined ? [] : [[app, port] as const];
     }),
   );
   const { file, content, shared } = await configFor(dir);
-  const [port] = elsewhere;
+  const port = usual ?? first;
   // It was changed since the project started, and can't be read now.
   const choice = await whoseChoice(dir, checkouts).catch(() => null);
   const isSet = choice?.apps.some(({ publicPort }) => publicPort === port) === true;
@@ -83,6 +91,7 @@ export async function findWrongPort(
   return {
     expected,
     found: elsewhere,
+    ...(usual !== undefined && { usual }),
     file,
     config: onOneLine({ ...content, apps: withPorts(content, ports, found) }),
     shared,
@@ -94,6 +103,23 @@ export async function findWrongPort(
     ...(isSet && { isSet }),
   };
 }
+
+/** Where servers listen that take the next port when theirs is in use: Vite and Astro. */
+const MOVING_ON = [5173, 4173, 4321];
+
+/**
+ * The port that a server on `port` would have had, if other projects have it and all from
+ * there on. Portmates holds those while any project runs, so a server finds them in use.
+ */
+function movedFrom(port: number, taken: ReadonlySet<number>): number | undefined {
+  return MOVING_ON.find((usual) => {
+    if (port <= usual || port > usual + 10) return false;
+    return Array.from({ length: port - usual }, (_, i) => usual + i).every((one) => taken.has(one));
+  });
+}
+
+const movedOn = (usual: number): string =>
+  `Its usual port is probably ${usual}: another project has that one, so it took the next.`;
 
 /**
  * So that other output can't come in between. A line break in a text is written as \n, so

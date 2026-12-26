@@ -676,6 +676,10 @@ go. A wrong yes costs somebody their sign-ins, so whatever can't be told is a no
   that file instead, complete, keeping the name and the other apps of the one that is there. If
   the port was set since the start, it only says that a new start is needed. It notes the ports in
   `run.elsewhere`, and an empty list once every port answers after all.
+- Vite and Astro take the next port when theirs is in use, and Portmates holds the ports of all
+  projects. So when the port found comes right after 5173, 4173 or 4321, and other projects have
+  that one and all in between, the advice is about the usual port (`wrongPort.usual`), which they
+  can share. If the project was already expected there, it means the port that it is on.
 - **`start --wait`** ends at once with code 1 and the same explanation. As with a
   timeout, the project isn't stopped, and the message says how to.
 - The status has the same in parts (`wrongPort`). With `choose`, the dashboard offers to set the

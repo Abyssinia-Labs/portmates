@@ -603,7 +603,7 @@ function autostartable(status: Status, project: ProjectStatus): AutostartAction 
 function portToSet({ checkout, wrongPort }: ProjectStatus): PortAction | null {
   if (!wrongPort) return null;
   const { choose, found, isGuess, isSet } = wrongPort;
-  const [port] = found;
+  const port = wrongPort.usual ?? found[0];
   if (isSet && port !== undefined) {
     // From here only a run in the background can be started again.
     if (!checkout.run?.background) return null;
