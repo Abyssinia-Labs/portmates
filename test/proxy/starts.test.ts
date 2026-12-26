@@ -5,6 +5,7 @@ import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { cantStartPage } from "../../src/proxy/start-pages.ts";
 import { startTools } from "../../src/proxy/starts.ts";
 import type { Checkout } from "../../src/types.ts";
 import { FakeRegistry } from "./helpers.ts";
@@ -45,9 +46,14 @@ test("plans a start as `portmates start` does", async (t) => {
   const plan = (checkout: Checkout) => tools.plan(checkout, [checkout]);
 
   const dev = { scripts: { dev: "node server.js" } };
-  const bakery = project("bakery", dev, {
-    lastRun: { command: ["node", "x"], cwd: root, startedAt: 1, background: true, failed: false },
-  });
+  const lastRun = {
+    command: ["node", "x"],
+    cwd: root,
+    startedAt: 1,
+    background: true,
+    failed: false,
+  };
+  const bakery = project("bakery", dev, { lastRun });
   const ready = await plan(bakery);
   assert.equal(ready.kind, "ready");
   assert.deepEqual(ready.kind === "ready" && ready.start.command, ["node", "x"]);
@@ -61,4 +67,27 @@ test("plans a start as `portmates start` does", async (t) => {
   assert.equal((await plan(deli)).kind, "dependencies");
   assert.equal((await plan(project("eatery", {}))).kind, "unknown");
   assert.equal((await plan({ ...bakery, dir: join(root, "nowhere") })).kind, "gone");
+
+  // What was chosen for all worktrees counts here too, and nothing else starts without it.
+  const inn = project("inn", dev, { worktreeScript: "dev:local", lastRun });
+  mkdirSync(join(inn.dir, ".git"));
+  writeFileSync(join(inn.dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+  const worktree = (name: string, content: object): Checkout => {
+    const git = join(inn.dir, ".git", "worktrees", name);
+    mkdirSync(git, { recursive: true });
+    writeFileSync(join(git, "commondir"), "../..\n");
+    writeFileSync(join(git, "HEAD"), `ref: refs/heads/${name}\n`);
+    const tree = project(name, content, { mainDir: inn.dir, lastRun });
+    writeFileSync(join(tree.dir, ".git"), `gitdir: ${git}\n`);
+    return tree;
+  };
+  const planIn = (tree: Checkout) => tools.plan(tree, [inn, tree]);
+  const chosen = await planIn(worktree("inn-new", { scripts: { "dev:local": "node local.js" } }));
+  assert.ok(chosen.kind === "ready");
+  assert.deepEqual([chosen.start.command.at(-1), chosen.start.guessed], ["dev:local", false]);
+  const missing = await planIn(worktree("inn-old", dev));
+  assert.ok(missing.kind === "problem");
+  assert.match(missing.message, /^inn-old can't be started: .*start with dev:local/);
+  const page = cantStartPage({ name: "inn-old", checkout: inn } as never, missing);
+  assert.equal(page.posts, undefined, "no button");
 });
