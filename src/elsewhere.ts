@@ -254,4 +254,4 @@ const listed = (ports: (number | string)[]): string =>
 export const either = (ports: (number | string)[]): string =>
   ports.join(", ").replace(/, (\d+)$/, " or $1");
 
-const printable = (text: string): string => text.replace(/\p{Cc}/gu, "?");
+export const printable = (text: string): string => text.replace(/\p{Cc}/gu, "?");

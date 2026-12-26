@@ -31,6 +31,7 @@ import type {
   StartCommand,
   Status,
   Usage,
+  WorktreeChoice,
   WrongPort,
 } from "../../src/types.ts";
 import { Screen } from "./screen.ts";
@@ -58,6 +59,12 @@ interface Settings {
   branch?: string;
   gone?: true;
   setup?: Setup;
+  /** It is a main checkout in git. */
+  isMain?: true;
+  /** What was chosen for its worktrees. */
+  worktreeScript?: string;
+  /** What was chosen for it, as for all worktrees of its main checkout. */
+  worktreeChoice?: WorktreeChoice;
   /** What runs beside it. */
   beside?: ExtraRun[];
   keepOn?: true;
@@ -73,7 +80,7 @@ interface Settings {
 export function project(name: string, settings: Settings = {}): ProjectStatus {
   const { state = "ready", age = MINUTE, ports = [["web", 3000, 42000]] } = settings;
   const { background, start, lastRun, hasOutput, of, branch, gone, setup, beside } = settings;
-  const { keepOn, autostart, wrongPort, unused } = settings;
+  const { keepOn, autostart, wrongPort, unused, isMain, worktreeScript, worktreeChoice } = settings;
   const { usage = uses(240, 1) } = settings;
   const mainDir = of === undefined ? undefined : `${HOME}/Projects/${of}`;
   const dir = settings.dir ?? folderOf(name, of);
@@ -88,6 +95,7 @@ export function project(name: string, settings: Settings = {}): ProjectStatus {
   if (checkout.run && beside) checkout.run.extras = beside;
   if (mainDir !== undefined) checkout.mainDir = mainDir;
   if (setup) checkout.setup = setup;
+  if (worktreeScript !== undefined) checkout.worktreeScript = worktreeScript;
   if (keepOn) checkout.keepOn = keepOn;
   if (autostart) checkout.autostart = autostart;
   // A run is the last one from its start on.
@@ -110,6 +118,8 @@ export function project(name: string, settings: Settings = {}): ProjectStatus {
     ...(gone && { gone }),
     ...(usage && !isStopped && { usage }),
     ...(wrongPort && { wrongPort }),
+    ...(isMain && { isMain }),
+    ...(worktreeChoice && { worktreeChoice }),
     ...(unused !== undefined && { unusedSince: NOW - unused }),
   };
 }
@@ -318,6 +328,50 @@ export const bothChosen = status([
   ranBefore("shop", { setup: { extras: [CONVEX] } }),
   ranBefore("shop-party-supplies-acec8e", { of: "shop", setup: { extras: [CONVEX] } }),
 ]);
+
+/** Those of a project that can also run with a backend on this computer. */
+export const LOCAL_SCRIPTS: Script[] = [
+  ...SCRIPTS.slice(0, 2),
+  { name: "dev:local", text: "node scripts/dev-local.mjs", command: ["bun", "run", "dev:local"] },
+  ...SCRIPTS.slice(2),
+];
+
+const inShop = { of: "shop", state: "stopped" } as const;
+const localStart = (name: string): ProjectStatus["start"] => ({
+  command: ["bun", "run", "dev:local"],
+  cwd: folderOf(name, "shop"),
+  guessed: false,
+  from: "worktrees",
+});
+/** shop, whose worktrees start with something else. The last one doesn't have that script. */
+export const forWorktrees = (worktreeScript?: string): Status =>
+  status([
+    ranBefore("shop", {
+      isMain: true,
+      setup: { start: { command: DEV, cwd: `${HOME}/Projects/shop` }, extras: [CONVEX] },
+      start: {
+        command: DEV,
+        cwd: `${HOME}/Projects/shop`,
+        extras: [CONVEX],
+        guessed: false,
+        from: "setup",
+      },
+      ...(worktreeScript !== undefined && { worktreeScript }),
+    }),
+    ...(worktreeScript === undefined
+      ? []
+      : [
+          ranBefore("shop-party-supplies-acec8e", {
+            ...inShop,
+            start: localStart("shop-party-supplies-acec8e"),
+            worktreeChoice: { script: worktreeScript, main: "shop" },
+          }),
+          project("shop-old-sizes-8bb141", {
+            ...inShop,
+            worktreeChoice: { script: worktreeScript, main: "shop", isMissing: true },
+          }),
+        ]),
+  ]);
 
 /** Three run, and shop's dev:convex is in this state. */
 export const besideConvex = (state: ExtraRun["state"]): Status =>

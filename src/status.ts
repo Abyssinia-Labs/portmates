@@ -12,9 +12,17 @@ import {
   readBranch,
 } from "./config.ts";
 import { managerFor } from "./dependencies.ts";
-import { findWrongPort } from "./elsewhere.ts";
+import { findWrongPort, printable } from "./elsewhere.ts";
 import { outputFile } from "./paths.ts";
-import { isAlive, nameFor, probe, startOf, wantsResume, watchRunning } from "./registry.ts";
+import {
+  isAlive,
+  isScriptName,
+  nameFor,
+  probe,
+  startOf,
+  wantsResume,
+  watchRunning,
+} from "./registry.ts";
 import {
   type Checkout,
   type Extra,
@@ -22,12 +30,14 @@ import {
   type Listener,
   type PortHolder,
   type PortMapping,
+  PortmatesError,
   type Program,
   type ProjectStatus,
   type Registry,
   type RegistryState,
   type StartCommand,
   type Status,
+  type WorktreeChoice,
 } from "./types.ts";
 import { type UsageWatch, watchUsage } from "./usage.ts";
 
@@ -186,7 +196,9 @@ async function lookAtProjects(
         checkout: mainDir === undefined ? checkout : { ...checkout, mainDir },
         ...(folder.branch !== null && !isLeftover && { branch: folder.branch }),
         ...(folder.gone && { gone: true }),
+        ...(folder.git && mainDir === undefined && !isLeftover && { isMain: true as const }),
       };
+      const { start, worktreeChoice } = await lookForStartIn(folder, about.checkout, checkouts);
       if (running.includes(checkout)) {
         // What is kept is from an earlier run when this one has a terminal.
         const hasOutput = run?.background === true && outputs.has(name);
@@ -196,12 +208,12 @@ async function lookAtProjects(
           ...about,
           state: silent.length === 0 ? "ready" : isYoung(checkout) ? "starting" : "silent",
           hasOutput,
+          ...(worktreeChoice && { worktreeChoice }),
           ...(elsewhere.length > 0 && {
             wrongPort: await findWrongPort(checkout, silent, elsewhere, checkouts),
           }),
         };
       }
-      const start = await findStartIn(folder, about.checkout, checkouts);
       const isRecent = Date.now() - lastUsed(checkout) < RESUME_MS;
       if (isRecent && lastRun && wantsResume(checkout) && (await isFolder(lastRun.cwd))) {
         resume.add(name);
@@ -211,6 +223,7 @@ async function lookAtProjects(
         state: lastRun?.failed ? "failed" : "stopped",
         hasOutput: outputs.has(name),
         ...(start && { start }),
+        ...(worktreeChoice && { worktreeChoice }),
       };
     }),
   );
@@ -308,38 +321,86 @@ async function lookInto(dir: string, folders: Folders): Promise<Folder> {
 const branchOf = async (git: Git | null): Promise<string | null | undefined> =>
   git && readBranch(git).catch(() => undefined);
 
-type Start = NonNullable<ProjectStatus["start"]>;
+export type Start = NonNullable<ProjectStatus["start"]>;
 
-/** How to start a project, by the order in docs/architecture.md. Null: nothing says it. */
-export async function findStart(
-  checkout: Pick<Checkout, "dir" | "setup" | "lastRun">,
-  checkouts: Checkout[],
-): Promise<Start | null> {
-  return findStartIn(await lookInto(checkout.dir, new Map()), checkout, checkouts);
+type Startable = Pick<Checkout, "dir" | "setup" | "lastRun">;
+
+/** How to start a project. Without `start`, nothing says it, or `worktreeChoice` is missing there. */
+export type FoundStart = Pick<ProjectStatus, "start" | "worktreeChoice">;
+
+/**
+ * How to start a project, by the order in docs/architecture.md. Null: nothing says it.
+ * Throws for a worktree without the script that was chosen for it: that one must not be
+ * started with anything else, and the message says so.
+ */
+export async function findStart(checkout: Startable, checkouts: Checkout[]): Promise<Start | null> {
+  const { start, worktreeChoice } = await lookForStart(checkout, checkouts);
+  if (!worktreeChoice?.isMissing) return start ?? null;
+  const name = checkouts.find(({ dir }) => dir === checkout.dir)?.name;
+  const named = name === undefined ? "" : ` ${name}`;
+  const { script, main } = worktreeChoice;
+  throw new PortmatesError(
+    `${name ?? "This worktree"} can't be started: the worktrees of ${main} start with ` +
+      `${printable(script)}, and this one has no script with that name in its package.json. ` +
+      "It isn't started with anything else instead. Its branch may be older than the script.\n" +
+      `Choose a script for it: portmates setup${named} --start <script>\n` +
+      `Or run a command this time: portmates start${named} -- <command>`,
+  );
 }
 
-async function findStartIn(
-  folder: Folder,
-  { dir, setup, lastRun }: Pick<Checkout, "dir" | "setup" | "lastRun">,
+/** As findStart, for who only wants to know: it never throws because of a missing script. */
+export async function lookForStart(
+  checkout: Startable,
   checkouts: Checkout[],
-): Promise<Start | null> {
-  if (!folder.info) return null;
+): Promise<FoundStart> {
+  return lookForStartIn(await lookInto(checkout.dir, new Map()), checkout, checkouts);
+}
+
+/**
+ * How to start a project again after everything was stopped: exactly as it ran, unless a
+ * choice for the worktrees of its main checkout counts there. Throws as findStart does.
+ */
+export async function findStartAgain(
+  checkout: Checkout,
+  checkouts: Checkout[],
+): Promise<(StartCommand & { from?: Start["from"] }) | null> {
+  const { worktreeChoice } = await lookForStart(checkout, checkouts);
+  const { lastRun } = checkout;
+  if (worktreeChoice) return findStart(checkout, checkouts);
+  return lastRun ? startOf(lastRun) : null;
+}
+
+async function lookForStartIn(
+  folder: Folder,
+  { dir, setup, lastRun }: Startable,
+  checkouts: Checkout[],
+): Promise<FoundStart> {
+  if (!folder.info) return {};
   // Whatever the command is, its extras are the ones chosen for this very checkout.
   const extras: Extra[] = setup?.extras ?? [];
-  const as = ({ command, cwd }: StartCommand, from: Start["from"]): Start => ({
-    ...startOf({ command, cwd, extras }),
-    guessed: from === "main" || from === "package",
-    from,
+  const as = ({ command, cwd }: StartCommand, from: Start["from"]): FoundStart => ({
+    start: {
+      ...startOf({ command, cwd, extras }),
+      guessed: from === "main" || from === "package",
+      from,
+    },
   });
   const isThere = async ({ cwd }: StartCommand) => cwd === dir || (await isFolder(cwd));
 
   if (setup?.start && (await isThere(setup.start))) return as(setup.start, "setup");
+  const { name: main = "", worktreeScript } = mainOf(folder, checkouts) ?? {};
+  if (worktreeScript !== undefined) {
+    const worktreeChoice: WorktreeChoice = { script: worktreeScript, main };
+    const script = (await scriptsIn(folder)).find(({ name }) => name === worktreeScript);
+    if (!script) return { worktreeChoice: { ...worktreeChoice, isMissing: true } };
+    return { ...as({ command: script.command, cwd: dir }, "worktrees"), worktreeChoice };
+  }
   if (lastRun && (await isThere(lastRun))) return as(lastRun, "last");
-  const main = startOfMain(folder, checkouts);
-  if (main && (await isThere(main))) return as(main, "main");
+  const usual = startOfMain(folder, checkouts);
+  if (usual && (await isThere(usual))) return as(usual, "main");
   const scripts = await scriptsIn(folder);
   const script = ["dev", "start"].flatMap((name) => scripts.find((one) => one.name === name) ?? []);
-  return script[0] ? as({ command: script[0].command, cwd: dir }, "package") : null;
+  return script[0] ? as({ command: script[0].command, cwd: dir }, "package") : {};
 }
 
 /** The registered checkout that is in the main checkout what this folder is in its worktree. */
@@ -412,8 +473,7 @@ async function parseScripts(dir: string): Promise<Script[]> {
   const files = await readdir(dir);
   const manager = managerFor(files);
   return Object.entries(scripts).flatMap(([name, text]) =>
-    // A name like "--help" would be an option to the package manager.
-    typeof text === "string" && text.trim() !== "" && /^[^-\0][^\0]*$/.test(name)
+    typeof text === "string" && text.trim() !== "" && isScriptName(name)
       ? [{ name, text, command: [manager, "run", name] }]
       : [],
   );

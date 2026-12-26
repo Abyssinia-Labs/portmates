@@ -20,6 +20,14 @@ portmates start --wait -- npm run dev:local
 Portmates remembers the command for this worktree, so later `portmates start --wait` is
 enough. `portmates stop` ends everything that the script started, the backend included.
 
+To have every worktree start with it, whatever the main checkout starts with, choose it once:
+
+```sh
+portmates setup shop --worktrees dev:local
+```
+
+A worktree whose branch doesn't have the script yet then isn't started with something else.
+
 The script does five things:
 
 1. **It takes its ports from `PORT`.** Portmates gives each worktree a `PORT` of its own,

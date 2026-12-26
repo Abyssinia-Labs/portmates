@@ -17,6 +17,7 @@ import {
   evening,
   everyday,
   example,
+  forWorktrees,
   gallery,
   HOME,
   held,
@@ -27,6 +28,7 @@ import {
   inSetup,
   keptOn,
   key,
+  LOCAL_SCRIPTS,
   lines,
   manyPorts,
   manyStopped,
@@ -408,6 +410,15 @@ describe("worktrees, setup and extras", () => {
       project(`${"g".repeat(50)}-${i}`, { of: "main", state: "stopped", gone: true }),
     );
     const read = { ...status([long, ...many]), resume: [long.checkout.name] };
+    const main = "m".repeat(63);
+    const chosen = status([
+      project(main, { state: "stopped", isMain: true, worktreeScript: strange }),
+      project("w", {
+        of: main,
+        state: "stopped",
+        worktreeChoice: { script: strange, main, isMissing: true },
+      }),
+    ]);
     for (const [what, state] of Object.entries({
       worktrees: after(worktrees, "down"),
       long: after(status([project("main"), long]), "down"),
@@ -418,12 +429,68 @@ describe("worktrees, setup and extras", () => {
       "all gone": after(read, "down", "c"),
       "one gone": after(read, "down", "f"),
       "stop all": after(evening, "X"),
+      "for worktrees": after(chosen, "k"),
+      "without that script": after(chosen, "j"),
+      "the setup for worktrees": inSetup(after(chosen, "k"), scripts, "j", "w"),
       "before the scripts": press(after(read), key("e")).state,
       setup: inSetup(after(read), scripts),
       "its longest": inSetup(after(read), scripts, ..."jjjjjj"),
       "its end": inSetup(after(read), scripts, ...Array(40).fill("j")),
     }))
       assertFits(state, what);
+  });
+
+  it("say what worktrees start with, as in the examples", () => {
+    const setup = (...keys: string[]) => inSetup(after(forWorktrees()), LOCAL_SCRIPTS, ...keys);
+    assert.deepEqual(lines(setup()), example(39));
+    assert.deepEqual(lines(setup("j", "j", "w")), example(40));
+    assert.deepEqual(lines(after(forWorktrees("dev:local"), "j")), example(41));
+    assert.deepEqual(lines(after(forWorktrees("dev:local"), "j", "j")), example(42));
+    const main = shown(after(forWorktrees("dev:local")));
+    assert.match(main, /with dev:convex\n {2}Folder .*\n {2}Worktrees start with dev:local\n/);
+  });
+
+  it("the choice for worktrees has room on small screens too", () => {
+    for (const [columns, rows] of [
+      [100, 34],
+      [80, 24],
+      [60, 30],
+    ] as const) {
+      const setup = (...keys: string[]) =>
+        shown(inSetup(after(forWorktrees()), LOCAL_SCRIPTS, ...keys), columns, rows);
+      const before = setup();
+      assert.match(before, /› dev +● Main, worktrees( |\n)/);
+      assert.match(before, /choose\sanother\s+for\s+worktrees\s+with\s+w\./);
+      assert.doesNotMatch(before, / w /, "it needs no mark of its own");
+      const chosen = setup("j", "j", "w");
+      assert.match(chosen, /\n {2}dev +● Main( +bun|\n)/);
+      assert.match(chosen, /› dev:local +◆ In worktrees( |\n)/);
+      assert.match(chosen, /worktree of shop instead of dev, without\s+what runs alongside\./);
+      assert.match(chosen, / w not in worktrees/);
+      assert.match(setup("j", "j"), /nor in its worktrees\.[\s\S]* w start in worktrees/);
+      // The list stays where it is, whichever is selected.
+      const at = (all: string) => all.split("\n").findIndex((each) => /^. dev:local/.test(each));
+      assert.equal(at(before), at(chosen));
+
+      const missing = shown(after(forWorktrees("dev:local"), "j", "j"), columns, rows);
+      assert.match(missing, /▲ shop’s worktrees start with dev:local, and this one/);
+      assert.match(missing, /isn’t started with dev instead\. Press e to choose/);
+      assert.doesNotMatch(missing, /enter start/);
+    }
+    const low = shown(after(forWorktrees("dev:local"), "j", "j"), 60, 14);
+    assert.match(low, /doesn’t have that script/, "that is said nowhere else");
+  });
+
+  it("the setup shows a choice for worktrees that is unusual", () => {
+    const setup = (script: string, ...keys: string[]) =>
+      shown(inSetup(after(forWorktrees(script)), LOCAL_SCRIPTS, ...keys));
+    assert.match(setup("dev"), /● Main, worktrees [\s\S]* w let worktrees follow the main one/);
+    assert.match(setup("dev:convex"), /dev:convex +\+ Alongside ◆ /);
+    const gone = setup("gone", "k");
+    assert.match(gone, /› gone +◆ In worktrees +not in this package\.json\n/);
+    assert.match(gone, /choose {3}w not in worktrees {3}enter save/, "and nothing else");
+    assert.doesNotMatch(shown(inSetup(after(bothChosen), SCRIPTS, "j", "w")), /◆|In worktrees/);
+    assert.doesNotMatch(shown(inSetup(after(bothChosen, "down"), SCRIPTS, "j", "w")), /◆/);
   });
 
   it("a name that doesn't begin with its project's isn't shortened", () => {

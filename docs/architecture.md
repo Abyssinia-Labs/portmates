@@ -370,12 +370,22 @@ Each part is tested against small fakes of the others, kept in its own test fold
   the main checkout, until one is chosen for the worktree itself.
 - **How to start** (`findStart`), the first of these that there is:
   1. what the person chose for this checkout (`setup.start`);
-  2. as it was started last (`lastRun`);
-  3. as the main checkout is started, its `setup.start` or else its `lastRun`,
+  2. what they chose for the main checkout's worktrees (`worktreeScript` there), see below;
+  3. as it was started last (`lastRun`);
+  4. as the main checkout is started, its `setup.start` or else its `lastRun`,
      with the folder translated into the worktree. A command that names the main
      checkout's folder is skipped;
-  4. the package.json guess.
-     3 and 4 are guesses: the dashboard asks first.
+  5. the package.json guess.
+     4 and 5 are guesses: the dashboard asks first.
+- **What was chosen for all worktrees** is the name of a script. It is looked up in the
+  worktree's own package.json, and run in its folder by its package manager. Since a person
+  chose it, nothing asks first. `start -- <command>` still runs exactly that, and says that the
+  next start without a command won't. `start`, `resume` and the login start say so when the
+  choice takes the place of what ran last.
+- **A worktree without that script isn't started with anything else**, because that is what
+  the choice is there to prevent. `findStart` throws then, with a message that says what to do,
+  so that nobody who starts a project can miss it. `lookForStart` is for who only wants to know:
+  it gives `worktreeChoice` with `isMissing`, and no `start`. So does the status.
 - **Extras** come only from this checkout's own `setup`, never from the main one.
   Reason in docs/plan.md. If the main checkout has some, `setup` and the skill may
   mention it.
@@ -388,6 +398,16 @@ Each part is tested against small fakes of the others, kept in its own test fold
 
 ## Setup and extras
 
+- **For the worktrees:** `portmates setup --worktrees <script>`, or `w` in the dashboard's setup,
+  keeps `worktreeScript` for the main checkout, `setWorktreeScript` in the registry. It is one
+  script of the main checkout's package.json. In a worktree it is refused, saying where to run it,
+  and outside git too.
+  - It isn't part of `setup`: `--start`, `--with` and `--none` leave it alone, as they do the
+    port, and `setup` shows that it is still there. Only `--worktrees none` takes it back.
+  - An older Portmates writes `setup` anew when something is chosen, but keeps a field of the
+    checkout that it doesn't know. So nothing is lost there, though it doesn't count.
+  - When the main checkout no longer has the script, the choice stays, and `setup` and the
+    dashboard say so. Worktrees that have it start with it.
 - `setup` is kept in the registry, not in the project's files: it is one person's
   choice, and Portmates doesn't write into repositories.
 - What can be chosen is the scripts in the package.json of the checkout's folder
@@ -448,8 +468,10 @@ Each part is tested against small fakes of the others, kept in its own test fold
   there. Background or not: they all start in the background. Status lists them
   in `resume` only while nothing runs, which is when somebody comes back.
   `portmates resume` starts the ones that don't run, at any time.
-- It starts exactly what ran, extras included (`lastRun`), so without asking. One
-  that fails doesn't keep the others from starting. The exit code is then 1.
+- It starts exactly what ran, extras included (`lastRun`), so without asking. Only in a
+  worktree for which something counts that was chosen for all of them, it starts that instead, or
+  nothing when the script is missing (`findStartAgain`): what ran may be what the choice is there
+  to prevent. One that fails doesn't keep the others from starting. The exit code is then 1.
 - Starting a project in any way takes it off the list.
 
 ## Starting at login
@@ -479,8 +501,9 @@ Each part is tested against small fakes of the others, kept in its own test fold
   - **Already running**, or started by somebody at that moment: left alone, and no error.
   - **One that can't be started**, without packages in a worktree for example: recorded as a run in
     the background that failed, with the reason as its output. So the dashboard, `list --json` and
-    `output` show it like others. One whose folder is gone only gets the output, since the
-    dashboard shows that already. It isn't unmarked: the disk may be connected next time.
+    `output` show it like others. One whose folder is gone, or that lacks the script
+    chosen for worktrees, only gets the output, since the dashboard shows that already.
+    It isn't unmarked: the disk may be connected next time.
   - One that begins and then fails is an ordinary failed run.
 - **With `resume`:** a marked project that starts at login is taken off its list, like any that is
   started. The others stay there for the command. The dashboard offers them while nothing runs but
@@ -518,7 +541,11 @@ Each part is tested against small fakes of the others, kept in its own test fold
   (as in ProjectState), `dir`, `branch`, `gone`, `worktreeOf` (the main checkout's
   registered name, or null), `apps` (`app`, `port`, `url`, `privatePort`, and
   `plainLocalhost`: whether `portmates use` chose it for that port),
-  `background`, `extras`, `start` (`command` as typed, `guessed`), `elsewhere` (the
+  `background`, `extras`, `start` (`command` as typed, `guessed`, `extras`, and `from`: "setup" for a
+  choice for this folder, "worktrees" for one for all worktrees, "last", "main" or "package"),
+  `missingScript` (the script chosen for all worktrees that this one doesn't have; `start` is null
+  then, and nothing starts without a command), `worktreeScript` (on a main checkout, what was
+  chosen for its worktrees), `elsewhere` (the
   ports it answers on instead of its own), `keepOn` (never stopped for being unused),
   `autostart` (starts at login) and `idleStopped` (its last run was stopped for being unused). Values that don't apply are null, never left out. Fields may be added, not changed.
 - `portmates skill` prints `skill/SKILL.md`. `portmates skill install` writes it to

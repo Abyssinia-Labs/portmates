@@ -49,6 +49,12 @@ to storage that allows only `http://localhost:3000`, don't work. That is expecte
 A worktree has an address of its own, and takes over the ports and the start command of its
 main checkout.
 
+**A person can choose another command for all worktrees, once.** The main checkout's command may
+change a backend that they share, and a script such as `dev:local` doesn't. The choice counts
+before what a worktree ran last, so it also counts for worktrees from before it. A worktree
+without that script isn't started at all: falling back to the main checkout's command is what the
+choice is there to prevent.
+
 **An extra never starts in a worktree by itself.** An extra is a second command that starts with
 the project, such as `convex dev`. That one pushes the functions of the folder it runs in to the
 backend that the folder is set up for. Two worktrees with the same `.env.local` would

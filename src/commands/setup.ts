@@ -1,6 +1,13 @@
-import { findProject, isPublicPort, PRIVATE_PORTS, portsOf } from "../config.ts";
+import { findGit, findProject, isPublicPort, PRIVATE_PORTS, portsOf } from "../config.ts";
 import { strangePorts } from "../elsewhere.ts";
-import { findMain, findStart, readScripts, type Script } from "../status.ts";
+import {
+  type FoundStart,
+  findMain,
+  lookForStart,
+  readScripts,
+  type Script,
+  type Start,
+} from "../status.ts";
 import { type Checkout, type Extra, PortmatesError, type Setup } from "../types.ts";
 import { asTyped, type Context, joined, printable, UsageError } from "./context.ts";
 import { findKnown } from "./start.ts";
@@ -11,17 +18,20 @@ export interface Choice {
   extras: string[];
   /** Back to how it is without a choice of what starts. */
   none: boolean;
+  /** As typed: what the worktrees start with, or "none". The others leave it alone too. */
+  worktrees: string[];
   /** As typed: a port, or "none" to go back. A choice of its own, which the others leave alone. */
   ports: string[];
 }
 
-/** Shows what starts for a project and its port, or chooses them. What is given replaces an earlier choice. */
+/** Shows what starts for a project and in its worktrees, and its port, or chooses them. What is given replaces an earlier choice. */
 export async function setup(
   context: Context,
   name: string | undefined,
-  { start, extras, none, ports }: Choice,
+  { start, extras, none, worktrees, ports }: Choice,
 ): Promise<number> {
   const port = readPort(ports);
+  const script = readWorktrees(worktrees);
   const isChoosing = start !== undefined || extras.length > 0;
   if (none && isChoosing) throw new UsageError("Give --none, or --start and --with, not both.");
 
@@ -29,11 +39,15 @@ export async function setup(
   const { dir } = checkout ?? (await findProject(context.cwd));
   // All of it is checked before any of it is saved.
   const chosen = isChoosing ? choose(dir, await readScripts(dir), start, extras) : null;
+  if (script !== undefined) await refuseForWorktrees(context, dir, script);
   if (typeof port === "number") await refuseBesideFile(dir, port);
-  if (chosen || typeof port === "number") checkout ??= await context.registry.ensure(context.cwd);
+  if (chosen || typeof script === "string" || typeof port === "number") {
+    checkout ??= await context.registry.ensure(context.cwd);
+  }
   if (checkout) {
     const { registry } = context;
     if (chosen || none) await registry.setSetup(checkout.name, chosen ?? { extras: [] });
+    if (script !== undefined) await registry.setWorktreeScript(checkout.name, script);
     if (port !== undefined) await registry.setPort(checkout.name, port);
   }
 
@@ -53,7 +67,62 @@ export async function setup(
         `Stop it first, with: portmates stop ${checkout.name}`,
     );
   }
+  if (script !== undefined) await sayWhichRun(context, checkout);
   return 0;
+}
+
+/** Undefined when none was given, null for "none". */
+function readWorktrees(typed: string[]): string | null | undefined {
+  const [first, ...others] = typed;
+  if (others.length > 0) {
+    throw new UsageError(
+      "--worktrees takes one script. Nothing starts alongside in a worktree by itself.",
+    );
+  }
+  return first === "none" ? null : first;
+}
+
+/** Throws where it can't be chosen what worktrees start with, or not this script. */
+async function refuseForWorktrees(
+  context: Context,
+  dir: string,
+  script: string | null,
+): Promise<void> {
+  const { name, placeInMain } = await findProject(dir);
+  if (placeInMain !== undefined) {
+    const { checkouts } = await context.registry.read();
+    const main = checkouts.find((checkout) => checkout.dir === placeInMain)?.name;
+    const own = checkouts.find((checkout) => checkout.dir === dir)?.name;
+    const there = main === undefined ? `${asTyped(["cd", placeInMain])} && ` : "";
+    const setup = (which: string | undefined) => `portmates setup${which ? ` ${which}` : ""}`;
+    throw new PortmatesError(
+      `Nothing was changed, because ${own ?? name} is a worktree. What worktrees start with is ` +
+        "chosen once for all, on the main checkout: " +
+        `${there}${setup(main)} --worktrees ${asTyped([script ?? "none"])}\n` +
+        `To choose for this worktree alone: ${setup(own)} --start <script>`,
+    );
+  }
+  if (script === null) return;
+  if (!(await findGit(dir))) {
+    throw new PortmatesError(
+      `Nothing was changed, because ${printable(dir)} isn't in a git repository, so it has no ` +
+        "worktrees. To choose what starts here: --start <script>",
+    );
+  }
+  choose(dir, await readScripts(dir), script, []);
+}
+
+/** The worktrees that run keep what they were started with, so the choice comes later there. */
+async function sayWhichRun(context: Context, { dir }: Checkout): Promise<void> {
+  const { checkouts } = await context.registry.read();
+  const running = checkouts.filter((one) => one.mainDir !== undefined && context.isRunning(one));
+  const mains = await Promise.all(running.map((one) => findMain(one.dir, checkouts)));
+  const names = running.filter((_, i) => mains[i]?.dir === dir).map(({ name }) => name);
+  if (names.length === 0) return;
+  context.out(
+    `\n${joined(names)} ${names.length === 1 ? "runs" : "run"} now, so this applies there at the ` +
+      "next start.",
+  );
 }
 
 /** Undefined when none was given, null for "none". */
@@ -112,7 +181,7 @@ async function sayWhoElse(context: Context, checkout: Checkout, port: number): P
 async function commandWithPort(context: Context, { name, dir }: Checkout): Promise<string | null> {
   const { checkouts } = await context.registry.read();
   const checkout = checkouts.find((other) => other.name === name);
-  const start = checkout && (await findStart(checkout, checkouts));
+  const start = checkout && (await lookForStart(checkout, checkouts)).start;
   if (!start) return null;
   const { apps } = portsOf(await findProject(dir), checkouts);
   if (strangePorts(start.command, apps).length === 0) return null;
@@ -156,12 +225,14 @@ export function choose(
   };
 }
 
-const ORIGIN = {
-  setup: "chosen",
-  last: "as it was started last",
-  main: "a guess, as the main checkout is started",
-  package: "a guess from package.json",
-};
+const originOf = ({ from }: Start, { worktreeChoice }: FoundStart): string =>
+  ({
+    setup: "chosen",
+    worktrees: `chosen for the worktrees of ${worktreeChoice?.main}`,
+    last: "as it was started last",
+    main: "a guess, as the main checkout is started",
+    package: "a guess from package.json",
+  })[from];
 
 const PORT_ORIGIN = {
   chosen: "chosen, --port none takes it back",
@@ -175,24 +246,35 @@ async function show(context: Context, typed: string | undefined): Promise<void> 
   const found = known ?? (await findProject(context.cwd));
   const { name, dir } = found;
   const { checkouts } = await context.registry.read();
-  const [start, scripts, main, project] = await Promise.all([
-    findStart(found, checkouts),
+  const [how, scripts, main, project, git] = await Promise.all([
+    lookForStart(found, checkouts),
     readScripts(dir),
     findMain(dir, checkouts),
     // Its folder can be gone, or have a broken portmates.json. The rest is worth showing then.
     findProject(dir).catch(() => null),
+    findGit(dir).catch(() => null),
   ]);
+  const { start, worktreeChoice } = how;
 
   out(`${name}, in ${printable(dir)}`);
   if (start) {
     const place = start.cwd === dir ? "" : `, in ${printable(start.cwd)}`;
-    out(`  Starts     ${asTyped(start.command)}${place}  (${ORIGIN[start.from]})`);
+    out(`  Starts     ${asTyped(start.command)}${place}  (${originOf(start, how)})`);
+  } else if (worktreeChoice) {
+    out(
+      `  Starts     nothing: the worktrees of ${worktreeChoice.main} start with ` +
+        `${printable(worktreeChoice.script)}, and this one doesn't have that script`,
+    );
   } else {
     out("  Starts     nothing yet: start it once with `portmates run -- <command>`");
   }
   const extras = known?.setup?.extras ?? [];
   const alongside = extras.map((extra) => `${printable(extra.name)}: ${asTyped(extra.command)}`);
   out(`  With it    ${alongside.join("\n             ") || "nothing"}`);
+  // Only a main checkout has them.
+  if (git && git.mainDir === undefined) {
+    out(`  Worktrees  ${sayWorktrees(known?.worktreeScript, scripts)}`);
+  }
   if (project) out(`  Port       ${sayPorts(portsOf(project, checkouts), project, known)}`);
   if (scripts.length > 0) {
     out(`  Scripts    ${scripts.map((script) => printable(script.name)).join(", ")}`);
@@ -201,6 +283,14 @@ async function show(context: Context, typed: string | undefined): Promise<void> 
     out(`\nChoose with \`portmates setup ${which}--start <script> --with <script>\`.`);
   }
   if (main) mentionMain(context, extras, main);
+}
+
+/** What starts in its worktrees, and how to change that. */
+function sayWorktrees(script: string | undefined, scripts: Script[]): string {
+  if (script === undefined) return "start as it does  (--worktrees <script> changes that)";
+  const isThere = scripts.some(({ name }) => name === script);
+  const where = isThere ? "" : ", though the package.json here has no such script";
+  return `start with ${printable(script)}  (chosen${where}, --worktrees none takes it back)`;
 }
 
 /** "3005  (chosen)", or "3000 (web) and 3001 (admin)  (from /code/shop/portmates.json)" */
