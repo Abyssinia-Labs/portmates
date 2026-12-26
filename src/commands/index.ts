@@ -24,7 +24,7 @@ Usage: portmates [command]
   (no command)      Open the dashboard, to see, open and stop projects
   run -- <command>  Start this folder's project
   start [name]      Start a project in the background, as it was started last
-  setup [name]      Show or choose what starts for a project
+  setup [name]      Show or choose what starts for a project, and its port
   output [name]     Show what a project started in the background prints
   stop [name]       Stop a project and everything it started
   stop --all        Stop every project
@@ -82,8 +82,11 @@ another program has the port, or the proxy didn't start, its address doesn't lea
 it: you are told why, and the exit code is 1, though the project runs. If it
 ends before that, or takes longer than 120 seconds or --timeout, the exit code is
 1, and also as soon as it turns out to use another port than Portmates expects: you
-then get the portmates.json that puts that right. The project isn't stopped when it
+then get the command that puts that right. The project isn't stopped when it
 takes too long or uses another port.
+
+A command with a port in braces that isn't the project's isn't started, because no
+port would be filled in. You then get the command that sets the project's port.
 
 A worktree isn't started while its dependencies aren't installed. You then get the
 command that installs them.`,
@@ -97,20 +100,29 @@ command that installs them.`,
     help: `Usage: portmates setup [name]
        portmates setup [name] [--start <script>] [--with <script>]...
        portmates setup [name] --none
+       portmates setup [name] --port <port>
+       portmates setup [name] --port none
 
-Shows what starts for a project, or chooses it by the names of its package.json's
-scripts. --start is the main command. Without it, that stays as it was started
+Shows what starts for a project and its port, or chooses them. What starts is chosen
+by the names of its package.json's scripts. --start is the main command. Without it, that stays as it was started
 last. Each --with starts and stops together with it, such as dev:convex, and its
 output goes with the project's. What you give replaces an earlier choice, and
 --none removes it.
 It counts when Portmates starts the project in the background: \`portmates run\`
 runs exactly the command it is given. Your choice is kept by Portmates, not in the
 project's files, and only for this folder, not for the repository's other worktrees.
+
+--port is the port that the project is usually on, when that isn't 3000: the one that
+its sign-in callback names. Worktrees follow the choice for their main checkout until
+they have their own. It also works before the first start, and --port none goes back.
+A portmates.json that names ports counts before it. A project with several ports
+needs that file. A project that runs keeps its port until its next start.
 Without a name, it is the project of the current folder.`,
     options: {
       start: { type: "string" },
       with: { type: "string", multiple: true },
       none: { type: "boolean" },
+      port: { type: "string", multiple: true },
     },
     maxNames: 1,
     start: (context, [name], flags) =>
@@ -118,6 +130,7 @@ Without a name, it is the project of the current folder.`,
         start: flags.start as string | undefined,
         extras: (flags.with as string[] | undefined) ?? [],
         none: flags.none === true,
+        ports: (flags.port as string[] | undefined) ?? [],
       }),
   },
   output: {
@@ -273,7 +286,10 @@ Starts the project of the current folder, for example:
 
 Its servers move to private ports by themselves when they are Node programs.
 For others, write {3000} where the command takes the port:
-  portmates run -- wrangler dev --port {3000}`;
+  portmates run -- wrangler dev --port {3000}
+
+If the project is usually on another port, choose that once and write that one:
+  portmates setup --port 8787`;
 
 /** Runs one command line and resolves with the exit code: 2 for a mistake in the command line. */
 export async function main(argv: string[], context: Context): Promise<number> {

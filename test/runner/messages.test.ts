@@ -81,11 +81,18 @@ describe("messages", { concurrency: true }, () => {
       project.stdout,
       new RegExp(`^${web},--port=\\{3000\\},\\{3000\\},a\\{12\\},\\{123456\\}$`, "m"),
     );
-    assert.deepEqual(project.stderr.split("\n").slice(0, 2), [
-      "portmates: {3000} isn't one of this project's ports. Did you mean {4311} or {4312}?",
-      "portmates: x?: {4313} isn't one of this project's ports. Did you mean {4311} or {4312}?",
-    ]);
-    assert.equal(project.stderr.match(/isn't one of/g)?.length, 2);
+    const [first = "", config, second] = project.stderr.split("\n");
+    assert.match(
+      first,
+      /^portmates: Its command has \{3000\}, but Portmates only knows port 4311 and 4312\./,
+    );
+    const apps = { web: { port: 4311 }, admin: { port: 4312 }, app2: { port: 3000 } };
+    assert.deepEqual(JSON.parse(config ?? ""), { apps });
+    assert.deepEqual(
+      [second],
+      ["portmates: x?: {4313} isn't one of this project's ports. Did you mean {4311} or {4312}?"],
+    );
+    assert.equal(project.stderr.match(/isn't one of/g)?.length, 1);
     // As it was typed, so that it means the same next time.
     const start = project.runs.find((record) => record?.start)?.start;
     assert.deepEqual(start, { command: given, cwd, extras: [extra] });

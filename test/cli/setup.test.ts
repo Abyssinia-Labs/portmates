@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { folder, git, repository, tempFolder } from "../registry/helpers.ts";
+import { config, folder, git, repository, tempFolder } from "../registry/helpers.ts";
 import { fake } from "./fakes.ts";
 
 /** The current folder is shop, which isn't registered and has three scripts. */
@@ -97,4 +97,88 @@ test("in a worktree, setup says which extras the main checkout has, and why not 
   const chosen = await portmates("setup", "--with", "dev:convex");
   assert.match(chosen.out, /^shop-fix, .*With it +dev:convex: npm run dev:convex/s);
   assert.doesNotMatch(chosen.out, /also starts/);
+});
+
+test("setup --port chooses the port, before the first start too, and takes it back", async (t) => {
+  const { portmates, dir, checkouts, running, context, root } = setUp(t);
+  const ports = async () => (await checkouts()).map((one) => one.ports.map((p) => p.publicPort));
+  assert.match((await portmates("setup")).out, /Port +3000 {2}\(taken for granted, --port/);
+  assert.deepEqual(await portmates("setup", "--port", "none"), await portmates("setup"));
+  assert.deepEqual(await checkouts(), []);
+
+  const { code, out, err } = await portmates("setup", "--port", "4519");
+  assert.deepEqual([code, err], [0, ""]);
+  assert.match(out, /Port +4519 {2}\(chosen, --port none takes it back\)/);
+  assert.deepEqual(await ports(), [[4519]]);
+  assert.deepEqual(readdirSync(dir).sort(), [".git", "bun.lock", "package.json"]);
+
+  // Each choice leaves the other alone.
+  await portmates("setup", "--start", "dev");
+  await portmates("setup", "--none");
+  assert.deepEqual(await ports(), [[4519]]);
+
+  running.add("shop");
+  context.cwd = root;
+  const later = await portmates("setup", "shop", "--port", "4520");
+  assert.match(later.out, /shop is running, so this applies when .*portmates stop shop\n$/);
+  running.clear();
+  assert.match((await portmates("setup", "shop", "--port", "none")).out, /Port +3000/);
+  assert.deepEqual(await ports(), [[3000]]);
+});
+
+test("setup --port says that a port can be shared, and what is left to do", async (t) => {
+  const { portmates, dir, context, root } = setUp(t);
+  const { registry } = context;
+  await registry.ensure(folder(root, "blog"));
+  const shared = await portmates("setup", "--port", "3000");
+  assert.match(shared.out, /Port 3000 is also the port of blog\. That is fine/);
+  assert.doesNotMatch((await portmates("setup", "--port", "4519")).out, /also the port/);
+
+  const start = { command: ["wrangler", "dev", "--port", "{4519}"], cwd: dir };
+  await registry.setRun("shop", { pid: process.pid, startedAt: Date.now(), start });
+  await registry.setRun("shop", null);
+  assert.doesNotMatch((await portmates("setup", "--port", "4519")).out, /in braces/);
+  const stale = await portmates("setup", "--port", "4520");
+  assert.match(stale.out, /\nportmates start shop -- wrangler dev --port \{4520\}\n$/);
+});
+
+test("setup --port refuses what wouldn't count, and changes nothing", async (t) => {
+  const { portmates, checkouts, dir } = setUp(t);
+  const fails = async (code: number, message: RegExp, ...argv: string[]) => {
+    const result = await portmates("setup", ...argv);
+    assert.deepEqual([result.code, result.out], [code, ""]);
+    assert.match(result.err, message);
+  };
+  for (const port of ["80", "42001", "70000", "3000,3001", "web", ""]) {
+    await fails(2, /takes a port from 1024 to 65535.*42000 to 42999/, "--port", port);
+  }
+  await fails(2, /several needs a portmates\.json.*"admin"/, "--port", "3000", "--port", "3001");
+  await fails(1, /no script called "nope"/, "--start", "nope", "--port", "4519");
+
+  config(dir, { apps: { web: { port: 3005 } } });
+  await fails(1, /portmates\.json says 3005 \(web\), and that file counts/, "--port", "4519");
+  assert.deepEqual(await checkouts(), []);
+  assert.equal((await portmates("setup", "--port", "3005")).code, 0, "that is so already");
+
+  config(dir, {});
+  await portmates("setup", "--port", "4519");
+  config(dir, { apps: { web: { port: 3005 } } });
+  const both = await portmates("setup");
+  assert.match(
+    both.out,
+    /Port +3005 {2}\(from .*portmates\.json, which counts before 4519, chosen/,
+  );
+});
+
+test("in a worktree, setup shows the main checkout's port until there is an own one", async (t) => {
+  const { portmates, dir, context, root } = setUp(t);
+  await portmates("setup", "--port", "4519");
+  const tree = join(root, "fix");
+  git(dir, "worktree", "add", "-q", tree);
+  context.cwd = tree;
+  assert.match((await portmates("setup")).out, /Port +4519 {2}\(chosen for the main checkout\)/);
+  const own = await portmates("setup", "--port", "4520");
+  assert.match(own.out, /^shop-fix, .*Port +4520 {2}\(chosen,/s);
+  const again = await portmates("setup", "--port", "4519");
+  assert.doesNotMatch(again.out, /also the port/, "a worktree has its repository's port anyway");
 });

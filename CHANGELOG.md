@@ -8,6 +8,9 @@ What changes for people who use Portmates. Versions follow
 - `portmates update` installs the latest version, with the package manager that installed the one
   you have, and says what changed. `portmates update --check` only looks.
 - Each port can have its own project at plain `localhost`. `portmates use shop` changes only the ports that shop has, and `portmates use --none` takes a project or a port.
+- `portmates setup --port 4519` sets a project's port without a `portmates.json`. When a project
+  turns out to be on another port, or its start command launches the server and ends, Portmates
+  says so and gives the command that puts it right.
 
 ## 0.2.0
 

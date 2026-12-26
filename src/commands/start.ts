@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { exists, findProject } from "../config.ts";
+import { exists, findProject, portsOf } from "../config.ts";
 import { type MissingDependencies, missingDependencies } from "../dependencies.ts";
-import { explainElsewhere } from "../elsewhere.ts";
+import { explainElsewhere, explainStrangePorts, strangePorts } from "../elsewhere.ts";
 import { startOf } from "../registry.ts";
 import { findOutside, findStart, silentApps } from "../status.ts";
 import { type Checkout, PortmatesError, type StartCommand } from "../types.ts";
@@ -65,8 +65,10 @@ export async function start(
       extras: known?.setup?.extras ?? [],
     });
   const found = given ?? usual;
+  // Not what the registry has: that is only brought up to date by the run itself.
+  const { apps } = portsOf(await findProject(dir), checkouts);
   if (!found) {
-    const port = ("ports" in project ? project.ports : project.apps)[0]?.publicPort;
+    const port = apps[0]?.publicPort;
     const words = name === undefined ? "start" : `start ${known?.name}`;
     throw new PortmatesError(
       `Portmates doesn't know how to start ${known?.name ?? "this project"}: no earlier run is ` +
@@ -75,6 +77,12 @@ export async function start(
         "If its server isn't a Node program, write its usual port in braces where the command " +
         `takes it, for example: portmates ${words} -- wrangler dev --port {${port}}`,
     );
+  }
+  // The program would get the braces themselves, so it can't come up where it is expected.
+  const strange = strangePorts(found.command, apps);
+  if (strange.length > 0) {
+    const why = await explainStrangePorts(dir, found.command, apps, strange, checkouts);
+    throw new PortmatesError(`${known?.name ?? project.name} wasn't started. ${why}`);
   }
   // Before a new folder is registered, too.
   await refuseWithoutDependencies(project);
@@ -189,7 +197,8 @@ async function untilReady(
   let checkout: Checkout;
   for (;;) {
     // Each time anew: it may have ended, and a start can change its ports.
-    checkout = findByName(await context.registry.read(), name);
+    const state = await context.registry.read();
+    checkout = findByName(state, name);
     if (!context.isRunning(checkout)) {
       // What is kept after a run in a terminal is from an earlier one.
       const output = background ? await said(context, name) : "";
@@ -201,8 +210,8 @@ async function untilReady(
     const elsewhere = checkout.run?.elsewhere ?? [];
     if (elsewhere.length > 0) {
       throw new PortmatesError(
-        `${await explainElsewhere(checkout, silent, elsewhere)}\n` +
-          `${name} was not stopped. With that file in place, run \`portmates stop ${name}\` and ` +
+        `${await explainElsewhere(checkout, silent, elsewhere, state.checkouts)}\n` +
+          `${name} was not stopped. With that in place, run \`portmates stop ${name}\` and ` +
           "start it again.",
       );
     }

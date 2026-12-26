@@ -364,7 +364,7 @@ test("start --wait ends as soon as the project answers on another port", async (
     "shop doesn't answer on port 3001, where Portmates expects it, but it does on 4321.",
     `If that is where it always runs, this has to be in ${join(dir, "portmates.json")}:`,
     '{ "apps": { "web": { "port": 3000 }, "admin": { "port": 4321 } } }',
-    "shop was not stopped. With that file in place, run `portmates stop shop` and start it again.",
+    "shop was not stopped. With that in place, run `portmates stop shop` and start it again.",
     "",
   ]);
 
@@ -415,6 +415,35 @@ test("start says when the project also runs outside Portmates, and how to stop t
 
   context.findListeners = () => Promise.reject(new PortmatesError("lsof failed"));
   assert.deepEqual(await portmates("start"), { code: 0, out: already.out, err: "" });
+});
+
+test("start refuses a port in braces that it couldn't fill in", async (t) => {
+  const { portmates, calls, context, dir, names } = setUp(t);
+  const command = ["--", "bun", "cli.ts", "--port", "{4519}"];
+  const unknown = await portmates("start", "--wait", ...command);
+  assert.deepEqual([unknown.code, unknown.out], [1, ""]);
+  assert.match(unknown.err, /^shop wasn't started\. Its command has \{4519\}, but .* port 3000/);
+  assert.match(unknown.err, /\nportmates setup --port 4519\n/);
+  assert.deepEqual([calls, await names()], [[], []], "nothing was started or registered");
+
+  await portmates("setup", "--port", "4519");
+  assert.equal((await portmates("start", ...command)).code, 0);
+  assert.ok(calls.includes(`startInBackground shop: bun cli.ts --port {4519} in ${dir}`));
+
+  // The remembered one too, when the port was changed since.
+  const start = { command: command.slice(1), cwd: dir };
+  await context.registry.setRun("shop", { pid: process.pid, startedAt: Date.now(), start });
+  await context.registry.setRun("shop", null);
+  await portmates("setup", "--port", "4520");
+  const stale = await portmates("start", "shop");
+  assert.equal(stale.code, 1);
+  assert.match(
+    stale.err,
+    /its port is 4520, .*write \{4520\}.*\nportmates setup shop --port 4519\n$/s,
+  );
+
+  // Braces that can mean something else are the program's own affair.
+  assert.equal((await portmates("start", "--", "grep", "x{4519}")).code, 0);
 });
 
 test("start --wait doesn't quote old output for a run in a terminal", async (t) => {

@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { PortmatesError } from "./types.ts";
+import { type Checkout, PortmatesError } from "./types.ts";
 
 export const CONFIG_FILE = "portmates.json";
 export const PRIVATE_PORTS = { first: 42000, last: 42999 };
@@ -22,8 +22,12 @@ export interface Project {
   name: string;
   /** As in Checkout: only for a linked worktree. */
   mainDir?: string;
-  /** Never empty; the first entry is the main app. */
+  /** Only in a linked worktree: the same place as `dir` in the main checkout. */
+  placeInMain?: string;
+  /** Never empty; the first entry is the main app. Without `portsFile`, only a guess. */
   apps: AppConfig[];
+  /** The portmates.json that names its ports, if one does. */
+  portsFile?: string;
   /** Whether git or a portmates.json says so, rather than it being just some folder. */
   marked: boolean;
 }
@@ -42,10 +46,45 @@ export async function findProject(dir: string): Promise<Project> {
   return {
     dir: root,
     name: toLabel(worktree ? `${base}-${worktree}` : base) || "project",
-    ...(git?.mainDir !== undefined && { mainDir: git.mainDir }),
-    apps: config?.apps ?? [{ app: "web", publicPort: 3000 }],
+    ...(git?.mainDir !== undefined && {
+      mainDir: git.mainDir,
+      placeInMain: inMain(root, git.top, git.mainDir),
+    }),
+    apps: config?.apps ?? onlyApp(3000),
+    ...(configured && config?.apps && { portsFile: configured.file }),
     marked: configured !== null || top !== null,
   };
+}
+
+/** The apps of a project of which only one port is known. */
+const onlyApp = (publicPort: number): AppConfig[] => [{ app: "web", publicPort }];
+
+export interface KnownPorts {
+  /** Never empty; the first entry is the main app. */
+  apps: AppConfig[];
+  /**
+   * Who says so: a portmates.json; a choice for this folder, or for the main checkout of
+   * this worktree; or nobody, and then it is the usual port.
+   */
+  from: "file" | "chosen" | "main" | "assumed";
+}
+
+/**
+ * The ports a project has at its next run. The file goes first: it can name several, and
+ * whoever reads it in the project expects it to count. A worktree follows its main
+ * checkout's choice, as it does for the file and for the start command.
+ */
+export function portsOf(
+  { dir, placeInMain, apps, portsFile }: Project,
+  checkouts: Checkout[],
+): KnownPorts {
+  if (portsFile !== undefined) return { apps, from: "file" };
+  const chosenFor = (place?: string) =>
+    checkouts.find((checkout) => checkout.dir === place)?.chosenPort;
+  const own = chosenFor(dir);
+  if (own !== undefined) return { apps: onlyApp(own), from: "chosen" };
+  const main = chosenFor(placeInMain);
+  return main === undefined ? { apps, from: "assumed" } : { apps: onlyApp(main), from: "main" };
 }
 
 /**
@@ -197,7 +236,10 @@ function repositoryName(commonDir: string): string {
   return own.startsWith(".") ? basename(dirname(commonDir)) : own.replace(/\.git$/, "");
 }
 
-async function readConfig(file: string): Promise<{ name: string | null; apps: AppConfig[] }> {
+/** Null for what it doesn't say. */
+async function readConfig(
+  file: string,
+): Promise<{ name: string | null; apps: AppConfig[] | null }> {
   const fail = (problem: string, fix: string): never => {
     throw new PortmatesError(`${file}: ${problem} ${fix}`);
   };
@@ -229,7 +271,7 @@ async function readConfig(file: string): Promise<{ name: string | null; apps: Ap
     name = config.name;
   }
 
-  if (config.apps === undefined) return { name, apps: [{ app: "web", publicPort: 3000 }] };
+  if (config.apps === undefined) return { name, apps: null };
   if (!isObject(config.apps) || Object.keys(config.apps).length === 0) {
     return fail('"apps" must list at least one app.', example);
   }

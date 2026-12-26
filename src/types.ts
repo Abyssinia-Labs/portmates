@@ -95,6 +95,8 @@ export interface Checkout {
   } | null;
   /** Missing until a person chose something. Never copied to other worktrees. */
   setup?: Setup;
+  /** Chosen with `portmates setup --port`. Counts while no portmates.json names its ports: see portsOf. */
+  chosenPort?: number;
   /** Missing for a project that hasn't run since Portmates began to keep this. */
   lastRun?: LastRun;
   /** Never stopped for not being used. */
@@ -150,6 +152,8 @@ export interface Registry {
     noted: { usedAt?: number; elsewhere?: number[] },
   ): Promise<void>;
   setSetup(name: string, setup: Setup): Promise<void>;
+  /** Null: back to how it is without a choice. A running project keeps its ports until its next run. */
+  setPort(name: string, port: number | null): Promise<void>;
   setKeepOn(name: string, keepOn: boolean): Promise<void>;
   /** Null: back to IDLE_HOURS. */
   setIdleHours(hours: number | null): Promise<void>;
@@ -200,6 +204,14 @@ export interface WrongPort {
   shared: boolean;
   /** Which port belongs to which app can't be told. */
   isGuess: boolean;
+  /**
+   * What `portmates setup <name> --port <port>` can put right instead of the file. Missing
+   * when a portmates.json names the ports, or when there are several apps. `isMain`: the
+   * name is the main checkout's, whose port this worktree follows.
+   */
+  choose?: { name: string; port: number; isMain: boolean };
+  /** That port was set since the project started, so all it needs is a new start. */
+  isSet?: true;
 }
 
 export interface ProjectStatus {

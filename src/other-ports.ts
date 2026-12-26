@@ -105,7 +105,7 @@ export async function watchElsewhere(
     // A server on the public port itself is explained in another way.
     const escaped = new Set(listeners.map(({ port }) => port));
     if (silent.every(({ publicPort }) => escaped.has(publicPort))) return change([]);
-    const backends = own.filter(({ command }) => BACKENDS.includes(command.slice(0, 16)));
+    const backends = own.filter(isBackend);
     const candidates = distinct(
       listeners.filter(
         ({ pid, port }) =>
@@ -155,7 +155,12 @@ export async function watchElsewhere(
 
 const load = (elapsed: number): number => elapsed * QUIET_LOAD;
 
-const couldBeConfigured = (port: number): boolean => isPublicPort(port) && port < FIRST_RANDOM_PORT;
+export const isBackend = ({ command }: { command: string }): boolean =>
+  BACKENDS.includes(command.slice(0, 16));
+
+/** Whether this can be an app's usual port, rather than one that a helper was given. */
+export const couldBeConfigured = (port: number): boolean =>
+  isPublicPort(port) && port < FIRST_RANDOM_PORT;
 
 /** The project's ports where nothing listens. */
 async function unanswered({ ports }: Checkout): Promise<PortMapping[]> {

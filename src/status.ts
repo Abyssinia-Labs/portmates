@@ -174,7 +174,7 @@ async function lookAtProjects(
           state: silent.length === 0 ? "ready" : isYoung(checkout) ? "starting" : "silent",
           hasOutput,
           ...(elsewhere.length > 0 && {
-            wrongPort: await findWrongPort(checkout, silent, elsewhere),
+            wrongPort: await findWrongPort(checkout, silent, elsewhere, checkouts),
           }),
         };
       }

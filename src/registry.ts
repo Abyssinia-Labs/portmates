@@ -15,6 +15,7 @@ import {
   numbered,
   PRIVATE_PORTS,
   type Project,
+  portsOf,
   RESERVED_NAME,
   toLabel,
 } from "./config.ts";
@@ -40,13 +41,14 @@ export function openRegistry(): Registry {
     async ensure(dir) {
       const project = await findProject(dir);
       return change(async (state) => {
+        const { apps } = portsOf(project, state.checkouts);
         const known = state.checkouts.find((checkout) => checkout.dir === project.dir);
         if (!known) {
           const checkout: Checkout = {
             name: nameFor(project, state),
             dir: project.dir,
             ...(project.mainDir !== undefined && { mainDir: project.mainDir }),
-            ports: await assignPorts(project.apps, [], state),
+            ports: await assignPorts(apps, [], state),
             run: null,
           };
           state.checkouts.push(checkout);
@@ -56,7 +58,7 @@ export function openRegistry(): Registry {
         else known.mainDir = project.mainDir;
         // A running project keeps the ports it was started with; edits apply at its next run.
         if (!isRunning(known)) {
-          known.ports = await assignPorts(project.apps, known.ports, state);
+          known.ports = await assignPorts(apps, known.ports, state);
         }
         return known;
       });
@@ -168,6 +170,20 @@ export function openRegistry(): Registry {
           );
         }
         checkout.setup = setup;
+      }),
+
+    setPort: (name, port) =>
+      change(async (state) => {
+        const checkout = find(state, name);
+        if (port === null) delete checkout.chosenPort;
+        else if (isPublicPort(port)) checkout.chosenPort = port;
+        else throw new PortmatesError(`${port} can't be a project's port. Nothing was changed.`);
+        if (isRunning(checkout)) return;
+        // Now rather than at the next run, so that lists show it.
+        const project = await findProject(checkout.dir);
+        if (project.dir !== checkout.dir) return;
+        const { apps } = portsOf(project, state.checkouts);
+        checkout.ports = await assignPorts(apps, checkout.ports, state);
       }),
 
     setDefault: (name, ports) =>
@@ -522,9 +538,10 @@ const isCheckout = (value: unknown): value is Checkout =>
  * making the whole registry unreadable.
  */
 function dropNonsense(checkout: Checkout): void {
-  const { mainDir, setup, lastRun, run, keepOn } = checkout;
+  const { mainDir, setup, chosenPort, lastRun, run, keepOn } = checkout;
   if (mainDir !== undefined && !isFolder(mainDir)) delete checkout.mainDir;
   if (setup !== undefined && !isSetup(setup)) delete checkout.setup;
+  if (chosenPort !== undefined && !isPublicPort(chosenPort)) delete checkout.chosenPort;
   if (lastRun !== undefined && !isLastRun(lastRun)) delete checkout.lastRun;
   if (keepOn !== undefined && keepOn !== true) delete checkout.keepOn;
   if (run === null) return;

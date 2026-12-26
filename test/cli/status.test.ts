@@ -60,6 +60,7 @@ function sources(checkouts: Checkout[], overrides: Partial<StatusSources> = {}):
       noteStop: never("noteStop"),
       noteExtra: never("noteExtra"),
       setSetup: never("setSetup"),
+      setPort: never("setPort"),
       noteRun: never("noteRun"),
       setKeepOn: never("setKeepOn"),
       setIdleHours: never("setIdleHours"),
@@ -163,6 +164,7 @@ test("a project that answers elsewhere says so until its own port answers", asyn
     config: '{ "apps": { "app0": { "port": 5100 } } }',
     shared: false,
     isGuess: false,
+    choose: { name: "shop", port: 5100, isMain: false },
   });
   assert.equal((await read(up, [5100]))?.wrongPort, undefined);
   assert.equal((await read(down, []))?.wrongPort, undefined);

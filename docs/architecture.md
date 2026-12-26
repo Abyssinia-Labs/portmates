@@ -37,7 +37,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   checkout holds or that is in use when it is first given out.
 - `portmates.json`, optional:
   `{ "name": "shop", "apps": { "web": { "port": 3000 }, "admin": { "port": 3001 } } }`.
-  Without it: one app, `web`, port 3000. A config that gains an app keeps the
+  Without `apps` in it: one app, `web`, on the chosen port (see "The port" below), or else
+  3000. A config that gains an app keeps the
   private ports already given out. Public ports are 1024-65535, unique per
   config, and outside the private range.
 
@@ -86,7 +87,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   127.0.0.1, so a server
   calling itself reaches itself. Unix sockets and other hosts are untouched.
 - `{3000}` in the command becomes that private port, for servers that aren't
-  Node (`wrangler dev --port {3000}`).
+  Node (`wrangler dev --port {3000}`). A port in braces that the project doesn't have is left as
+  it is, and explained: see "A project on another port than expected".
 - Records the run in the registry, clears it at the end, passes signals on, and
   leaves no child processes behind. Refuses a second run of the same checkout,
   and refuses to start when something else already answers on a private port,
@@ -97,6 +99,15 @@ Each part is tested against small fakes of the others, kept in its own test fold
   commands, by process number and start time: often at first, whenever a port begins to
   answer, and then every 30 seconds. A daemon that moves away while the command goes on
   left on purpose, and is forgotten.
+- **A command that launched the server and ended** by itself, not by a signal, nor with an error
+  while something was on the project's own port (that is a crash): right before anything is
+  ended, the run looks what its processes listen on, extras and known backends aside. Those that
+  carry its `PORTMATES_RUN` but moved away count too; one that has just started gets up to 3 seconds to
+  open its port. If any listens where an app could be, the output names the program and the port,
+  says whether it ended with the run or goes on and how to stop it, and what to do: start the
+  command that keeps running, after `portmates setup --port` if the port isn't the project's.
+  That is one line, because a failed `start --wait` quotes only the last three. It says what was
+  listening, not that this was the server: nobody can tell.
 - **After a crash or a kill** (an end with an error that nobody asked for), what had
   started since the last look ends too. It is found by `PORTMATES_RUN` in its
   environment, which is different for every run. After a normal stop such a late daemon
@@ -319,7 +330,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
 - **Config:** a worktree without a `portmates.json` of its own uses the one in the
   same place in the main checkout, because many people don't commit it. Without
   this a project on port 3005 would get 3000 in its worktrees, and every sign-in
-  there would fail. Only read, never copied.
+  there would fail. Only read, never copied. For the same reason it follows a port chosen for
+  the main checkout, until one is chosen for the worktree itself.
 - **How to start** (`findStart`), the first of these that there is:
   1. what the person chose for this checkout (`setup.start`);
   2. as it was started last (`lastRun`);
@@ -346,7 +358,7 @@ Each part is tested against small fakes of the others, kept in its own test fold
   (`readScripts` in `src/status.ts`: name and text), started through the package
   manager as in the guess. A script is one of: the main command, an extra, or
   neither. Choosing is what a person confirms, so a chosen command isn't a guess.
-- `setSetup` with neither a start nor extras removes the entry.
+- `setSetup` with neither a start nor extras removes the entry. It leaves the port alone.
 - **Only in the background.** `portmates run -- <command>` in a terminal runs
   exactly that command. `startInBackground` hands the extras to its run in
   `PORTMATES_EXTRAS`, which the project doesn't get to see.
@@ -363,6 +375,28 @@ Each part is tested against small fakes of the others, kept in its own test fold
   started at all counts as failed. The run's `failed` is about the main command.
 - Stopping leaves no process behind, extras and what they started included.
 - `run.extras` lists all extras from the moment the run is recorded with `start`.
+
+### The port
+
+- `portmates setup --port <port>` keeps `chosenPort` for the checkout, `setPort` in the registry.
+  `--port none` removes it. It isn't part of `setup`: what starts and the port are chosen, shown
+  and taken back separately, so `--none` doesn't move a project to another port by surprise.
+- **What counts** (`portsOf`), the first of these that there is:
+  1. a `portmates.json` that has `apps`, the main checkout's for a worktree too;
+  2. what was chosen for this checkout;
+  3. what was chosen for the main checkout;
+  4. 3000.
+- The file goes first, because it can name several ports, and because whoever finds it in the
+  project expects it to count. `setup --port` is then refused, naming the file, rather than kept
+  without effect. An earlier choice stays, and `setup` says that it doesn't count.
+- Worktrees follow it as they follow the start command. Extras are the exception, not this: a
+  port sends nothing to a backend, and a sign-in callback is the same in all worktrees.
+- One port only. Several need names, and their order says which is the main one: that is what
+  the file is for, and the message says so.
+- A stopped project has its new port at once, a running one at its next run. The private port
+  stays. When the known command has another port in braces, `setup` gives the one to use.
+- A port that other projects have as well is fine, and `setup` says that.
+- It works for a folder that isn't registered yet, and registers it.
 
 ## Stopping all, and resuming
 
@@ -409,8 +443,15 @@ Each part is tested against small fakes of the others, kept in its own test fold
 
 ## A project on another port than expected
 
-- Portmates takes 3000 for granted without a `portmates.json`. When a project
-  listens somewhere else, it says so within about 10 seconds, not after 120.
+- Portmates takes 3000 for granted until a `portmates.json` or `setup --port` says otherwise. When
+  a project listens somewhere else, it says so within about 10 seconds, not after 120.
+- **A port in braces that the project doesn't have** (`explainStrangePorts`): `portmates start`
+  doesn't start such a command, whether it was given or remembered, and registers nothing. The
+  program would get the braces themselves as its port, so waiting for it can't succeed. The
+  message has the `portmates setup --port` that puts it right; with several ports, the
+  `portmates.json`. Only braces that can hardly mean anything else count, so not `x{1000}` or
+  `${3000}`. `portmates run`, `resume` and the dashboard start it and only say the same first,
+  so `run` is the way around it.
 - **Runner:** while one of the project's ports doesn't answer, it looks now and then
   at what its main command's processes listen on. A port counts when it answers "/"
   with a page, a redirect or a browser login, and is none of the project's public or
@@ -419,12 +460,16 @@ Each part is tested against small fakes of the others, kept in its own test fold
   opens for itself. While another program, or a script of the project that started the
   server, may still start the app, it waits 90 seconds. When in doubt, nothing is said:
   a slow start is no wrong port. So a server whose "/" shows no page isn't found.
-- It then says which port that is, and gives the `portmates.json` to add, complete,
-  keeping the name and the other apps of the one that is there. It notes the ports in
+- It then says which port that is, and gives the `portmates setup <name> --port <port>` that puts
+  it right. For a worktree that is about the main checkout, if that is registered and the worktree
+  has no choice of its own. Where a `portmates.json` counts, or there are several apps, it gives
+  that file instead, complete, keeping the name and the other apps of the one that is there. If
+  the port was set since the start, it only says that a new start is needed. It notes the ports in
   `run.elsewhere`, and an empty list once every port answers after all.
 - **`start --wait`** ends at once with code 1 and the same explanation. As with a
   timeout, the project isn't stopped, and the message says how to.
-- The status has the same in parts (`wrongPort`), and the dashboard shows it.
+- The status has the same in parts (`wrongPort`). The dashboard shows the file, which always
+  works; `choose` and `isSet` are there for it to offer the port instead.
 - Portmates never writes the file itself.
 
 ## Started outside Portmates

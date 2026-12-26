@@ -7,12 +7,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { adoptOutput, onNewLine } from "./background.ts";
 import { managerOf } from "./dependencies.ts";
-import { explainElsewhere } from "./elsewhere.ts";
+import {
+  choosing,
+  explainElsewhere,
+  explainStrangePorts,
+  strangePorts,
+  whoseChoice,
+} from "./elsewhere.ts";
 import { type Extras, printable, readExtras, startExtras } from "./extras.ts";
 import { Family } from "./family.ts";
 import { endLeftovers } from "./leftovers.ts";
-import { answersOn, canConnect, findListeners } from "./listeners.ts";
-import { watchElsewhere } from "./other-ports.ts";
+import { answersOn, canConnect, findListeners, listenersOf } from "./listeners.ts";
+import { couldBeConfigured, isBackend, watchElsewhere } from "./other-ports.ts";
 import { hookDir } from "./paths.ts";
 import {
   commandLines,
@@ -30,7 +36,7 @@ import {
   withMarker,
 } from "./processes.ts";
 import { isOurProxy } from "./proxy/index.ts";
-import { isRunning } from "./registry.ts";
+import { isAlive, isRunning } from "./registry.ts";
 import {
   type Checkout,
   type Ending,
@@ -62,6 +68,8 @@ const FOLLOW_MS = { first: 250, last: 30_000, unsure: 1_000 };
 const USED_MS = 5 * 60_000;
 /** How long finding the name of a program on a public port may keep the project waiting. */
 const LOOK_MS = 2_000;
+/** How long a server that the command left running may take to open its port, once it started. */
+const OPEN_MS = 2_000;
 
 /** Runs the command with its ports remapped. Resolves with its exit code. */
 export async function runProject(options: RunOptions): Promise<number> {
@@ -92,7 +100,7 @@ export async function runProject(options: RunOptions): Promise<number> {
       await refuseBusyPorts(checkout);
       // Nothing gets wiped in a file, and there it would only stand in front of an error.
       if (!background) sayHowToOpen(name);
-      sayWrongPorts(options.command, ports);
+      await sayStrangePorts(registry, checkout, options.command);
       for (const extra of wanted) sayWrongPorts(extra.command, ports, extra.name);
       const ownGroup = listProcesses(process.pid).then(([own]) => own?.group);
       const explained = await sayWhatIsBlocked(checkout);
@@ -137,8 +145,15 @@ export async function runProject(options: RunOptions): Promise<number> {
       if (background) sayHowToOpen(name);
 
       const said = { explained, warnings };
-      const code = await supervise(registry, run, main, extras, checkout, stop, said, (elsewhere) =>
-        note({ elsewhere }),
+      const { code, launched } = await supervise(
+        registry,
+        run,
+        main,
+        extras,
+        checkout,
+        stop,
+        said,
+        (elsewhere) => note({ elsewhere }),
       );
       await extras.finish();
       await recorded;
@@ -151,6 +166,7 @@ export async function runProject(options: RunOptions): Promise<number> {
             : `${name} ended by itself, with code ${code}.`,
         );
       }
+      if (launched.length > 0) await sayLaunched(registry, checkout, launched).catch(() => {});
       return code;
     } finally {
       // Without an ending the command never ran: it couldn't be started, or was stopped before.
@@ -292,7 +308,28 @@ function fillPorts(part: string, ports: PortMapping[]): string {
   });
 }
 
-/** Only a hint, because braces around a number can also mean something else. */
+/**
+ * `portmates start` refuses such a command. Here somebody is looking at it, and braces around
+ * a number can also mean something else, so it is only said.
+ */
+async function sayStrangePorts(
+  registry: Registry,
+  { dir, ports }: Checkout,
+  command: string[],
+): Promise<void> {
+  const strange = strangePorts(command, ports);
+  if (strange.length > 0) {
+    try {
+      const { checkouts } = await registry.read();
+      return say(await explainStrangePorts(dir, command, ports, strange, checkouts));
+    } catch {
+      // Its portmates.json can't be read any more, for example.
+    }
+  }
+  sayWrongPorts(command, ports);
+}
+
+/** For what isn't clearly a port, and for extras, whose commands nobody types here. */
 function sayWrongPorts(command: string[], ports: PortMapping[], extra?: string): void {
   const own = ports.map(({ publicPort }) => `{${publicPort}}`);
   const used = command.flatMap((part) => part.match(/\{\d{4,5}\}/g) ?? []);
@@ -449,7 +486,7 @@ async function supervise(
   stop: StopSignals,
   said: Said,
   noteElsewhere: (ports: number[]) => void,
-): Promise<number> {
+): Promise<{ code: number; launched: Launched[] }> {
   const roots = [child.pid as number, ...extras.pids];
   const family = new Family(run, roots);
   let looked: Promise<unknown> = Promise.resolve();
@@ -488,10 +525,14 @@ async function supervise(
         const [likely] = ports;
         if (likely === undefined || likely === explained) return;
         explained = likely;
-        void explainElsewhere(checkout, silent, ports).then((text) => {
-          if (search.signal.aborted) return;
-          warn(said, `${text}\nWith that in place, stop ${checkout.name} and start it again.`);
-        });
+        void registry
+          .read()
+          .then(({ checkouts }) => explainElsewhere(checkout, silent, ports, checkouts))
+          .then((text) => {
+            if (search.signal.aborted) return;
+            warn(said, `${text}\nWith that in place, stop ${checkout.name} and start it again.`);
+          })
+          .catch(() => {});
       },
     },
     search.signal,
@@ -515,6 +556,10 @@ async function supervise(
     // that it started just before may stay.
     if (!stop.first && (await exited) !== 0) known.push(...(await lostBy(family, run, list)));
   }
+  const isOwnEnd = !stop.first && endedByItself(await exited);
+  const mine = isOwnEnd ? await launchedBy(run, known, extras.pids, list).catch(() => []) : [];
+  // Before anything is ended: afterwards nobody can tell what it did.
+  const listening = await listeningOf(mine, checkout.ports);
   if (stop.first && stop.first !== "SIGTERM" && !hasExited.aborted) {
     // A terminal sends these to the whole group, and programs like bun count on that.
     if (!inTerminal()) signalAll(known, stop.first);
@@ -543,7 +588,128 @@ async function supervise(
       impatience,
     ]);
   }
-  return exited;
+  // What the command left on purpose goes on, and may need a moment before it listens.
+  const ended = new Set(known.map(({ pid }) => pid));
+  const staying = mine.filter(({ pid }) => !ended.has(pid));
+  const deadline = Math.max(...staying.map(({ startedAt }) => startedAt)) + 1_000 + OPEN_MS;
+  while (staying.length > 0 && !stop.first) {
+    const now = await listeningOf(staying, checkout.ports);
+    const isLast = Date.now() > deadline || !staying.some(({ pid }) => isAlive(pid));
+    if (now.length === 0 && !isLast) {
+      await Promise.race([delay(100), stop.received(1)]);
+      continue;
+    }
+    listening.push(...now.filter(({ pid }) => !listening.some((one) => one.pid === pid)));
+    break;
+  }
+  const code = await exited;
+  const usual = checkout.ports.map(({ publicPort }) => publicPort);
+  const launched = listening
+    // With an error while its server was in its place: that is a crash, not a launcher.
+    .filter(({ ports }) => code === 0 || !ports.some((port) => usual.includes(port)))
+    .map((one) => ({ ...one, isUp: isAlive(one.pid) }))
+    .filter(({ pid, isUp }) => isUp || ended.has(pid));
+  return { code, launched };
+}
+
+/** A program that the command had started and that listened when the command ended, or soon after. */
+interface Launched {
+  pid: number;
+  command: string;
+  /** The project's own ones as it knows them: 3000, not 42000. */
+  ports: number[];
+  /** It goes on, although the run is over. */
+  isUp: boolean;
+}
+
+/** Not by a signal, as when it was killed or when the Mac shuts down. */
+const endedByItself = (code: number): boolean => code < 128;
+
+/**
+ * What this run had started and is still there: what it is about to end, and what moved away
+ * from it. Without the extras, which are known not to be the app, and what is below them.
+ */
+async function launchedBy(
+  run: Known,
+  known: Known[],
+  extras: number[],
+  list: () => Promise<ProcessInfo[]>,
+): Promise<ProcessInfo[]> {
+  const all = (await list()).filter(({ zombie }) => !zombie);
+  // Starts are in whole seconds.
+  const later = all.filter(
+    ({ pid, startedAt }) => pid !== run.pid && startedAt + 1_000 > run.startedAt,
+  );
+  const marked = await withMarker(later, `PORTMATES_RUN=${runIdOf(run)}`);
+  const pids = new Set([...known, ...marked].map(({ pid }) => pid));
+  const beside = new Set(extras);
+  for (let size = -1; size !== beside.size; ) {
+    size = beside.size;
+    for (const { pid, parent } of all) if (beside.has(parent)) beside.add(pid);
+  }
+  return later.filter((one) => pids.has(one.pid) && !beside.has(one.pid) && !isBackend(one));
+}
+
+/** Which of these listen where an app could be. */
+async function listeningOf(
+  processes: ProcessInfo[],
+  ports: PortMapping[],
+): Promise<Omit<Launched, "isUp">[]> {
+  const found = new Map<number, { pid: number; command: string; ports: number[] }>();
+  // Only for a message: never a reason to disturb the end of the run.
+  const listeners = await listenersOf(processes.map(({ pid }) => pid)).catch(() => []);
+  for (const { pid, command, port } of listeners) {
+    const own = ports.find(({ privatePort }) => privatePort === port)?.publicPort;
+    if (own === undefined && !couldBeConfigured(port)) continue;
+    const one = found.get(pid) ?? { pid, command, ports: [] };
+    one.ports = [...new Set([...one.ports, own ?? port])];
+    found.set(pid, one);
+  }
+  return [...found.values()];
+}
+
+/**
+ * For a start command that launches the server and ends. On one line, because only the last
+ * lines of the output are quoted when a start fails.
+ */
+async function sayLaunched(
+  registry: Registry,
+  { name, dir, ports }: Checkout,
+  launched: Launched[],
+): Promise<void> {
+  const who = (some: Launched[]) =>
+    some.map((one) => `${describe(one)} on port ${one.ports.join(" and ")}`).join(", ");
+  const up = launched.filter(({ isUp }) => isUp);
+  const down = launched.filter(({ isUp }) => !isUp);
+  const parts: string[] = [];
+  if (down.length > 0) {
+    parts.push(
+      `When the command of ${name} ended, something it had started was listening: ${who(down)}. ` +
+        "That doesn't go on either, because a project ends with its command.",
+    );
+  }
+  if (up.length > 0) {
+    const pids = up.map(({ pid }) => pid).join(" ");
+    parts.push(
+      `The command of ${name} ended, but something it had started goes on: ${who(up)}. ` +
+        `Portmates doesn't look after that. Stop it with \`kill ${pids}\`.`,
+    );
+  }
+  const [port, ...others] = [...new Set(launched.flatMap((one) => one.ports))];
+  const isOwn = ports.some(({ publicPort }) => publicPort === port);
+  let first = "";
+  if (port !== undefined && others.length === 0 && !isOwn && ports.length === 1) {
+    const { checkouts } = await registry.read();
+    const choice = await whoseChoice(dir, checkouts);
+    first = choice.file
+      ? `change the port in ${printable(choice.file)} to ${port}, and `
+      : `choose its port with \`${choosing(choice.name ?? name, port)}\`, and `;
+  }
+  parts.push(
+    `If that is the project's server, ${first}start the command that keeps running, not one ` +
+      `that launches it: portmates start ${name} -- <command>`,
+  );
+  say(parts.join(" "));
 }
 
 /** Keeps up with what the commands start, until `signal`. Often at first, when most of it does. */

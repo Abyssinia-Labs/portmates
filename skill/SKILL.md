@@ -23,19 +23,27 @@ the real one before the first start:
    config (such as `server.port` in `vite.config.ts`), the README and `.env.example`.
    Its `SITE_URL` or sign-in callback address says which one counts.
 2. If it is 3000, or a `portmates.json` names it already, there is nothing to set up.
-   If it is another one, Portmates needs a
-   `portmates.json` in the repository's top folder, or in the main checkout's for a
-   worktree. If the person asked you to set the project up in Portmates, add it and say
-   so. Otherwise ask first. Leave it uncommitted unless they want it committed: it
-   works either way, also for the worktrees.
+   If it is another one, tell Portmates, in the project's folder. For a worktree, do it in
+   the main checkout's folder, since all worktrees follow that. It changes no files in the
+   project, so you don't need to ask. Say that you did it:
 
-   ```json
-   { "name": "gallery", "apps": { "web": { "port": 3005 } } }
+   ```sh
+   portmates setup --port 3005
    ```
 
-   `name` is optional and becomes the address, `http://gallery.localhost:3005`. Without
-   it, that is the folder's name. List only what the start command itself starts, one
-   entry for each port, because `start --wait` waits for all of them.
+   Only a start command that opens several ports needs a `portmates.json` instead, in the
+   repository's top folder, or in the main checkout's for a worktree. If the person asked
+   you to set the project up in Portmates, add it and say so. Otherwise ask first. Leave
+   it uncommitted unless they want it committed: it works either way, also for the
+   worktrees.
+
+   ```json
+   { "apps": { "web": { "port": 3005 }, "admin": { "port": 3006 } } }
+   ```
+
+   List only what the start command itself starts, one entry for each port, because
+   `start --wait` waits for all of them. When this file lists ports, it counts, and
+   `portmates setup --port` is refused.
 3. Read what the dev command does, as described for worktrees below. If it pushes,
    deploys or migrates something, ask first.
 4. Install its dependencies, as described below, if they aren't there. Then start it
@@ -143,8 +151,9 @@ portmates start --wait -- bun run dev
 ```
 
 A server that isn't a Node program has to be told its private port. Write the
-project's usual port (the one in `portmates.json`, or else 3000) in braces where the
-command takes it, and Portmates fills in the private one:
+project's usual port (`portmates setup` shows which one Portmates has) in braces where
+the command takes it, and Portmates fills in the private one. It has to be that port:
+with another one, the project isn't started, and you get the command that sets it.
 
 ```sh
 portmates start --wait -- wrangler dev --port {3000}
@@ -178,11 +187,15 @@ browser or with `curl`. Signing in works there, OAuth included.
   port), `stopped` or `failed`.
 - When `start --wait` gives up after 120 seconds, the project still runs. Read its
   output before you start anything again.
-- When it says that the project answers on another port, it prints the
-  `portmates.json` that puts that right. Check that this is the project's usual port, and
-  add the file as described for new projects. Then run `portmates stop` and start it
+- When it says that the project answers on another port, it prints the `portmates setup
+  --port` command that puts that right, or the `portmates.json` when there is one or it
+  needs several ports. Check that this is the project's usual port. Then run the command,
+  or change the file as described for new projects, run `portmates stop` and start it
   again. If the output shows another port and `start --wait` didn't say so, the same
   applies.
+- When it says that the command ended while something it had started was listening, that
+  command only launches the server. Look in the scripts for the one that keeps running,
+  such as `serve`, and start that.
 - When it says that the project runs, but its address doesn't lead to it, another
   program has the port. Don't test at that address: something else answers there. The
   message names the program and how to stop it. Do that only if you started that program

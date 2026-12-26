@@ -108,7 +108,7 @@ describe("another port", { concurrency: true }, () => {
     await until("the note", () => project.elsewhere.length > 0);
     assert.deepEqual(project.elsewhere, [[port]]);
     assert.match(project.stderr, new RegExp(`port ${web.publicPort}, .* on ${port}\\.$`, "m"));
-    assert.match(project.stderr, new RegExp(`^{.*"port": ${port} .*}$`, "m"));
+    assert.match(project.stderr, new RegExp(`^portmates setup bakery --port ${port}$`, "m"));
   });
 
   it("doesn't count when only an extra listens there", async (t) => {

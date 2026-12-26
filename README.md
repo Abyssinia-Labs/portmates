@@ -115,8 +115,15 @@ Every running project has a boat in the port. The art makes way when your list n
 
 ## Other ports and servers
 
-**If your project isn't on port 3000**, tell Portmates before the first start. See
-[portmates.json](#portmatesjson).
+**If your project isn't on port 3000**, tell Portmates once, before the first start. Use the port
+that your sign-in callback names:
+
+```sh
+portmates setup --port 4519
+```
+
+Portmates keeps that itself, and writes nothing into your project. A project with several ports
+needs a [portmates.json](#portmatesjson).
 
 **If its server isn't a Node program**, it can't be moved by itself. If it reads the `PORT`
 variable, that is enough. Otherwise write its usual port in braces where the command takes
@@ -125,6 +132,9 @@ it, and Portmates fills in the real one:
 ```sh
 portmates start --wait -- wrangler dev --port {3000}
 ```
+
+The port in braces has to be the project's own. With another one, Portmates doesn't start it, and
+gives you the command that sets the port.
 
 ## Sign-ins, and the two ways to reach a project
 
@@ -164,7 +174,8 @@ each other's cookies.
 Start a git worktree like any other project, in its folder. It gets a name and an address of
 its own, made from the repository's name and the worktree's folder: `shop-fix-login`.
 
-- It uses the `portmates.json` of the main checkout if it has none itself.
+- It uses the `portmates.json` of the main checkout if it has none itself, and follows the port
+  that you chose there with `portmates setup --port`.
 - It starts with the main checkout's command until you give it another one. The dashboard
   asks before it does that the first time.
 - It has an address of its own, but not a database of its own. Worktrees of one project usually
@@ -193,8 +204,9 @@ changed them.
 
 ## portmates.json
 
-You only need this file if your project isn't on port 3000, has several servers, or should
-have another name than its folder. Put it in the project's top folder:
+You only need this file if your project has several servers, or should have another name than its
+folder. For one port that isn't 3000, [`portmates setup --port`](#choosing-what-starts) is enough.
+Put it in the project's top folder:
 
 ```json
 {
@@ -209,12 +221,14 @@ have another name than its folder. Put it in the project's top folder:
 - `name` becomes the address, `http://shop.localhost:3000`. Without it, that is the folder's
   name.
 - `apps` lists the ports that the start command opens, the main one first. Without it, that
-  is one app, `web`, on port 3000. Use the port that your sign-in callback names.
+  is one app, `web`, on the port chosen with `portmates setup --port`, or else 3000. Use the port
+  that your sign-in callback names.
 
-You don't have to commit it.
+You don't have to commit it. **When the file lists `apps`, it counts**, and a port chosen with
+`portmates setup --port` doesn't.
 
-If a project answers on another port than Portmates expects, it says so and shows the file to
-add. It never writes the file itself.
+If a project answers on another port than Portmates expects, it says so and gives the command, or
+the file, that puts it right. It never writes the file itself.
 
 ## Choosing what starts
 
@@ -232,6 +246,17 @@ This counts for starts in the background. `portmates run` runs exactly the comma
 it. A choice is only for that folder and never carries over to worktrees, because two
 folders that push to the same backend overwrite each other's work.
 
+The port is a choice of its own:
+
+```sh
+portmates setup shop --port 4519
+```
+
+It works before the first start too, and `--port none` takes it back. Worktrees do follow this one,
+until you choose another port for them. A project that runs keeps its port until its next start.
+Several projects can have the same port: that is what Portmates is for. When a
+[portmates.json](#portmatesjson) lists the ports, that file counts instead.
+
 ## Commands
 
 Without a name, commands with `[name]` mean the project of the current folder.
@@ -244,7 +269,7 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates start [name]`       | Starts a project in the background, as it was started last        |
 | `portmates start --wait`       | Also waits until it answers, and says where                       |
 | `portmates start -- <command>` | Starts it with this command, and remembers it                     |
-| `portmates setup [name]`       | Shows or chooses what starts for a project                        |
+| `portmates setup [name]`       | Shows or chooses what starts for a project, and its port          |
 | `portmates output [name]`      | Shows what a project in the background prints                     |
 | `portmates stop [name]`        | Stops a project and everything it started                         |
 | `portmates stop --all`         | Stops every project                                               |
@@ -275,8 +300,11 @@ dashboard says when a project will stop, and `i` keeps it on.
   `portmates doctor` names it. Stop it, or start it through Portmates: when it is one
   of your projects, `m` in the dashboard does both. The addresses work a few seconds later.
 - **A project doesn't become ready**: `portmates output` shows what it printed. If its
-  server is on another port than 3000, it needs a [portmates.json](#portmatesjson), and
-  Portmates shows you which one.
+  server is on another port than 3000, set that with `portmates setup --port <port>`. Portmates
+  gives you the exact command when it finds the port.
+- **It ended, but its server was listening**: the start command launches the server and then ends,
+  and a project ends with its command. Portmates names the program and its port. Start the
+  command that keeps running instead, often called `serve`.
 - **A project stopped by itself**: nobody had used it for a while. The last line of
   `portmates output` says so. Start it again. In the dashboard, `i` keeps it on from
   then on. See also `portmates idle`.
@@ -295,8 +323,9 @@ dashboard says when a project will stop, and `i` keeps it on.
   addresses. Use the project window.
 - It separates addresses, not data. Two worktrees with the same backend see and change the same
   data.
-- Only the ports in `portmates.json` are moved, or 3000 without one. If two projects both insist
-  on another port, a debugger's for example, they still get in each other's way.
+- Only the ports in `portmates.json` are moved, or else the one that you chose, or 3000. If two
+  projects both insist on another port, a debugger's for example, they still get in each other's
+  way.
 - Servers that aren't Node programs have to take their port from `PORT` or from the command.
 - Code that isn't Node and calls its own `http://localhost:3000`, such as a Cloudflare Worker
   during development, doesn't reach itself there.

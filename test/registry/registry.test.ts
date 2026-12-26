@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -601,6 +610,86 @@ test("what a person chose is kept until they choose nothing", async (t) => {
   assert.deepEqual((await shop()).setup, { extras });
   await registry.setSetup("shop", { extras: [] });
   assert.equal("setup" in (await shop()), false);
+});
+
+test("a chosen port counts until it is taken back, and keeps the private one", async (t) => {
+  const dir = folder(tempFolder(t), "shop");
+  const registry = openRegistry();
+  const { ports: before } = await registry.ensure(dir);
+  const privatePort = before[0]?.privatePort;
+  const shop = async () => (await registry.read()).checkouts[0] as Checkout;
+  await registry.setPort("shop", 4519);
+  // At once, so that lists show it.
+  assert.deepEqual((await shop()).ports, [{ app: "web", publicPort: 4519, privatePort }]);
+  assert.deepEqual((await registry.ensure(dir)).ports, (await shop()).ports);
+  assert.deepEqual(readdirSync(dir), [], "nothing is written into the project");
+
+  // The two choices leave each other alone.
+  await registry.setSetup("shop", { start: { command: ["vite"], cwd: dir }, extras: [] });
+  await registry.setSetup("shop", { extras: [] });
+  assert.equal((await shop()).chosenPort, 4519);
+
+  for (const port of [80, 42_000, 70_000, 1.5]) {
+    await assert.rejects(registry.setPort("shop", port), /can't be a project's port/);
+  }
+  await assert.rejects(registry.setPort("nope", 4519), /no project called "nope"/);
+  await registry.setPort("shop", null);
+  assert.deepEqual((await shop()).ports, before);
+  assert.equal("chosenPort" in (await shop()), false);
+});
+
+test("a running project gets its chosen port at its next run", async (t) => {
+  const dir = folder(tempFolder(t), "shop");
+  const registry = openRegistry();
+  await registry.ensure(dir);
+  await registry.setRun("shop", { pid: process.pid, startedAt: Date.now() });
+  await registry.setPort("shop", 4519);
+  assert.equal((await registry.ensure(dir)).ports[0]?.publicPort, 3000);
+  await registry.setRun("shop", null);
+  assert.equal((await registry.ensure(dir)).ports[0]?.publicPort, 4519);
+});
+
+test("a portmates.json that names ports counts before a chosen one", async (t) => {
+  const dir = folder(tempFolder(t), "shop");
+  const registry = openRegistry();
+  await registry.ensure(dir);
+  await registry.setPort("shop", 4519);
+  const publicPorts = async () => (await registry.ensure(dir)).ports.map((port) => port.publicPort);
+  config(dir, { name: "shop" });
+  assert.deepEqual(await publicPorts(), [4519], "this one names none");
+  config(dir, { apps: { web: { port: 3005 }, admin: { port: 3006 } } });
+  assert.deepEqual(await publicPorts(), [3005, 3006]);
+  rmSync(join(dir, "portmates.json"));
+  assert.deepEqual(await publicPorts(), [4519]);
+});
+
+test("a worktree follows its main checkout's port until it has its own", async (t) => {
+  const root = tempFolder(t);
+  const main = repository(root, "shop");
+  const tree = join(root, "fix");
+  git(main, "worktree", "add", "-q", tree);
+  const registry = openRegistry();
+  await registry.ensure(main);
+  await registry.setPort("shop", 4519);
+  const port = async () => (await registry.ensure(tree)).ports[0]?.publicPort;
+  assert.equal(await port(), 4519);
+  await registry.setPort("shop-fix", 4520);
+  assert.equal(await port(), 4520);
+  await registry.setPort("shop", 4521);
+  assert.equal(await port(), 4520);
+  await registry.setPort("shop-fix", null);
+  assert.equal(await port(), 4521);
+});
+
+test("a chosen port that makes no sense is left out", async (t) => {
+  const dir = folder(tempFolder(t), "shop");
+  const registry = openRegistry();
+  const shop = await registry.ensure(dir);
+  for (const chosenPort of ["4519", 80, 42_001, null]) {
+    const checkouts = [{ ...shop, chosenPort }];
+    writeFileSync(registryFile(), JSON.stringify({ version: 1, checkouts, defaultName: null }));
+    assert.deepEqual((await registry.read()).checkouts, [shop]);
+  }
 });
 
 test("a worktree registered earlier gets its main checkout and its ports, not a new name", async (t) => {

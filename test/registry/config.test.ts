@@ -158,6 +158,7 @@ test("a folder with portmates.json wins over the repository", async (t) => {
       { app: "admin", publicPort: 3001 },
       { app: "api", publicPort: 8787 },
     ],
+    portsFile: join(app, "portmates.json"),
     marked: true,
   });
 
