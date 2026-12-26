@@ -10,6 +10,7 @@ import {
   atLogin,
   backAtLogin,
   bakery,
+  bakeryWorktrees,
   beside,
   besideConvex,
   bothChosen,
@@ -17,6 +18,8 @@ import {
   evening,
   everyday,
   example,
+  families,
+  finishedIn,
   gallery,
   HOME,
   held,
@@ -45,6 +48,7 @@ import {
   shopStopped,
   showing,
   status,
+  TO_BAKERY,
   unseen,
   unused,
   uses,
@@ -160,9 +164,9 @@ describe("the screens in docs/dashboard.md", () => {
     assert.deepEqual(lines(after(manyWorktrees, "/", ..."par")), example(5));
   });
 
-  it("more than five stopped", () => {
-    assert.deepEqual(lines(after(manyStopped, ..."jjjj")), example(6));
-    const all = lines(after(manyStopped, ..."jjjj", "s")).join("\n");
+  it("more than eight stopped", () => {
+    assert.deepEqual(lines(after(manyStopped, ..."jjj"), 100, 30), example(6));
+    const all = lines(after(manyStopped, ..."jjj", "s"), 100, 40).join("\n");
     assert.doesNotMatch(all, /more stopped/);
     assert.match(all, /s show fewer\s+X stop all {3}q quit$/);
   });
@@ -209,9 +213,21 @@ describe("the screens in docs/dashboard.md", () => {
     assert.deepEqual(lines(after(withGone, "s", "down", "down")), example(30));
   });
 
+  it("stopped worktrees: folded, open, forgetting the finished ones, and 80 columns", () => {
+    const main = after(families, ...TO_BAKERY);
+    assert.deepEqual(lines(main, 100, 34), example(39));
+    const open = after(families, ...TO_BAKERY, "right", ..."jjjjjj");
+    assert.deepEqual(lines(open, 100, 36), example(40));
+    assert.deepEqual(lines(press(main, key("c")).state, 100, 34).slice(-10), example(41));
+    assert.deepEqual(lines(main, 80), example(42));
+  });
+
   it("choosing what starts, also in a worktree", () => {
     assert.deepEqual(lines(inSetup(after(bothChosen), SCRIPTS, "down")), example(16));
-    assert.deepEqual(lines(inSetup(after(bothChosen, "down"), SCRIPTS, "down")), example(17));
+    assert.deepEqual(
+      lines(inSetup(after(bothChosen, "right", "down"), SCRIPTS, "down")),
+      example(17),
+    );
   });
 
   it("something alongside failed, and the output of both", () => {
@@ -278,7 +294,7 @@ describe("the screens in docs/dashboard.md", () => {
 
 /** What enter gives for a worktree without packages. */
 const refusedStart = (): State => {
-  const { state, action } = press(after(withBare, "down", "down"), key("enter"));
+  const { state, action } = press(after(withBare, "down", "right", "down"), key("enter"));
   assert.ok(action);
   const reason =
     "It was not started: it has no node_modules, so it would run with shop’s packages.\n" +
@@ -428,7 +444,7 @@ describe("worktrees, setup and extras", () => {
 
   it("a name that doesn't begin with its project's isn't shortened", () => {
     const read = status([bakery, project("other", { of: "bakery", state: "stopped" })]);
-    assert.match(shown(after(read)), /› ○ bakery .*\n {2}○ {3}other /);
+    assert.match(shown(after(read, "right")), /› ○ bakery .*\n {2}○ {3}other /);
   });
 
   it("the search shows full names", () => {
@@ -524,7 +540,7 @@ describe("worktrees, setup and extras", () => {
   });
 
   it("the setup of a worktree only says what is so of its project", () => {
-    const build = shown(inSetup(after(bothChosen, "down"), SCRIPTS, ..."jj"));
+    const build = shown(inSetup(after(bothChosen, "right", "down"), SCRIPTS, ..."jj"));
     assert.match(build, /This is a worktree of shop[\s\S]*If build changes something shared/);
     assert.doesNotMatch(build, /taken over/, "shop doesn't start that");
   });
@@ -889,7 +905,7 @@ describe("wrong ports, moving and what nobody uses", () => {
     assertFits(after(outside, "down", "down"), "a program that can be moved");
     assertFits(after(outside, "down", "down", "m"), "its question");
     assertFits(refusedStart(), "no packages");
-    const { state, action } = press(after(withBare, "down", "down"), key("enter"));
+    const { state, action } = press(after(withBare, "down", "right", "down"), key("enter"));
     assert.ok(action);
     assertFits(withResult(state, action, strange, strange), "a strange command");
     assertFits(after(unused, "down"), "not used");
@@ -1068,18 +1084,135 @@ describe("what a project uses", () => {
   });
 });
 
+describe("stopped worktrees", () => {
+  const shown = (state: State, columns = 100, rows = 34) => lines(state, columns, rows).join("\n");
+  const main = after(families, ...TO_BAKERY);
+
+  it("fit at every size, folded, open and in the question", () => {
+    const lost = project("lost", { state: "stopped", gone: true });
+    const many = status(
+      Array.from({ length: 60 }, (_, i) => ranBefore(`${"long-".repeat(12)}${i}`, { of: "x" })),
+    );
+    const all = { ...many, finished: finishedIn(many.projects, "a-main-branch-with-a-long-name") };
+    for (const [what, state] of Object.entries({
+      main,
+      family: after(families, "j", "j"),
+      open: after(families, ...TO_BAKERY, "right", "j", "j"),
+      question: after(families, "c"),
+      both: after({ ...families, projects: [...families.projects, lost] }, "c"),
+      many: after(all),
+      "many, open": after(all, "right", "j"),
+      "about many": after(all, "c"),
+    }))
+      assertFits(state, what);
+  });
+
+  it("the small sizes keep the selected line, the number and the keys", () => {
+    for (const [columns, rows] of [
+      [80, 24],
+      [60, 30],
+      [80, 14],
+    ] as const) {
+      const at = shown(main, columns, rows);
+      const what = `${columns} × ${rows}`;
+      assert.match(at, /\n› ○ bakery {2}6 worktrees +3000 +Stopped, unused/, what);
+      assert.match(at, /→ show its worktrees/, what);
+      assert.match(at, /c clear 5 finished/, what);
+      const asked = shown(press(main, key("c")).state, columns, rows);
+      assert.match(asked, /Forget 5 finished worktrees\?[\s\S]*gift-cards\n/, what);
+      assert.match(asked, /folders\s+and\s+branches\s+stay\./, what);
+      assert.match(asked, /y forget them {3}esc keep them$/, what);
+    }
+    assert.match(
+      shown(main, 80, 24),
+      /Worktrees 6 stopped\. 5 are finished: their work is in main/,
+    );
+  });
+
+  it("the number gives way before the name does, and goes when there is no room", () => {
+    const long = (length: number) => {
+      const name = "n".repeat(length);
+      const read = status([ranBefore(name), ranBefore("other", { of: name })]);
+      return (
+        shown(after(read), 60, 24)
+          .split("\n")
+          .find((line) => line.startsWith("›")) ?? ""
+      );
+    };
+    assert.match(long(10), /○ n{10} {2}1 worktree /);
+    assert.match(long(40), /○ n+…n+ {2}1 worktree /);
+  });
+
+  it("a single one, and a family without its project, read well", () => {
+    const one = status([shop, ...bakeryWorktrees.slice(5)]);
+    const known = { ...one, finished: finishedIn(bakeryWorktrees) };
+    const state = after(known, "j");
+    assert.match(shown(state), /› ○ 1 worktree of bakery {2}1 finished +3000 /);
+    assert.match(shown(state), /\n {2}1 worktree of bakery\n {2}Name {6}gift-cards\n/);
+    assert.match(shown(state), /Worktrees 1 stopped\. 1 is finished: its work is in main\n/);
+    assert.match(shown(state), /→ show this worktree {3}/);
+    assert.match(shown(state), /c clear 1 finished/);
+    const asked = shown(press(state, key("c")).state);
+    assert.match(asked, /Forget 1 finished worktree\?\n {2}bakery: gift-cards\n/);
+    assert.match(asked, /deletes its sign-ins and kept output\. Its folder and branch stay\./);
+    assert.match(asked, /y forget it {3}esc keep it$/);
+  });
+
+  it("says why when the work was pushed and the remote branch is gone", () => {
+    const finished = finishedIn(bakeryWorktrees.slice(5), null);
+    const read = { ...families, finished };
+    const why =
+      /Finished {2}Its work was pushed and its remote branch is gone, and nothing in it is/;
+    assert.match(shown(after(read, ...TO_BAKERY, "right", ..."jjjjjj")), why);
+    // With other reasons beside it, the project's details only give the number.
+    const both = new Map([...finished, ...finishedIn(bakeryWorktrees.slice(1, 2))]);
+    const details = shown(after({ ...families, finished: both }, ...TO_BAKERY));
+    assert.match(details, /Worktrees 6 stopped\. 2 are finished\n/);
+  });
+
+  it("tells the finished ones from those whose folder is gone", () => {
+    const lost = ["x", "y"].map((name) => project(name, { state: "stopped", gone: true }));
+    const read = { ...families, projects: [...families.projects, ...lost] };
+    assert.match(shown(after(read)), /c clear 5 finished and 2 gone/);
+    const asked = shown(after(read, "c"));
+    assert.match(asked, /Forget 5 finished worktrees and 2 projects whose folders are gone\?\n/);
+    assert.match(asked, /\n {2}Finished, of bakery: order-form/);
+    assert.match(asked, /\n {2}Folder gone: x and y\n/);
+    assert.match(asked, /It never touches a folder or a branch\./);
+  });
+
+  it("names as many of them as there is room for, and says how many more there are", () => {
+    const names = Array.from({ length: 300 }, (_, i) => ranBefore(`shop-fix-${i}`, { of: "shop" }));
+    const read = { ...status(names), finished: finishedIn(names) };
+    for (const [columns, rows] of [
+      [100, 34],
+      [80, 24],
+      [80, 14],
+    ] as const) {
+      const found = /shop: ([\s\S]*?)\s+and\s+(\d+)\s+more\n/.exec(
+        shown(after(read, "c"), columns, rows),
+      );
+      const named = found?.[1]?.split(",").length ?? 0;
+      assert.ok(named > 0);
+      assert.equal(named + Number(found?.[2]), 300);
+    }
+  });
+});
+
 describe("the ones whose folder is gone", () => {
   const gone = (name: string) => project(name, { state: "stopped", gone: true, lastRun: {} });
   const shown = (state: State, columns = 100, rows = 24) => lines(state, columns, rows).join("\n");
 
-  it("take no place of the five that are listed", () => {
-    const names = ["a", "b", "c", "d", "e", "f"];
+  it("take no place of the eight that are listed", () => {
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
     const all = shown(
       after(status([shop, ...names.flatMap((name) => [gone(`gone-${name}`), ranBefore(name)])])),
+      100,
+      30,
     );
-    for (const name of names.slice(0, 5)) assert.match(all, new RegExp(`○ ${name} `));
-    assert.match(all, /1 more stopped\n {2}✕ 6 whose folder is gone: gone-a, /);
-    assert.doesNotMatch(all, /○ f /);
+    for (const name of names.slice(0, 8)) assert.match(all, new RegExp(`○ ${name} `));
+    assert.match(all, /1 more stopped\n {2}✕ 9 whose folder is gone: gone-a, /);
+    assert.doesNotMatch(all, /○ i /);
   });
 
   it("are named as far as there is room", () => {

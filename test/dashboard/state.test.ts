@@ -21,10 +21,12 @@ import {
   atLogin,
   backAtLogin,
   bakery,
+  bakeryWorktrees,
   bothChosen,
   CONVEX,
   evening,
   everyday,
+  families,
   gallery,
   HOME,
   held,
@@ -48,6 +50,7 @@ import {
   shopStopped,
   showing,
   status,
+  TO_BAKERY,
   travel,
   unused,
   withGone,
@@ -59,6 +62,7 @@ import {
 const selected = (state: State): string | null => {
   const row = selectedRow(state);
   if (!row) return null;
+  if (row.kind === "family") return `worktrees of ${row.family.name}`;
   return row.kind === "program" ? `program ${row.program.pid}` : row.project.checkout.name;
 };
 
@@ -98,16 +102,13 @@ describe("choosing", () => {
 
   it("s goes through all stopped projects, and the selected one stays when they go", () => {
     const down = Array(12).fill("j");
-    assert.equal(selected(after(idle, ...down)), "accounting");
+    assert.equal(selected(after(idle, ...down)), "older-3", "the eighth");
     const all = after(idle, "s", ...down);
     assert.equal(selected(all), "older-7");
     const fewer = press(all, key("s")).state;
     assert.equal(selected(fewer), "older-7");
-    assert.equal(selected(press(fewer, key("k")).state), "accounting");
-    assert.equal(
-      selected(["k", "j"].reduce((s, k) => press(s, key(k)).state, fewer)),
-      "accounting",
-    );
+    assert.equal(selected(press(fewer, key("k")).state), "older-3");
+    assert.equal(selected(["k", "j"].reduce((s, k) => press(s, key(k)).state, fewer)), "older-3");
   });
 });
 
@@ -464,11 +465,14 @@ describe("output", () => {
 describe("worktrees", () => {
   const names = (state: State) =>
     groups(state).map(({ rows }) =>
-      rows.map((row) => (row.kind === "project" ? (row.below ?? row.project.checkout.name) : "")),
+      rows.map((row) => {
+        if (row.kind === "family") return `worktrees of ${row.family.name}`;
+        return row.kind === "project" ? (row.below ?? row.project.checkout.name) : "";
+      }),
     );
+  const old = (name: string, of?: string) => ranBefore(name, of === undefined ? {} : { of });
 
   it("stand below their project, where the first of them would", () => {
-    const old = (name: string, of?: string) => ranBefore(name, of === undefined ? {} : { of });
     const read = status([
       project("shop-a", { of: "shop" }),
       old("solo"),
@@ -478,15 +482,160 @@ describe("worktrees", () => {
       old("bakery"),
       old("shop"),
     ]);
-    assert.deepEqual(names(after(read)), [["shop-a"], ["solo", "bakery", "new", "old", "blog"]]);
-    // Only the five used last are there, so bakery isn't.
-    const without = status([old("solo"), ...read.projects.slice(2, 5), old("x"), old("bakery")]);
-    assert.deepEqual(names(after(without)), [["solo", "bakery-new", "blog", "bakery-old", "x"]]);
+    assert.deepEqual(names(after(read, "s")), [["shop-a"], ["solo", "bakery", "blog", "shop"]]);
+    assert.deepEqual(names(after(read, "j", "j", "right")), [
+      ["shop-a"],
+      ["solo", "bakery", "new", "old", "blog", "shop"],
+    ]);
+  });
+
+  it("have a line of their own when their project has none among the stopped ones", () => {
+    const family = (...others: ProjectStatus[]) =>
+      after(status([...others, old("bakery-new", "bakery"), old("bakery-old", "bakery")]));
+    const isGone = project("bakery", { state: "stopped", gone: true });
+    for (const [state, where] of [
+      [family(project("bakery")), "it runs"],
+      [family(shop), "it isn't registered"],
+      [family(shop, isGone), "its folder is gone"],
+    ] as const) {
+      assert.deepEqual(names(state).at(-1), ["worktrees of bakery"], where);
+      const open = press(press(state, key("j")).state, key("right")).state;
+      assert.deepEqual(names(open).at(-1), ["worktrees of bakery", "new", "old"], where);
+    }
+  });
+
+  it("those that run stay as they are, and aren't among the folded ones", () => {
+    const read = status([project("bakery"), project("bakery-new", { of: "bakery" })]);
+    assert.deepEqual(names(after(read)), [["bakery", "new"]]);
+    const one = status([...read.projects, old("bakery-old", "bakery")]);
+    assert.deepEqual(names(after(one)), [["bakery", "new"], ["worktrees of bakery"]]);
+    assert.equal(
+      press(after(one), key("right")).state.unfolded.length,
+      0,
+      "not from a running one",
+    );
+  });
+
+  it("the ones whose folder is gone aren't among them", () => {
+    assert.deepEqual(names(after(withGone)), [["bakery"], ["shop", "accounting"]]);
+  });
+
+  it("→ opens them and ← folds them, also from one of them", () => {
+    const main = after(families, ...TO_BAKERY);
+    assert.equal(selected(main), "bakery");
+    assert.equal(press(main, key("left")).state, main, "it is folded");
+    const open = press(main, key("right")).state;
+    assert.equal(selected(open), "bakery");
+    assert.equal(names(open)[1]?.length, 8 + 6);
+    assert.equal(press(open, key("right")).state, open, "it is open");
+    const last = pressAll(open, Array(6).fill(key("down"))).state;
+    assert.equal(selected(last), "bakery-gift-cards");
+    const folded = press(last, key("left")).state;
+    assert.equal(selected(folded), "bakery");
+    assert.deepEqual(names(folded), names(main));
+    // The line of a family without its project does the same.
+    const tickets = pressAll(after(families), ["j", "j", "right", "j", "j"].map(key)).state;
+    assert.equal(selected(tickets), "tickets-b");
+    assert.equal(selected(press(tickets, key("left")).state), "worktrees of tickets");
+  });
+
+  it("each family opens by itself, and stays open", () => {
+    const both = pressAll(
+      after(families, "j", "j", "right"),
+      [...Array(9).fill("j"), "right"].map(key),
+    ).state;
+    assert.equal(selected(both), "travel");
+    assert.equal(names(both)[1]?.length, 8 + 8 + 2);
+    assert.deepEqual(names(withStatus(both, families)), names(both));
+    assert.deepEqual(names(pressAll(both, [key("s"), key("s")]).state), names(both));
+  });
+
+  it("the line of a family only opens and folds", () => {
+    const state = after(families, "j", "j");
+    assert.equal(selected(state), "worktrees of tickets");
+    for (const name of ["enter", "x", "f", "e", "o", "u", "l", "i"]) {
+      assert.deepEqual(press(state, key(name)), { state, action: null }, name);
+    }
+  });
+
+  it("the selection stays with the family when its project starts, stops or goes", () => {
+    const worktrees = [old("bakery-new", "bakery"), old("bakery-old", "bakery")];
+    const stopped = status([shop, old("gallery"), old("bakery"), ...worktrees]);
+    const running = status([shop, project("bakery"), old("gallery"), ...worktrees]);
+    const line = after(running, "j", "j", "j");
+    assert.equal(selected(line), "worktrees of bakery");
+    assert.equal(selected(withStatus(line, stopped)), "bakery");
+    const main = after(stopped, "j", "j");
+    assert.equal(selected(main), "bakery");
+    assert.equal(selected(withStatus(main, running)), "bakery", "the project, where it is now");
+    // An open family stays open when its line becomes another one.
+    const open = press(line, key("right")).state;
+    assert.deepEqual(names(withStatus(open, stopped)).at(-1), ["gallery", "bakery", "new", "old"]);
+  });
+
+  it("the selection stays on a worktree that starts, and on one that stops", () => {
+    const worktrees = [old("bakery-new", "bakery"), old("bakery-old", "bakery")];
+    const before = status([old("bakery"), ...worktrees]);
+    const state = after(before, "right", "j", "j");
+    assert.equal(selected(state), "bakery-old");
+    const runs = withProject(before, project("bakery-old", { of: "bakery" }));
+    const started = withStatus(state, runs);
+    assert.deepEqual([selected(started), names(started)[0]], ["bakery-old", ["bakery-old"]]);
+    const folded = { ...started, unfolded: [] };
+    const stopped = withStatus(folded, before);
+    assert.equal(selected(stopped), "bakery-old");
+    assert.deepEqual(names(stopped), [["bakery", "old"]], "it is in sight, the other isn't");
+    // It goes back into the fold once another row is selected.
+    const left = press(stopped, key("k")).state;
+    assert.deepEqual([selected(left), names(left)], ["bakery", [["bakery"]]]);
+  });
+
+  it("the last one goes, and the selection is on what took its place", () => {
+    const read = status([shop, old("bakery-new", "bakery")]);
+    const state = after(read, "j");
+    assert.equal(selected(state), "worktrees of bakery");
+    assert.equal(selected(withStatus(state, status([shop, old("gallery")]))), "gallery");
+    assert.equal(selected(withStatus(state, status([shop]))), "shop");
+  });
+
+  it("the search finds each of them, folded or not, and leaving it keeps it in sight", () => {
+    const found = after(families, "/", ..."gift");
+    assert.deepEqual(names(found), [["bakery-gift-cards"]]);
+    assert.equal(press(found, key("right")).state, found, "nothing to open there");
+    const left = press(found, key("esc")).state;
+    assert.equal(selected(left), "bakery-gift-cards");
+    assert.ok(names(left)[1]?.includes("gift-cards"));
+    assert.ok(!names(left)[1]?.includes("order-form-82a02d"));
+    assert.equal(press(left, key("right")).state.unfolded.length, 1, "→ shows the others");
+    assert.equal(selected(press(left, key("left")).state), "bakery");
+  });
+
+  it("one that starts at login stays in sight", () => {
+    const login = ranBefore("bakery-old", { of: "bakery", autostart: true });
+    const others = Array.from({ length: 9 }, (_, i) => old(`other-${i}`));
+    const read = status([shop, ...others, old("bakery"), old("bakery-new", "bakery"), login]);
+    assert.deepEqual(names(after(read))[1]?.slice(-2), ["bakery", "old"]);
+  });
+
+  it("the eight families used last are listed, each used when any of it was", () => {
+    const main = (name: string) => old(name);
+    const read = status([
+      shop,
+      ...["a", "b", "c", "d", "e", "f", "g"].map(main),
+      old("late-tree", "late"),
+      old("late-other", "late"),
+      ...["h", "i"].map(main),
+      main("late"),
+    ]);
+    const state = after(read);
+    assert.deepEqual(names(state)[1], ["a", "b", "c", "d", "e", "f", "g", "late"]);
+    assert.deepEqual(names(press(state, key("s")).state)[1]?.slice(-3), ["late", "h", "i"]);
   });
 
   it("the selection begins on the one used last, also when its project is above it", () => {
     const read = status([ranBefore("bakery-new", { of: "bakery" }), bakery]);
     assert.equal(selected(after(read)), "bakery-new");
+    assert.deepEqual(names(after(read)), [["bakery", "new"]]);
     assert.equal(selected(after(read, "up")), "bakery");
   });
 });
@@ -502,7 +651,7 @@ describe("folders that are gone", () => {
       assert.deepEqual(press(state, key(name)), { state, action: null }, name);
     }
     const step = press(asked, key("y"));
-    assert.deepEqual(step.action, { kind: "forgetGone", checkouts: gone });
+    assert.deepEqual(step.action, { kind: "clear", checkouts: gone, finished: [] });
     assert.equal(press(step.state, key("c")).state.question, null, "not twice");
   });
 
@@ -524,6 +673,92 @@ describe("folders that are gone", () => {
     const one = after(withGone, "s", "down", "down", "f");
     const here = withProject(withGone, { ...ranBefore("bakery-photo-grid"), gone: false } as never);
     assert.equal(withStatus(one, here).question, null, "also the one about a single project");
+  });
+});
+
+describe("finished worktrees", () => {
+  const finished = bakeryWorktrees.slice(1).map(({ checkout }) => checkout);
+  const asked = after(families, "c");
+  const without = (name: string) => ({
+    ...families,
+    finished: new Map([...(families.finished ?? [])].filter(([each]) => each !== name)),
+  });
+
+  it("c asks about all of them, folded or not, from any row", () => {
+    const question = { kind: "clear", checkouts: finished, finished };
+    assert.deepEqual(asked.question, question);
+    assert.deepEqual(after(families, ...TO_BAKERY, "right", "j", "j", "c").question, question);
+    const step = press(asked, key("y"));
+    assert.deepEqual(step.action, question);
+    assert.equal(press(step.state, key("c")).state.question, null, "not twice");
+    assert.equal(press(asked, key("esc")).state.question, null);
+  });
+
+  it("nothing is known at first, so nothing is offered", () => {
+    const { finished: _, ...unknown } = families;
+    const state = after(unknown);
+    assert.equal(press(state, key("c")).state, state);
+    assert.ok(press(withStatus(state, families), key("c")).state.question);
+  });
+
+  it("the list and the selection stay as they are when it is known", () => {
+    const { finished: _, ...unknown } = families;
+    const state = after(unknown, ...TO_BAKERY, "right", "j", "j");
+    const known = withStatus(state, families);
+    assert.deepEqual([selected(known), known.index], [selected(state), state.index]);
+    const ids = (of: State) => groups(of).flatMap(({ rows }) => rows.map(({ id }) => id));
+    assert.deepEqual(ids(known), ids(state));
+  });
+
+  it("one that runs, or whose folder is gone, isn't one of them", () => {
+    const [first, second] = finished;
+    assert.ok(first && second);
+    const read = {
+      ...families,
+      projects: families.projects.map((each) => {
+        if (each.checkout === first) return again(each, { pid: 9, startedAt: 9 });
+        return each.checkout === second ? { ...each, gone: true as const } : each;
+      }),
+    };
+    const { question } = after(read, "c");
+    assert.ok(question?.kind === "clear");
+    assert.deepEqual(question.finished, finished.slice(2));
+    assert.deepEqual(question.checkouts, [...finished.slice(2), second]);
+  });
+
+  it("with folders that are gone it is one question about both", () => {
+    const lost = project("lost", { state: "stopped", gone: true });
+    const { question } = after({ ...families, projects: [...families.projects, lost] }, "c");
+    assert.deepEqual(question, {
+      kind: "clear",
+      checkouts: [...finished, lost.checkout],
+      finished,
+    });
+  });
+
+  it("the question goes away when one of them is no longer finished", () => {
+    const state = withStatus(asked, without(finished[2]?.name ?? ""));
+    assert.equal(state.question, null);
+    assert.match(state.message?.text ?? "", /nothing was forgotten/);
+    assert.equal(press(state, key("y")).action, null);
+    // It names what it is about, so another one that is finished by now changes nothing.
+    const fewer = after(without(finished[2]?.name ?? ""), "c");
+    assert.ok(withStatus(fewer, families).question);
+  });
+
+  it("says what was forgotten, and why some were kept", () => {
+    const step = press(asked, key("y"));
+    assert.ok(step.action);
+    assert.equal(
+      withResult(step.state, step.action, null).message?.text,
+      "Forgot 5 finished worktrees. Their folders and branches are still there.",
+    );
+    const kept = "bakery-gift-cards was kept: it changed.";
+    assert.deepEqual(withResult(step.state, step.action, kept).message?.text, kept);
+  });
+
+  it("isn't among pasted text", () => {
+    assert.equal(pressAll(after(families), ["c", "y"].map(key)).state.question, null);
   });
 });
 
@@ -821,7 +1056,7 @@ describe("messages that are over", () => {
     const checkouts = projects.slice(0, 3).map(({ checkout }) => checkout);
     const resume: Action = { kind: "resume", checkouts };
     const stopAll: Action = { kind: "stopAll", checkouts };
-    const forgetGone: Action = { kind: "forgetGone", checkouts };
+    const clear: Action = { kind: "clear", checkouts, finished: [] };
     const ended = (state: "stopped" | "failed", ...which: number[]) => ({
       ...evening,
       projects: projects.map((one, i) =>
@@ -835,8 +1070,8 @@ describe("messages that are over", () => {
       ["resumed in part, then changed", resume, "No.", ended("stopped", 1), evening],
       ["all stopped, then one runs", stopAll, null, stopped, ended("stopped", 0, 1)],
       ["one didn't stop, then did", stopAll, kill, ended("stopped", 1, 2), stopped],
-      ["forgotten, then back", forgetGone, null, status([bakery]), stopped],
-      ["one wasn't forgotten, then was", forgetGone, "Open.", stopped, status([bakery])],
+      ["forgotten, then back", clear, null, status([bakery]), stopped],
+      ["one wasn't forgotten, then was", clear, "Open.", stopped, status([bakery])],
     ];
     for (const [what, action, error, holds, over] of cases) {
       const state = result(evening, action, error);
@@ -1264,7 +1499,7 @@ describe("starting at login", () => {
     const late = ranBefore("late", { autostart: true });
     const read = status([...idle.projects, late]);
     const names = groups(after(read)).flatMap(({ rows }) => rows.map(({ id }) => id));
-    assert.deepEqual([names.length, names.at(-1)], [6, "project late"]);
+    assert.deepEqual([names.length, names.at(-1)], [9, "project late"]);
     const unusedToo = project("shop", { background: true, unused: 9_000_000, autostart: true });
     assert.equal(press(after(status([unusedToo])), key("i")).action, null);
   });

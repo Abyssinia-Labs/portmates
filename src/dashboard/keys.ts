@@ -2,7 +2,17 @@ export type Rgb = [number, number, number];
 
 export type Key =
   | {
-      kind: "up" | "down" | "pageUp" | "pageDown" | "enter" | "escape" | "backspace" | "interrupt";
+      kind:
+        | "up"
+        | "down"
+        | "left"
+        | "right"
+        | "pageUp"
+        | "pageDown"
+        | "enter"
+        | "escape"
+        | "backspace"
+        | "interrupt";
     }
   /** One typed character. */
   | { kind: "text"; text: string }
@@ -152,6 +162,8 @@ export class KeyReader {
   #arrow(char: string): void {
     if (char === "A") this.#found.push({ kind: "up" });
     else if (char === "B") this.#found.push({ kind: "down" });
+    else if (char === "C") this.#found.push({ kind: "right" });
+    else if (char === "D") this.#found.push({ kind: "left" });
   }
 
   #string(char: string): void {

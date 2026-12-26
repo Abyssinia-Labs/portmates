@@ -76,6 +76,8 @@ export interface FinishedWatch {
    * those that are new, changed or weren't looked at for a while, and doesn't wait for it.
    */
   of(projects: ProjectStatus[]): Map<string, Finished>;
+  /** Drops what is known about this one, so that the next read asks again. */
+  drop(name: string): void;
   /** Ends what is still being asked. */
   close(): void;
 }
@@ -105,6 +107,7 @@ export function watchFinished(look = areFinished): FinishedWatch {
   };
 
   return {
+    drop: (name) => known.delete(name),
     close: () => closing.abort(),
     of(projects) {
       const can = projects.filter(

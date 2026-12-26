@@ -42,6 +42,7 @@ Usage: portmates [command]
   skill install     Install them for Claude Code and Codex
   forget <name>     Remove a project's record and browser profile
   forget --gone     Do that for every project whose folder is gone
+  forget --finished Do that for every worktree whose work is in main
   update            Install the latest version of Portmates
   update --check    Only say whether there is one
 
@@ -269,14 +270,26 @@ skills, after showing where and asking. --yes skips the question.`,
   forget: {
     help: `Usage: portmates forget <name> [--yes]
        portmates forget --gone [--yes]
+       portmates forget --finished [--yes]
 
 Removes the project's record, its kept output and its browser profile, with the
 logins in it. --gone does that for every project whose folder isn't there any
 more, such as deleted worktrees.
-The project's own files are not touched. --yes skips the question.`,
-    options: { yes: { type: "boolean", short: "y" }, gone: { type: "boolean" } },
+
+--finished does it for every worktree whose work is done: it wasn't started for
+2 days, git sees nothing unsaved in it, and its commits are in the main branch, or
+were pushed before its remote branch was deleted. It shows which and why.
+Portmates only looks at what was fetched last, and never connects to the remote.
+
+The project's own files and branches are not touched. --yes skips the question.`,
+    options: {
+      yes: { type: "boolean", short: "y" },
+      gone: { type: "boolean" },
+      finished: { type: "boolean" },
+    },
     maxNames: 1,
-    start: (context, [name], { yes, gone }) => forget(context, name, yes === true, gone === true),
+    start: (context, [name], { yes, gone, finished }) =>
+      forget(context, name, yes === true, { gone: gone === true, finished: finished === true }),
   },
   update: {
     help: `Usage: portmates update [--check]

@@ -185,6 +185,7 @@ test("list --json has every field for every project", async (t) => {
         keepOn: false,
         autostart: false,
         idleStopped: null,
+        finished: null,
         start: null,
       },
       {
@@ -201,6 +202,7 @@ test("list --json has every field for every project", async (t) => {
         keepOn: true,
         autostart: true,
         idleStopped: false,
+        finished: false,
         start: { command: "vite 'it'\\''s'", guessed: true, extras: [] },
       },
     ],

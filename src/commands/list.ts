@@ -1,6 +1,13 @@
+import { areFinished } from "../finished.ts";
 import { wasIdle } from "../registry.ts";
 import { readProjects } from "../status.ts";
-import { type Checkout, IDLE_HOURS, type ProjectState, type RegistryState } from "../types.ts";
+import {
+  type Checkout,
+  IDLE_HOURS,
+  type ProjectState,
+  type ProjectStatus,
+  type RegistryState,
+} from "../types.ts";
 import { address, asTyped, type Context, joined, plainPorts, printable } from "./context.ts";
 
 export async function list(context: Context, json: boolean): Promise<number> {
@@ -59,44 +66,57 @@ async function forScripts(context: Context) {
     context.registry.read(),
   ]);
   const { idleHours = IDLE_HOURS } = registry;
+  const stopped = projects.filter(({ state, gone }) => !isUp(state) && !gone);
+  const verdicts = await areFinished(stopped.map(({ checkout }) => checkout));
+  /** Null for what isn't a worktree or is gone, and when git can't tell. */
+  const isFinished = (project: ProjectStatus): boolean | null => {
+    if (isUp(project.state) && project.checkout.mainDir !== undefined) return false;
+    const verdict = verdicts[stopped.indexOf(project)] ?? null;
+    return verdict === null ? null : verdict !== false;
+  };
   const nameOf = new Map(projects.map(({ checkout }) => [checkout.dir, checkout.name]));
   return {
     version: 1,
     // 0: unused projects aren't stopped.
     idleHours,
-    projects: projects.map(({ checkout, state, branch, gone, start }) => ({
-      name: checkout.name,
-      state,
-      dir: checkout.dir,
-      branch: branch ?? null,
-      gone: gone === true,
-      worktreeOf: (checkout.mainDir !== undefined && nameOf.get(checkout.mainDir)) || null,
-      apps: checkout.ports.map(({ app, publicPort, privatePort }) => ({
-        app,
-        port: publicPort,
-        url: address(checkout, publicPort),
-        privatePort,
-        // Whether `portmates use` sends plain localhost there, once it runs.
-        plainLocalhost: plainPorts(registry, checkout).includes(publicPort),
-      })),
-      // About the run that is going on, so null for one that doesn't run.
-      background: isUp(state) ? checkout.run?.background === true : null,
-      extras: isUp(state) ? (checkout.run?.extras ?? []) : null,
-      // It answers on these instead of its own ports, so its portmates.json may be wrong.
-      elsewhere: isUp(state) ? (checkout.run?.elsewhere ?? []) : null,
-      keepOn: checkout.keepOn === true,
-      autostart: checkout.autostart === true,
-      // About the last run, so null for one that runs.
-      idleStopped: isUp(state) ? null : wasIdle(checkout),
-      // About the next one, so null for one that runs.
-      start: start
-        ? {
-            command: asTyped(start.command),
-            guessed: start.guessed,
-            extras: (start.extras ?? []).map(({ name }) => name),
-          }
-        : null,
-    })),
+    projects: projects.map((project) => {
+      const { checkout, state, branch, gone, start } = project;
+      return {
+        name: checkout.name,
+        state,
+        dir: checkout.dir,
+        branch: branch ?? null,
+        gone: gone === true,
+        worktreeOf: (checkout.mainDir !== undefined && nameOf.get(checkout.mainDir)) || null,
+        apps: checkout.ports.map(({ app, publicPort, privatePort }) => ({
+          app,
+          port: publicPort,
+          url: address(checkout, publicPort),
+          privatePort,
+          // Whether `portmates use` sends plain localhost there, once it runs.
+          plainLocalhost: plainPorts(registry, checkout).includes(publicPort),
+        })),
+        // About the run that is going on, so null for one that doesn't run.
+        background: isUp(state) ? checkout.run?.background === true : null,
+        extras: isUp(state) ? (checkout.run?.extras ?? []) : null,
+        // It answers on these instead of its own ports, so its portmates.json may be wrong.
+        elsewhere: isUp(state) ? (checkout.run?.elsewhere ?? []) : null,
+        keepOn: checkout.keepOn === true,
+        autostart: checkout.autostart === true,
+        // About the last run, so null for one that runs.
+        idleStopped: isUp(state) ? null : wasIdle(checkout),
+        // It is a stopped worktree whose work is done, so `portmates forget --finished` takes it.
+        finished: isFinished(project),
+        // About the next one, so null for one that runs.
+        start: start
+          ? {
+              command: asTyped(start.command),
+              guessed: start.guessed,
+              extras: (start.extras ?? []).map(({ name }) => name),
+            }
+          : null,
+      };
+    }),
   };
 }
 

@@ -68,6 +68,7 @@ test("the dashboard gets the terminal, the state and the simple actions", async 
       plainLocalhost: [],
       resume: [],
       idleHours: 4,
+      finished: new Map(),
     });
     const plain = async () => (await options.readStatus()).plainLocalhost;
     await options.setDefault("shop", [3000]);
@@ -367,9 +368,9 @@ test("forgetting the gone ones there looks at each folder again", async (t) => {
     if (name === "a") throw new PortmatesError("The window of a is open.");
     await removeProfile(name);
   };
-  await inDashboard(async ({ forgetGone }) => {
+  await inDashboard(async ({ clear }) => {
     await assert.rejects(
-      forgetGone([shop, ...others]),
+      clear([shop, ...others], []),
       refusal(/^1 of 3 .* forgotten\.\nshop was kept, because .* there again\.\nThe window of a/),
     );
   });
