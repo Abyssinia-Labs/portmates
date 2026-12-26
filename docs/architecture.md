@@ -17,6 +17,7 @@ change it there instead of working around it, and look at every part that uses i
 | Agent skill           | `skill/`, `src/commands/skill.ts`                                                                     | `test/skill/`                 |
 | Updating              | `src/commands/update.ts`, `src/commands/package-managers.ts`                                          | `test/update/`                |
 | Memory and CPU        | `src/usage.ts`                                                                                        | `test/cli/`                   |
+| Finished worktrees    | `src/finished.ts`                                                                                     | `test/finished/`, `test/cli/` |
 | All parts together    | everything else in `src/`                                                                             | `test/e2e/`                   |
 
 Each part is tested against small fakes of the others, kept in its own test folder.
@@ -386,6 +387,37 @@ Each part is tested against small fakes of the others, kept in its own test fold
 - Status reads all of this every 2 seconds, for well over a hundred checkouts, so
   it must stay cheap: a few small files each, and no programs.
 
+### Finished worktrees
+
+`src/finished.ts` tells whether the work in a stopped worktree is done, so that its record can
+go. A wrong yes costs somebody their sign-ins, so whatever can't be told is a no.
+
+- **Finished** is a worktree of which all of this is true:
+  - It doesn't run, and doesn't start at login: somebody still wants that one.
+  - It was neither started nor stopped in the last 2 days. One that never ran counts from
+    `registeredAt`, which `ensure` notes for new checkouts. Older entries don't have it, and
+    are then never finished.
+  - `git status` shows nothing changed or untracked, and no merge, rebase, cherry-pick, revert
+    or bisect is under way.
+  - Its last commit is in the main branch as it was last fetched: `origin/HEAD`, or else
+    `origin/main` or `origin/master`, or else the local one. Or its branch was pushed, and the
+    remote branch is gone.
+- **Commits after the last push.** When a remote branch goes, git deletes what it knew about the
+  last push along with it. So a gone branch only counts when its commits are found somewhere: one
+  commit in the main branch makes exactly the same change, as after a squash merge, or all of
+  them are on another branch of the remote. A branch with several commits that was rebased onto
+  main, or a squash merge that was edited, isn't recognised, and is not finished.
+- **Git only reads.** No fetch and no network, `--no-optional-locks`, no pager. A folder can hold
+  anything, so what its settings could run is turned off: hooks, fsmonitor and filters. One with
+  submodules that are there can't be told, because git would use their settings. Everything
+  about one worktree has 10 seconds together, and three are looked at side by side.
+- **In the dashboard** the status never waits for it. It is asked when the dashboard opens, again
+  after 10 minutes, and when the worktree's last run or branch changed. The answers of one round
+  come together.
+- **`forget --finished`** and `c` look at each once more right before they forget it, and say why
+  one was kept. Only the record, the browser profile and the kept output go, never a folder or a
+  branch.
+
 ## Setup and extras
 
 - `setup` is kept in the registry, not in the project's files: it is one person's
@@ -520,7 +552,9 @@ Each part is tested against small fakes of the others, kept in its own test fold
   `plainLocalhost`: whether `portmates use` chose it for that port),
   `background`, `extras`, `start` (`command` as typed, `guessed`), `elsewhere` (the
   ports it answers on instead of its own), `keepOn` (never stopped for being unused),
-  `autostart` (starts at login) and `idleStopped` (its last run was stopped for being unused). Values that don't apply are null, never left out. Fields may be added, not changed.
+  `autostart` (starts at login), `idleStopped` (its last run was stopped for being unused) and
+  `finished` (a worktree whose work is done; null when it isn't one, its folder is gone or git can't
+  tell). Values that don't apply are null, never left out. Fields may be added, not changed.
 - `portmates skill` prints `skill/SKILL.md`. `portmates skill install` writes it to
   where Claude Code and Codex look for a person's skills. It says where, asks
   first unless `--yes`, and replaces only a file that Portmates wrote.

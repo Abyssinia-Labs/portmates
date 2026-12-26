@@ -117,7 +117,10 @@ Every running project has a boat in the port. The art makes way when your list n
 - **`u`** sends plain `localhost` to a project, only on the ports that it has.
 - **`l`** starts a project when you log in to the Mac, or no longer.
 - **`enter`** also sets the port of a project that turns out to be on another one. It asks first.
-- **`c`** forgets the projects whose folder is gone, such as worktrees that you removed.
+- **`→`** lists the stopped worktrees of a project, which share its line until then. **`←`** folds
+  them again.
+- **`c`** forgets the worktrees whose work is finished, and the projects whose folder is gone. It
+  names them and asks first.
 
 ## Other ports and servers
 
@@ -192,6 +195,10 @@ its own, made from the repository's name and the worktree's folder: `shop-fix-lo
 - Read what the dev command does before you start it. Something like `convex dev && vite`
   uploads the worktree's code to the backend in its `.env.local`, which may be the one your
   main checkout uses.
+- When its work is done, forget it with `c` in the dashboard or `portmates forget --finished`.
+  A worktree is finished when it wasn't started for 2 days, git sees nothing unsaved in it, and
+  its commits are in the main branch, or were pushed before its remote branch was deleted. Only
+  what Portmates keeps goes. Its folder and its branch stay.
 
 ## Coding agents
 
@@ -292,6 +299,7 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates skill install`      | Installs them for Claude Code and Codex                           |
 | `portmates forget <name>`      | Removes a project's record, kept output and browser profile       |
 | `portmates forget --gone`      | Does that for every project whose folder is gone                  |
+| `portmates forget --finished`  | Does that for every worktree whose work is finished               |
 | `portmates update`             | Installs the latest version of Portmates, and says what changed   |
 | `portmates update --check`     | Only says whether there is one                                    |
 
