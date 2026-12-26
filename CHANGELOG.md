@@ -3,7 +3,7 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.3.0
 
 - `portmates update` installs the latest version, with the package manager that installed the one
   you have, and says what changed. `portmates update --check` only looks.
