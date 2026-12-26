@@ -183,7 +183,8 @@ its own, made from the repository's name and the worktree's folder: `shop-fix-lo
 - It uses the `portmates.json` of the main checkout if it has none itself, and follows the port
   that you chose there with `portmates setup --port`.
 - It starts with the main checkout's command until you give it another one. The dashboard
-  asks before it does that the first time.
+  asks before it does that the first time. You can also choose
+  [one script for all worktrees](#choosing-what-starts), such as `dev:local`.
 - It has an address of its own, but not a database of its own. Worktrees of one project usually
   share a dev backend. [A backend for each worktree](docs/backends.md) shows how to change that.
 - Install its dependencies first. Portmates refuses to start a worktree that has none, and
@@ -249,8 +250,20 @@ They start and stop together, and share one output. `portmates setup shop` shows
 chosen, and `--none` takes it back.
 
 This counts for starts in the background. `portmates run` runs exactly the command you give
-it. A choice is only for that folder and never carries over to worktrees, because two
-folders that push to the same backend overwrite each other's work.
+it. A choice is only for that folder. What starts alongside never carries over to worktrees, because
+two folders that push to the same backend overwrite each other's work.
+
+If the dev command itself does that, choose once what the worktrees start with instead:
+
+```sh
+portmates setup shop --worktrees dev:local
+```
+
+From then on every worktree of shop starts with its own `dev:local`, unless you chose something for
+that worktree alone. One that doesn't have the script, on an older branch for example, isn't started
+with anything else: Portmates says so, and what to do. `portmates start -- <command>` still runs what
+you give it. `--worktrees none` takes the choice back. In the dashboard, it is `w` in the setup (`e`)
+of the main checkout.
 
 The port is a choice of its own:
 
@@ -275,7 +288,7 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates start [name]`       | Starts a project in the background, as it was started last        |
 | `portmates start --wait`       | Also waits until it answers, and says where                       |
 | `portmates start -- <command>` | Starts it with this command, and remembers it                     |
-| `portmates setup [name]`       | Shows or chooses what starts for a project, and its port          |
+| `portmates setup [name]`       | Shows or chooses what a project and its worktrees start, its port |
 | `portmates output [name]`      | Shows what a project in the background prints                     |
 | `portmates stop [name]`        | Stops a project and everything it started                         |
 | `portmates stop --all`         | Stops every project                                               |

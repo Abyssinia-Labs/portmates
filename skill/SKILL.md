@@ -67,7 +67,14 @@ at the sign-in providers are changed too, so only do that when the person asks f
 Starting a project can change a backend that other worktrees and the person use.
 Some dev commands push or deploy: `convex dev && vite`, for example, uploads that
 folder's functions to the backend in its `.env.local`, over the ones that are there.
-So before you start a worktree for the first time:
+
+**The person may have chosen what all worktrees start with**: `worktreeScript` of the main
+checkout in `portmates list --json`. Then run `portmates start --wait` without a command, and
+without asking. If it says that this worktree doesn't have that script (`missingScript` in the
+list), nothing was started. Don't work around that with another command or script: tell the
+person, and ask.
+
+Otherwise, before you start a worktree for the first time:
 
 1. Read what its dev command runs, in `package.json`, and follow it into the scripts
    it calls. `portmates list --json` shows the command under `start`; with
@@ -84,7 +91,10 @@ rather than take the one in `.env.local`. Then start the worktree with it, and l
 `.env.local` where it is, without copying it from the main checkout:
 `portmates start --wait -- bun run dev:local`, with the project's own package manager.
 The next start repeats it. Ask only if you need real data, a webhook or a real
-sign-in, which a local backend doesn't have.
+sign-in, which a local backend doesn't have. If the main checkout has
+`"worktreeScript": null` in the list and starts with something else, offer the person once
+to choose it for all worktrees, and run this only if they want it:
+`portmates setup <main checkout's name> --worktrees dev:local`.
 
 Otherwise make it one question that says what would be pushed, and to where. Useful to know:
 whether the worktree's `.env.local` is the same as the main checkout's (`cmp`, never
@@ -143,7 +153,7 @@ doesn't reload by itself. If you started the project, run `portmates stop` and t
 it, also in your own worktree: say that it needs a restart, and ask.
 
 **When it says that it doesn't know how to start the project** (a stopped one with
-`"start": null` in the list), give it the command once. The next
+`"start": null` and no `missingScript` in the list), give it the command once. The next
 `portmates start --wait` repeats it:
 
 ```sh
