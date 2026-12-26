@@ -67,8 +67,8 @@ export interface DashboardOptions {
   ): Promise<void>;
   /** Whether it is left running when nobody uses it. */
   setKeepOn(checkout: Checkout, keepOn: boolean): Promise<void>;
-  /** Where plain localhost goes. Null: to the list of projects. */
-  setDefault(name: string | null): Promise<void>;
+  /** Where plain localhost goes on these ports. Null: to the list of projects. */
+  setDefault(name: string | null, ports: number[]): Promise<void>;
   /** Removes the record and the browser profile. The question was already asked. */
   forget(checkout: Checkout): Promise<void>;
   /** The scripts of its package.json. */
@@ -284,7 +284,7 @@ function run(
       case "setKeepOn":
         return options.setKeepOn(action.checkout, action.keepOn);
       case "setDefault":
-        return options.setDefault(action.name);
+        return options.setDefault(action.name, action.ports);
       case "forget":
         return options.forget(action.checkout);
       case "saveSetup":

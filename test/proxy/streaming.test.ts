@@ -256,7 +256,7 @@ test("WebSockets pass through both ways, with Host and Origin translated", async
   socket.write("late");
   await until("the second echo is back", () => got.text.endsWith("late"));
 
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   const plain = openSocket(t, port, handshake(`localhost:${port}`));
   await until("plain localhost works too", () => plain.got.text.endsWith("hello "));
 });
@@ -274,7 +274,7 @@ test("the real WebSocket client works through the proxy", async (t) => {
     socket.write(Buffer.from([0x81, 2, 0x68, 0x69]));
   });
   const { port, registry } = await startProxy(t, { bakery: app });
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   const socket = new WebSocket(`ws://127.0.0.1:${port}/`);
   const [message] = (await once(socket, "message")) as [MessageEvent];
   assert.equal(message.data, "hi");
@@ -285,7 +285,7 @@ test("the real WebSocket client works through the proxy", async (t) => {
 test("a foreign Host or Origin gets no further with a WebSocket", async (t) => {
   const app = await startEcho(t);
   const { port, registry } = await startProxy(t, { bakery: app, salon: await startEcho(t) });
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   for (const host of [`evil.example:${port}`, "bakery.localhost", `x.bakery.localhost:${port}`]) {
     const { got } = openSocket(t, port, handshake(host));
     await until("it is refused", () => got.closed);

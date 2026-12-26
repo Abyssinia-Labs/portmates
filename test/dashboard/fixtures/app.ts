@@ -83,7 +83,7 @@ const status: Status = {
       },
     },
   ],
-  defaultName: "accounting",
+  plainLocalhost: [{ port: 3000, name: "accounting" }],
 };
 
 const code = await runDashboard({
@@ -140,8 +140,8 @@ const code = await runDashboard({
   async setKeepOn() {
     throw new Error("Nothing is ever offered here.");
   },
-  async setDefault(name) {
-    status.defaultName = name;
+  async setDefault(name, ports) {
+    status.plainLocalhost = name === null ? [] : ports.map((port) => ({ port, name }));
   },
   async forget({ name }) {
     status.projects = status.projects.filter(({ checkout }) => checkout.name !== name);

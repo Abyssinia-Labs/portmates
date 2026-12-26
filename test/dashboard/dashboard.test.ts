@@ -119,7 +119,7 @@ describe("the dashboard", { concurrency: true }, () => {
     await dashboard.shows(/Forgot bakery/);
     assert.deepEqual(dashboard.calls, [
       ["open", accounting.checkout],
-      ["setDefault", "shop"],
+      ["setDefault", "shop", [3000]],
       ["stopProject", shop.checkout],
       ["stopProgram", program(), 3000],
       ["startProject", gallery.checkout, gallery.start],
@@ -797,7 +797,6 @@ describe("colours", { concurrency: true }, () => {
       status: {
         projects: [shop],
         ports: [{ port: 3000, holder: { kind: "program", name: evil, program: held } }],
-        defaultName: null,
       },
     });
     await dashboard.shows(/Holds the port/);

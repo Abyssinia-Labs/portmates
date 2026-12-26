@@ -310,7 +310,7 @@ describe("other sizes", () => {
         port,
         holder: heldBy(strange, program({ command: strange, dir: `/${strange}`, pid: i + 1 })),
       })),
-      defaultName: "a".repeat(63),
+      plainLocalhost: [{ port: 3000, name: "a".repeat(63) }],
     };
     assertFits(initialState, "before the first read");
     assertFits(opened(worst), "the opening");
@@ -560,7 +560,8 @@ describe("the line at the top", () => {
     assert.doesNotMatch(lines(after(status([bakery], { kind: "nobody" }))).join("\n"), /localhost/);
   });
 
-  it("is there per port, and the default only for the ports it has", () => {
+  it("is there per port, each with its own project", () => {
+    const plain = (name: string) => [{ port: 3000, name }];
     const salon = project("salon", {
       ports: [
         ["web", 3000, 42010],
@@ -574,7 +575,7 @@ describe("the line at the top", () => {
         { port: 3001, holder: { kind: "proxy" } },
         { port: 3005, holder: { kind: "proxy" } },
       ],
-      defaultName: "shop",
+      plainLocalhost: plain("shop"),
     };
     const shown = lines(after(read, "down"));
     assert.deepEqual(shown.slice(2, 5), [
@@ -586,6 +587,11 @@ describe("the line at the top", () => {
     assert.match(shown.join("\n"), /Address {3}http:\/\/salon\.localhost:3000 {2}web\n/);
     assert.match(shown.join("\n"), /\n {12}http:\/\/salon\.localhost:3001 {2}admin\n/);
     assert.match(lines(after(read, "down"), 60).join("\n"), /salon +3000 \+1 +Ready/);
+    const both = { ...read, plainLocalhost: [{ port: 3001, name: "salon" }, ...plain("shop")] };
+    assert.deepEqual(lines(after(both)).slice(2, 4), [
+      "  localhost:3000  goes to shop",
+      "  localhost:3001  goes to salon",
+    ]);
   });
 });
 
@@ -595,7 +601,6 @@ describe("details", () => {
     const read: Status = {
       projects: [shop],
       ports: [3000, 3001].map((port) => ({ port, holder: heldBy("travel", by) })),
-      defaultName: null,
     };
     const shown = lines(after(read, "down", "x")).join("\n");
     assert.equal(shown.split("Holds the port").length, 2);

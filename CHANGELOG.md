@@ -7,6 +7,7 @@ What changes for people who use Portmates. Versions follow
 
 - `portmates update` installs the latest version, with the package manager that installed the one
   you have, and says what changed. `portmates update --check` only looks.
+- Each port can have its own project at plain `localhost`. `portmates use shop` changes only the ports that shop has, and `portmates use --none` takes a project or a port.
 
 ## 0.2.0
 

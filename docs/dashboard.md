@@ -896,8 +896,9 @@ has its boat, as many as fit beside the name:
 - The line at the top is there for each public port of a running project, and
   for each one held by something else. It says `goes to <name>`, `shows the
   project list`, `is held by <name>, which Portmates didn’t start`, or `is used
-  by <name> itself`. When the default project isn't running, plain localhost
-  shows the project list, so that is what it says.
+  by <name> itself`. Each port can go to another project. When the one chosen for a
+  port isn't running, plain localhost shows the project list there, so that is what
+  it says.
 - A port held by a program that macOS doesn't show us, usually another user's,
   says `▲ … is held by another user’s program`. It has no row, since it can't be
   stopped from here.
@@ -940,7 +941,7 @@ has its boat, as many as fit beside the name:
 | ↑ ↓, `k` `j`  | Choose. In the output: scroll, as page up and page down do              |
 | enter         | Opens the running project's window, or starts the stopped one           |
 | `x`, then `y` | Stops it. Different keys, so holding one down can't stop anything       |
-| `u`           | Sends plain localhost to it. On the one that has it: gives that up      |
+| `u`           | Sends plain localhost to it, on its ports. If it has them: ends that    |
 | `o`           | Shows its output, if it was started in the background. Again: back      |
 | `/`           | Search, over all projects, stopped ones too. Letters are then only text |
 | `s`           | Lists all stopped projects, or only the five used last                  |

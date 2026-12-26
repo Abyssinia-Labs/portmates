@@ -1,14 +1,15 @@
 import { wasIdle } from "../registry.ts";
 import { readProjects } from "../status.ts";
-import { type Checkout, IDLE_HOURS, type ProjectState } from "../types.ts";
-import { address, asTyped, type Context, printable } from "./context.ts";
+import { type Checkout, IDLE_HOURS, type ProjectState, type RegistryState } from "../types.ts";
+import { address, asTyped, type Context, joined, plainPorts, printable } from "./context.ts";
 
 export async function list(context: Context, json: boolean): Promise<number> {
   if (json) {
     context.out(JSON.stringify(await forScripts(context), null, 2));
     return 0;
   }
-  const { checkouts, defaultName } = await context.registry.read();
+  const state = await context.registry.read();
+  const { checkouts } = state;
   const sorted = checkouts.toSorted((a, b) => (a.name < b.name ? -1 : 1));
   const running = sorted.filter((checkout) => context.isRunning(checkout));
   const stopped = sorted.filter((checkout) => !running.includes(checkout));
@@ -27,7 +28,8 @@ export async function list(context: Context, json: boolean): Promise<number> {
   }
   for (const [i, checkout] of running.entries()) {
     if (i > 0) out("");
-    out(bold(checkout.name) + (checkout.name === defaultName ? dim("  plain localhost") : ""));
+    const plain = plainOf(state, checkout);
+    out(bold(checkout.name) + (plain ? dim(`  ${plain}`) : ""));
     for (const { app, publicPort } of checkout.ports) {
       const label = checkout.ports.length > 1 ? dim(`  ${app}`) : "";
       out(`  ${address(checkout, publicPort)}${label}`);
@@ -38,7 +40,10 @@ export async function list(context: Context, json: boolean): Promise<number> {
     out("");
     out(dim("Not running:"));
     for (const line of wrap(
-      stopped.map((checkout) => checkout.name),
+      stopped.map((checkout) => {
+        const plain = plainOf(state, checkout);
+        return checkout.name + (plain ? ` (${plain})` : "");
+      }),
       context.columns - 2,
     )) {
       out(`  ${line}`);
@@ -49,10 +54,11 @@ export async function list(context: Context, json: boolean): Promise<number> {
 
 /** docs/architecture.md promises this shape: fields may be added, but not changed. */
 async function forScripts(context: Context) {
-  const [{ projects }, { idleHours = IDLE_HOURS }] = await Promise.all([
+  const [{ projects }, registry] = await Promise.all([
     readProjects(context),
     context.registry.read(),
   ]);
+  const { idleHours = IDLE_HOURS } = registry;
   const nameOf = new Map(projects.map(({ checkout }) => [checkout.dir, checkout.name]));
   return {
     version: 1,
@@ -70,6 +76,8 @@ async function forScripts(context: Context) {
         port: publicPort,
         url: address(checkout, publicPort),
         privatePort,
+        // Whether `portmates use` sends plain localhost there, once it runs.
+        plainLocalhost: plainPorts(registry, checkout).includes(publicPort),
       })),
       // About the run that is going on, so null for one that doesn't run.
       background: isUp(state) ? checkout.run?.background === true : null,
@@ -89,6 +97,12 @@ async function forScripts(context: Context) {
         : null,
     })),
   };
+}
+
+/** "plain localhost:3000 and 3001", or "" when it has that on no port. */
+function plainOf(state: RegistryState, checkout: Checkout): string {
+  const ports = plainPorts(state, checkout);
+  return ports.length > 0 ? `plain localhost:${joined(ports.map(String))}` : "";
 }
 
 const isUp = (state: ProjectState): boolean => state !== "stopped" && state !== "failed";

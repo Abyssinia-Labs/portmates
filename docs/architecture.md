@@ -41,6 +41,29 @@ Each part is tested against small fakes of the others, kept in its own test fold
   private ports already given out. Public ports are 1024-65535, unique per
   config, and outside the private range.
 
+### Plain localhost
+
+- `portmates use` makes one choice per public port. `plainLocalhost` in the registry has
+  them as `{ "port": 3000, "name": "shop" }`, the latest last. `use shop` replaces the
+  choices for the ports that shop has at that moment, and no others.
+- A choice goes when its project is forgotten or no longer has that port. A port that a
+  project gains later isn't chosen by itself.
+- `use --none` ends all choices. With a project's name it ends the ones for that project,
+  with a port the one for that port. When a project has a number as its name, the project
+  is meant.
+- **Versions up to 0.2.0** know only `defaultName`, one project for every port it has. It
+  is still written, as the project of the latest choice, and only the registry reads it.
+  - A registry from before keeps its meaning: its project gets the ports that it has.
+  - An older proxy, command or open dashboard works on, and keeps `plainLocalhost` in the
+    file, since it writes what it doesn't know as it was. It only acts on the latest
+    choice, so with an older proxy the other ports would show the project list. That is
+    why `use`, and `u` in the dashboard, first let the new proxy take its place.
+  - When `defaultName` isn't the project of the latest choice, an older version changed
+    it. A name then counts like `use <name>`. None ends only the choices of the project
+    that the older version showed there. Choices for other projects' ports stay.
+  - Going back to 0.2.0 needs nothing. The latest choice counts there, for every port of
+    its project, and the others count again after the next update.
+
 ## Runner and port hook
 
 - Sets `PORTMATES_PORTS="3000:42000,3001:42001"`, `PORT` to the main private
@@ -155,15 +178,15 @@ Each part is tested against small fakes of the others, kept in its own test fold
   default is set. Everything shown is escaped.
 - **Sign-ins started at plain localhost** come back to plain localhost, where their
   cookies are.
-- **Other requests to plain localhost:** the default project if there is one and
-  it runs, unchanged and without redirects; otherwise the list of projects.
+- **Other requests to plain localhost:** the project that was chosen for this port, if
+  there is one and it runs, unchanged and without redirects; otherwise the list of projects.
 - The pages send no-store, no-referrer and a strict Content-Security-Policy.
 
 ### After an update of Portmates
 
 - When `ensureProxy` finds a proxy of an older build, the new one takes its place.
   Projects keep running. Opening the dashboard, or a command that needs no proxy, changes
-  nothing.
+  nothing. `portmates use` replaces an older one, but doesn't start one when there is none.
 - **Build** (`src/proxy/build.ts`): the version, a hash of the program's files, and when the
   newest of them was written. It is read from the disk each time, because an open
   dashboard starts whatever is installed by then. Two copies of one build are the same.
@@ -375,7 +398,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
 - `list --json`: `{ "version": 1, "idleHours": 4, "projects": [ … ] }`, with 0 for never
   stopping unused projects. Each project has `name`, `state`
   (as in ProjectState), `dir`, `branch`, `gone`, `worktreeOf` (the main checkout's
-  registered name, or null), `apps` (`app`, `port`, `url`, `privatePort`),
+  registered name, or null), `apps` (`app`, `port`, `url`, `privatePort`, and
+  `plainLocalhost`: whether `portmates use` chose it for that port),
   `background`, `extras`, `start` (`command` as typed, `guessed`), `elsewhere` (the
   ports it answers on instead of its own), `keepOn` (never stopped for being unused)
   and `idleStopped` (its last run was). Values that don't apply are null, never left out. Fields may be added, not changed.

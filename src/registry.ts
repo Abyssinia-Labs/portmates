@@ -23,6 +23,7 @@ import {
   type Checkout,
   type Ending,
   IDLE_HOURS,
+  type PlainLocalhost,
   type PortMapping,
   PortmatesError,
   type Registry,
@@ -169,9 +170,10 @@ export function openRegistry(): Registry {
         checkout.setup = setup;
       }),
 
-    setDefault: (name) =>
+    setDefault: (name, ports) =>
       change((state) => {
-        state.defaultName = name === null ? null : find(state, name).name;
+        if (name === null) endPlain(state, ports);
+        else givePlain(state, find(state, name));
       }),
 
     remove: (name) =>
@@ -181,9 +183,55 @@ export function openRegistry(): Registry {
           throw new PortmatesError(`${name} is running. Stop it before removing it.`);
         }
         state.checkouts = state.checkouts.filter((other) => other !== checkout);
-        if (state.defaultName === name) state.defaultName = null;
       }),
   };
+}
+
+/** Without `ports`: on all. */
+function endPlain(state: RegistryState, ports?: number[]): void {
+  const { plainLocalhost = [] } = state;
+  state.plainLocalhost = ports ? plainLocalhost.filter(({ port }) => !ports.includes(port)) : [];
+}
+
+function givePlain(state: RegistryState, { name, ports }: Checkout): void {
+  const its = ports.map(({ publicPort }) => publicPort);
+  endPlain(state, its);
+  state.plainLocalhost?.push(...its.map((port) => ({ port, name })));
+}
+
+/**
+ * An older Portmates leaves the list as it is and only changes `defaultName`. So when
+ * that isn't the latest choice, somebody made or ended a choice there since. This also
+ * takes over the one choice of a registry from before there was a list.
+ */
+function takeOverDefault(state: RegistryState): void {
+  const { plainLocalhost, defaultName } = state;
+  const isList = Array.isArray(plainLocalhost);
+  const choices: PlainLocalhost[] = isList ? plainLocalhost.filter(isChoice) : [];
+  state.plainLocalhost = choices;
+  const latest = choices.at(-1)?.name ?? null;
+  if (defaultName === latest) return;
+  if (defaultName === null) {
+    state.plainLocalhost = choices.filter(({ name }) => name !== latest);
+    return;
+  }
+  const checkout = state.checkouts.find(({ name }) => name === defaultName);
+  if (checkout) givePlain(state, checkout);
+}
+
+/** Leaves out choices for a project that is gone, or for a port that it no longer has. */
+function tidyPlain(state: RegistryState): void {
+  const has = ({ port, name }: PlainLocalhost) =>
+    state.checkouts.some(
+      (checkout) =>
+        checkout.name === name && checkout.ports.some(({ publicPort }) => publicPort === port),
+    );
+  // The later of two for one port counts.
+  const byPort = new Map((state.plainLocalhost ?? []).filter(has).map((one) => [one.port, one]));
+  const choices = (state.plainLocalhost ?? []).filter((one) => byPort.get(one.port) === one);
+  if (choices.length > 0) state.plainLocalhost = choices;
+  else delete state.plainLocalhost;
+  state.defaultName = choices.at(-1)?.name ?? null;
 }
 
 type Run = NonNullable<Checkout["run"]>;
@@ -430,6 +478,8 @@ async function readState(): Promise<RegistryState> {
   if (!isState(state)) throw damaged(file, "doesn't have the expected contents");
   if (state.idleHours !== undefined && !isHours(state.idleHours)) delete state.idleHours;
   for (const checkout of state.checkouts) dropNonsense(checkout);
+  takeOverDefault(state);
+  tidyPlain(state);
   return state;
 }
 
@@ -488,6 +538,9 @@ function dropNonsense(checkout: Checkout): void {
     delete run.elsewhere;
   }
 }
+
+const isChoice = (value: unknown): value is PlainLocalhost =>
+  isObject(value) && isPort(value.port) && typeof value.name === "string";
 
 const isLastRun = (value: unknown): boolean =>
   isStart(value) &&
@@ -555,6 +608,7 @@ async function change<T>(edit: (state: RegistryState) => T | Promise<T>): Promis
     const state = await readState();
     const before = JSON.stringify(state);
     const result = await edit(state);
+    tidyPlain(state);
     if (JSON.stringify(state) !== before) await writeState(state);
     return result;
   } finally {

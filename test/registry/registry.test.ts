@@ -9,7 +9,14 @@ import { setImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 import { home, registryFile } from "../../src/paths.ts";
 import { isRunning, openRegistry, wantsResume, wasIdle } from "../../src/registry.ts";
-import type { Checkout, Ending, ExtraRun, PortMapping, StopReason } from "../../src/types.ts";
+import type {
+  Checkout,
+  Ending,
+  ExtraRun,
+  PortMapping,
+  RegistryState,
+  StopReason,
+} from "../../src/types.ts";
 import { privateRangePort } from "../runner/helpers.ts";
 import { config, folder, git, repository, tempFolder } from "./helpers.ts";
 
@@ -141,14 +148,104 @@ test("a broken config stops ensure and leaves the registry alone", async (t) => 
   assert.equal(readFileSync(registryFile(), "utf8"), before);
 });
 
-test("the default is set, cleared, and forgotten with its project", async (t) => {
+/** What `portmates use` chose, as "port name", and the one name that older versions go by. */
+async function chosen(): Promise<[string[], string | null]> {
+  const { plainLocalhost = [], defaultName } = await openRegistry().read();
+  return [plainLocalhost.map(({ port, name }) => `${port} ${name}`), defaultName];
+}
+
+/** Registers a project with these ports, or gives it these. */
+async function withPorts(root: string, name: string, ...ports: number[]): Promise<void> {
+  const dir = join(root, name);
+  if (!existsSync(dir)) folder(root, name);
+  config(dir, { apps: Object.fromEntries(ports.map((port) => [`app-${port}`, { port }])) });
+  await openRegistry().ensure(dir);
+}
+
+test("each port has its own project at plain localhost", async (t) => {
+  const root = tempFolder(t);
+  const registry = openRegistry();
+  await withPorts(root, "canvas", 4519);
+  await withPorts(root, "shop", 3000);
+  await withPorts(root, "salon", 3000, 3001);
+  await registry.setDefault("canvas");
+  await registry.setDefault("salon");
+  assert.deepEqual(await chosen(), [["4519 canvas", "3000 salon", "3001 salon"], "salon"]);
+  await registry.setDefault("shop");
+  assert.deepEqual(await chosen(), [["4519 canvas", "3001 salon", "3000 shop"], "shop"]);
+  await registry.setDefault(null, [3000]);
+  assert.deepEqual(await chosen(), [["4519 canvas", "3001 salon"], "salon"]);
+
+  await withPorts(root, "salon", 3000, 3005);
+  assert.deepEqual(await chosen(), [["4519 canvas"], "canvas"], "salon has no 3001 any more");
+  await registry.remove("canvas");
+  assert.deepEqual(await chosen(), [[], null]);
+  const written = JSON.parse(readFileSync(registryFile(), "utf8"));
+  assert.equal("plainLocalhost" in written, false, "nothing is left in the file");
+});
+
+test("a choice made or ended by Portmates 0.2.0 counts, and leaves other ports alone", async (t) => {
+  const root = tempFolder(t);
+  const registry = openRegistry();
+  await withPorts(root, "canvas", 4519);
+  await withPorts(root, "shop", 3000);
+  await withPorts(root, "salon", 3000, 3001);
+  /** It changes what it knows, and writes the rest as it was. */
+  const older = (change: (state: RegistryState) => void) => {
+    const state = JSON.parse(readFileSync(registryFile(), "utf8"));
+    change(state);
+    writeFileSync(registryFile(), JSON.stringify(state));
+  };
+  const use = (name: string | null) =>
+    older((state) => {
+      state.defaultName = name;
+    });
+
+  use("salon");
+  const [both] = await chosen();
+  assert.deepEqual(both, ["3000 salon", "3001 salon"], "from before there was a list");
+  await registry.setDefault("canvas");
+  assert.deepEqual(await chosen(), [["3000 salon", "3001 salon", "4519 canvas"], "canvas"]);
+
+  use("shop");
+  assert.deepEqual(await chosen(), [["3001 salon", "4519 canvas", "3000 shop"], "shop"]);
+  use(null);
+  assert.deepEqual(await chosen(), [["3000 salon", "3001 salon"], "salon"]);
+  await registry.setDefault("shop");
+  assert.deepEqual(await chosen(), [["3001 salon", "3000 shop"], "shop"], "written as one again");
+
+  older((state) => {
+    state.checkouts = state.checkouts.filter(({ name }) => name !== "shop");
+    state.defaultName = null;
+  });
+  assert.deepEqual(await chosen(), [["3001 salon"], "salon"], "forgotten there");
+});
+
+test("choices that make no sense are left out", async (t) => {
+  const root = tempFolder(t);
+  await withPorts(root, "shop", 3000);
+  const good = JSON.parse(readFileSync(registryFile(), "utf8"));
+  const own = { port: 3000, name: "shop" };
+  for (const [plainLocalhost, defaultName, expected] of [
+    ["shop", null, []],
+    [{ 3000: "shop" }, "shop", ["3000 shop"]],
+    [[null, 3000, { port: "3000", name: "shop" }, { port: 3000 }, own], "shop", ["3000 shop"]],
+    [[{ port: 3000, name: "gone" }, own, own], "shop", ["3000 shop"]],
+    [[{ port: 3005, name: "shop" }], "shop", []],
+    [[], "gone", []],
+  ] as const) {
+    writeFileSync(registryFile(), JSON.stringify({ ...good, plainLocalhost, defaultName }));
+    assert.deepEqual((await chosen())[0], expected, JSON.stringify(plainLocalhost));
+  }
+});
+
+test("the choices are cleared, and forgotten with their project", async (t) => {
   const root = tempFolder(t);
   const registry = openRegistry();
   await registry.ensure(folder(root, "shop"));
   await registry.setDefault("shop");
-  assert.equal((await registry.read()).defaultName, "shop");
   await registry.setDefault(null);
-  assert.equal((await registry.read()).defaultName, null);
+  assert.deepEqual(await chosen(), [[], null]);
   await registry.setDefault("shop");
   await registry.remove("shop");
   assert.deepEqual(await registry.read(), { version: 1, checkouts: [], defaultName: null });

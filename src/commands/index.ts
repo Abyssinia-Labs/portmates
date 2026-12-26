@@ -33,7 +33,7 @@ Usage: portmates [command]
   open [name]       Open a project's own browser window
   list              Show the projects and their addresses
   use <name>        Send plain localhost to a project
-  use --none        Stop doing that
+  use --none        Stop doing that, for all or for one project or port
   doctor            Look for port conflicts and other problems
   skill             Print the instructions for coding agents
   skill install     Install them for Claude Code and Codex
@@ -195,10 +195,16 @@ would be started.`,
   },
   use: {
     help: `Usage: portmates use <name>
-       portmates use --none
+       portmates use --none [name or port]
 
 Sends requests to plain localhost to this project, for tools that can't use an
-address like http://<name>.localhost:3000. --none goes back to no project.`,
+address like http://<name>.localhost:3000. It counts for the ports that the project
+has now. Other ports stay as they are, so each port can have its own project.
+
+--none ends that for all ports, or only for one project or one port:
+
+  portmates use --none shop
+  portmates use --none 3000`,
     options: { none: { type: "boolean" } },
     maxNames: 1,
     start: (context, [name], { none }) => use(context, name, none === true),

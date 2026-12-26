@@ -14,7 +14,8 @@ export interface Project {
 /** The registry as last read. Requests to a named project use this without waiting. */
 export class Projects {
   #byName: ReadonlyMap<string, Project> = new Map();
-  #defaultName: string | null = null;
+  /** Public port to the name of the project that has plain localhost there. */
+  #defaults: ReadonlyMap<number, string> = new Map();
   #reading: Promise<void> | null = null;
   #failing = false;
   /** The runs seen alive at the last read, as "pid startedAt". */
@@ -51,7 +52,8 @@ export class Projects {
 
   /** The project for plain localhost on this port, if it is set and running. */
   defaultFor(port: number): Project | undefined {
-    const project = this.#defaultName === null ? undefined : this.#byName.get(this.#defaultName);
+    const name = this.#defaults.get(port);
+    const project = name === undefined ? undefined : this.#byName.get(name);
     return project?.running && project.ports.has(port) ? project : undefined;
   }
 
@@ -74,7 +76,7 @@ export class Projects {
       }
       this.#byName = byName;
       this.#alive = alive;
-      this.#defaultName = state.defaultName;
+      this.#defaults = new Map(state.plainLocalhost?.map(({ port, name }) => [port, name]));
       this.#failing = false;
     } catch {
       // Keep what we knew: one unreadable moment shouldn't cut off every project.

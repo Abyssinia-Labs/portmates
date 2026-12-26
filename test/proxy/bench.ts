@@ -34,6 +34,7 @@ async function serveProxy(port: number, privatePort: number): Promise<void> {
   registry.state = {
     version: 1,
     defaultName: "bakery",
+    plainLocalhost: [{ port, name: "bakery" }],
     checkouts: [
       {
         name: "bakery",

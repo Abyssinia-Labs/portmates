@@ -117,7 +117,7 @@ async function read(
   return {
     projects,
     ports: ports.map((port) => ({ port, holder: holders.get(port) ?? { kind: "nobody" } })),
-    defaultName: state.defaultName,
+    plainLocalhost: state.plainLocalhost ?? [],
     resume: running.length === 0 ? resume : [],
     idleHours: state.idleHours ?? IDLE_HOURS,
   };

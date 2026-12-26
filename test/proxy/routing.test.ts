@@ -9,7 +9,7 @@ import { ask, askRaw, freePort, startApp, startProxy, until } from "./helpers.ts
 test("only exact addresses are served", async (t) => {
   const app = await startApp(t);
   const { port, registry } = await startProxy(t, { bakery: app });
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
 
   const refused = [
     "evil.example",
@@ -139,7 +139,7 @@ test("redirects to localhost go back to the named address, others are left alone
     res.writeHead(302, { Location: location }).end();
   });
   const { port, registry } = await startProxy(t, { bakery: app });
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   const cases: [string, string][] = [
     [`http://localhost:${port}/home?a=1#b`, `http://bakery.localhost:${port}/home?a=1#b`],
     [`http://localhost:${port}`, `http://bakery.localhost:${port}`],
@@ -191,7 +191,7 @@ test("plain localhost goes to the default project untouched, else lists projects
   assert.match(list.body, new RegExp(`href="http://bakery.localhost:${port}/"`));
   assert.match(list.body, new RegExp(`href="http://salon.localhost:${port}/"`));
 
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   const origin = `http://localhost:${port}`;
   assert.equal((await ask(port, "/x", { headers: { Origin: origin } })).body, "ok");
   assert.equal(bakery.requests[0]?.headers.host, `localhost:${port}`);
@@ -201,6 +201,40 @@ test("plain localhost goes to the default project untouched, else lists projects
   const stopped = await ask(port, "/");
   assert.match(stopped.body, /Running projects/);
   assert.doesNotMatch(stopped.body, /bakery/);
+});
+
+test("each port sends plain localhost to its own project", async (t) => {
+  const { port, registry, proxy, add } = await startProxy(t, { bakery: await startApp(t) });
+  const answers = async (text: string) => {
+    const app = await startApp(t, (_req, res) => void res.end(text));
+    return app.port;
+  };
+  const web = await answers("salon's web");
+  const admin = await answers("salon's admin");
+  // Another test can be given the same port in between, so it takes another then.
+  let other = 0;
+  while (!proxy.ports.includes(other)) {
+    registry.state.checkouts = registry.state.checkouts.filter(({ name }) => name !== "salon");
+    other = await freePort();
+    add("salon", web, {
+      ports: [
+        { app: "web", publicPort: port, privatePort: web },
+        { app: "admin", publicPort: other, privatePort: admin },
+      ],
+    });
+    await proxy.sync();
+  }
+  registry.state.plainLocalhost = [
+    { port, name: "bakery" },
+    { port: other, name: "salon" },
+  ];
+  for (const host of ["localhost", "127.0.0.1"]) {
+    assert.equal((await ask(port, "/", { host: `${host}:${port}` })).body, "ok");
+    assert.equal((await ask(other, "/", { host: `${host}:${other}` })).body, "salon's admin");
+  }
+  registry.state.plainLocalhost = [{ port: other, name: "salon" }];
+  assert.match((await ask(port, "/")).body, /Running projects/);
+  assert.equal((await ask(other, "/")).body, "salon's admin");
 });
 
 test("clear pages for projects that can't answer", async (t) => {

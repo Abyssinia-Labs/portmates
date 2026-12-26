@@ -72,7 +72,14 @@ export const address = (checkout: Checkout, port: number): string =>
 
 /** "localhost:3000 and localhost:3001" */
 export const localhosts = (checkout: Checkout): string =>
-  joined(checkout.ports.map((mapping) => `localhost:${mapping.publicPort}`));
+  onLocalhost(checkout.ports.map((mapping) => mapping.publicPort));
+
+export const onLocalhost = (ports: number[]): string =>
+  joined(ports.map((port) => `localhost:${port}`));
+
+/** The ports on which a project has plain localhost, by `portmates use`. */
+export const plainPorts = ({ plainLocalhost = [] }: RegistryState, { name }: Checkout): number[] =>
+  plainLocalhost.filter((choice) => choice.name === name).map(({ port }) => port);
 
 export const joined = (words: string[]): string =>
   words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;

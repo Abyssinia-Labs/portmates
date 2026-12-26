@@ -155,8 +155,9 @@ started that sign-in and brings you there. If it didn't see the sign-in start, i
 which project it was for.
 
 **Plain `localhost:3000`** in your usual browser shows the list of running projects. For
-tools that can't use another address, `portmates use shop` sends it to one project. Projects
-that take turns there see each other's cookies.
+tools that can't use another address, `portmates use shop` sends it to one project. Each port
+can have its own: this changes only the ports that shop has. Projects that take turns there see
+each other's cookies.
 
 ## Worktrees
 
@@ -252,8 +253,8 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates idle [hours]`       | Shows or chooses when unused projects are stopped. `off`: never   |
 | `portmates idle keep [name]`   | Never stops this project for that. `allow` undoes it              |
 | `portmates list`               | Shows the projects and their addresses. `--json` for scripts      |
-| `portmates use <name>`         | Sends plain `localhost` to a project                              |
-| `portmates use --none`         | Stops doing that                                                  |
+| `portmates use <name>`         | Sends plain `localhost` to a project, on the ports it has         |
+| `portmates use --none`         | Stops doing that. With a name or a port, only for that one        |
 | `portmates doctor`             | Looks for port conflicts and other problems, and changes nothing  |
 | `portmates skill`              | Prints the instructions for coding agents                         |
 | `portmates skill install`      | Installs them for Claude Code and Codex                           |

@@ -63,15 +63,18 @@ test("the dashboard gets the terminal, the state and the simple actions", async 
     assert.deepEqual(await options.readStatus(), {
       projects: [{ checkout: shop, state: "stopped", hasOutput: false }],
       ports: [{ port: 3000, holder: { kind: "proxy" } }],
-      defaultName: null,
+      plainLocalhost: [],
       resume: [],
       idleHours: 4,
     });
-    await options.setDefault("shop");
-    assert.equal((await options.readStatus()).defaultName, "shop");
-    await options.setDefault(null);
-    assert.equal((await options.readStatus()).defaultName, null);
-    await assert.rejects(options.setDefault("nope"), refusal(/no project called "nope"/));
+    const plain = async () => (await options.readStatus()).plainLocalhost;
+    await options.setDefault("shop", [3000]);
+    assert.deepEqual(await plain(), [{ port: 3000, name: "shop" }]);
+    await options.setDefault(null, [3001]);
+    assert.deepEqual(await plain(), [{ port: 3000, name: "shop" }], "another port");
+    await options.setDefault(null, [3000]);
+    assert.deepEqual(await plain(), []);
+    await assert.rejects(options.setDefault("nope", [3000]), refusal(/no project called "nope"/));
     await options.openWindow(shop);
     await options.stopProject(shop);
   });

@@ -12,7 +12,7 @@ import {
   withSetup,
   withStatus,
 } from "../../src/dashboard/state.ts";
-import type { Checkout, ProjectStatus, Setup, Status } from "../../src/types.ts";
+import type { Checkout, PlainLocalhost, ProjectStatus, Setup, Status } from "../../src/types.ts";
 import {
   accounting,
   after,
@@ -268,9 +268,35 @@ describe("the other keys", () => {
 
   it("u sends plain localhost to a project, or gives that up", () => {
     const set = press(after(everyday, "down"), key("u")).action;
-    assert.deepEqual(set, { kind: "setDefault", name: "shop" });
+    assert.deepEqual(set, { kind: "setDefault", name: "shop", ports: [3000] });
     const given = press(after(everyday), key("u")).action;
-    assert.deepEqual(given, { kind: "setDefault", name: null });
+    assert.deepEqual(given, { kind: "setDefault", name: null, ports: [3000] });
+  });
+
+  it("u is about the ports of the selected project", () => {
+    const salon = project("salon", {
+      ports: [
+        ["web", 3000, 42010],
+        ["admin", 3001, 42011],
+      ],
+    });
+    const pressed = (one: ProjectStatus, ...plainLocalhost: PlainLocalhost[]) =>
+      press(after({ ...status([one]), plainLocalhost }), key("u")).action;
+    const [web, admin] = [
+      { port: 3000, name: "salon" },
+      { port: 3001, name: "salon" },
+    ];
+    const take = { kind: "setDefault", name: "salon", ports: [3000, 3001] };
+    const give = { kind: "setDefault", name: null };
+    assert.deepEqual(pressed(salon), take);
+    assert.deepEqual(pressed(salon, { port: 3000, name: "shop" }, admin), take, "only one of two");
+    assert.deepEqual(pressed(salon, web, admin), { ...give, ports: [3000, 3001] });
+    // Nothing answers there, so it can only be given up.
+    const elsewhere = { expected: [3000, 3001], found: [5173], file: "/x/portmates.json" };
+    const wrongPort = { ...elsewhere, config: "{}", shared: false, isGuess: false };
+    const lost: ProjectStatus = { ...salon, state: "silent", wrongPort };
+    assert.equal(pressed(lost), null);
+    assert.deepEqual(pressed(lost, admin), { ...give, ports: [3001] });
   });
 
   it("f forgets a stopped project after asking, unless it started meanwhile", () => {
@@ -306,9 +332,9 @@ describe("the other keys", () => {
   });
 
   it("a message stays until the next key", () => {
-    const action = { kind: "setDefault", name: "gallery" } as const;
+    const action: Action = { kind: "setDefault", name: "gallery", ports: [3005] };
     const state = withResult(after(status([shop, gallery])), action, null);
-    assert.equal(state.message?.text, "Plain localhost now goes to gallery.");
+    assert.equal(state.message?.text, "Plain localhost now goes to gallery on port 3005.");
     assert.ok(withStatus(state, everyday).message);
     assert.equal(press(state, key("z")).state.message, null);
   });
@@ -750,21 +776,21 @@ describe("messages that are over", () => {
       ["not forgotten because it runs", forget, "It runs.", [runs], gone],
       [
         "localhost, then elsewhere",
-        { kind: "setDefault", name: "shop" },
+        { kind: "setDefault", name: "shop", ports: [3000] },
         null,
         [goes("shop", shop)],
         goes(null, shop),
       ],
       [
         "localhost, then that ended",
-        { kind: "setDefault", name: "shop" },
+        { kind: "setDefault", name: "shop", ports: [3000] },
         null,
         [goes("shop", shop)],
         goes("shop", stopped),
       ],
       [
         "the list, then a project",
-        { kind: "setDefault", name: null },
+        { kind: "setDefault", name: null, ports: [3000] },
         null,
         [goes(null, shop)],
         goes("shop", shop),
@@ -844,7 +870,7 @@ describe("messages that are over", () => {
         status([stopped]),
       ],
       [{ kind: "open", checkout }, "Chrome was not found.", status([stopped])],
-      [{ kind: "setDefault", name: "shop" }, "No permission.", runs],
+      [{ kind: "setDefault", name: "shop", ports: [3000] }, "No permission.", runs],
     ];
     for (const [action, error, read] of cases) {
       assert.equal(said(result(runs, action, error), read, read), error);

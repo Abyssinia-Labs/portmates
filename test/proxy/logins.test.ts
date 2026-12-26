@@ -32,7 +32,7 @@ const isChooser = (body: string): boolean => body.includes("Which project is thi
 
 test("a callback goes once to the project that started the login", async (t) => {
   const { port, registry } = await twoProjects(t);
-  registry.state.defaultName = "salon";
+  registry.state.plainLocalhost = [{ port, name: "salon" }];
   await login(port, "bakery", authorizeUrl(port, "s1"));
 
   const path = "/callback?code=a%2Fb+c&state=s1&iss=https%3A%2F%2Fp&empty=";
@@ -138,7 +138,7 @@ test("a state that two projects use belongs to neither", async (t) => {
 
 test("repeated state parameters are never routed", async (t) => {
   const { port, registry, bakery, salon } = await twoProjects(t);
-  registry.state.defaultName = "salon";
+  registry.state.plainLocalhost = [{ port, name: "salon" }];
   await login(port, "bakery", authorizeUrl(port, "s1"));
   const before = bakery.requests.length + salon.requests.length;
   for (const query of [
@@ -162,7 +162,7 @@ test("repeated state parameters are never routed", async (t) => {
 
 test("the chooser asks even when a default is set, and escapes what it shows", async (t) => {
   const { port, registry, bakery, salon } = await twoProjects(t);
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   const path = `/call"><script>alert(1)</script>?code='"<b>&state=</a><img src=x>`;
   const raw = path.replaceAll(" ", "%20");
   const reply = await ask(port, raw);
@@ -220,7 +220,7 @@ const form = (fields: Record<string, string>) => ({
 test("ordinary forms at plain localhost reach the default project whole", async (t) => {
   const bakery = await startApp(t);
   const { port, registry } = await startProxy(t, { bakery });
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   const type = { "Content-Type": "application/x-www-form-urlencoded" };
 
   const small = "name=a&note=b+c%21";
@@ -250,10 +250,10 @@ test("ordinary forms at plain localhost reach the default project whole", async 
 
 test("a login started at plain localhost comes back there", async (t) => {
   const { port, registry, bakery, salon } = await twoProjects(t);
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   await ask(port, `/login?to=${encodeURIComponent(authorizeUrl(port, "s1"))}`);
   // Its cookies are at localhost, so it is served there even if the default moved on.
-  registry.state.defaultName = "salon";
+  registry.state.plainLocalhost = [{ port, name: "salon" }];
   const reply = await ask(port, "/callback?code=c&state=s1");
   assert.equal(reply.status, 200);
   assert.equal(reply.body, "ok");
@@ -483,7 +483,7 @@ for (const how of ["redirect", "json", "form"] as const) {
 test("a form_post callback nobody knows is sent on as a form by the chooser", async (t) => {
   const bakery = await startApp(t);
   const { port, registry } = await startProxy(t, { bakery });
-  registry.state.defaultName = "bakery";
+  registry.state.plainLocalhost = [{ port, name: "bakery" }];
   const reply = await ask(port, "/callback", form({ state: "s1", code: `"><script>`, user: "é" }));
   assert.ok(isChooser(reply.body));
   assert.equal(bakery.requests.length, 0);

@@ -157,12 +157,14 @@ test("list --json has every field for every project", async (t) => {
     elsewhere: [5173],
   });
   await registry.setKeepOn("shop-fix", true);
+  await registry.setDefault("shop-fix");
   running.add("shop");
   const { code, out } = await portmates("list", "--json");
   assert.equal(code, 0);
   const apps = (name: string, { ports }: typeof shop) =>
     ports.map(({ app, publicPort: port, privatePort }) => ({
       ...{ app, port, url: `http://${name}.localhost:${port}`, privatePort },
+      plainLocalhost: name === "shop-fix",
     }));
   assert.deepEqual(JSON.parse(out), {
     version: 1,

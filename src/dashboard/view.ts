@@ -18,6 +18,7 @@ import {
   type MoveAction,
   moreStopped,
   type ProgramRow,
+  plainName,
   portWords,
   type Question,
   type Row,
@@ -385,11 +386,8 @@ function portLine({ port, holder }: PortStatus, status: Status, { columns }: Scr
   const host = `localhost:${port}`;
   const room = columns - host.length - 4;
   if (holder.kind === "proxy") {
-    const project = runningProjects(status).find(
-      ({ checkout }) =>
-        checkout.name === status.defaultName &&
-        checkout.ports.some((each) => each.publicPort === port),
-    );
+    const name = plainName(status, port);
+    const project = runningProjects(status).find(({ checkout }) => checkout.name === name);
     const words = project
       ? [faint("goes to "), span(cut(clean(project.checkout.name), room - 8))]
       : [faint("shows the "), span("project list")];

@@ -18,6 +18,7 @@ import { asTyped, type Context, errorText, findByName, printable } from "./conte
 import { forgetNow, isGone } from "./forget.ts";
 import { choose } from "./setup.ts";
 import { findRefusal, refuseWithoutDependencies, startWithProxy } from "./start.ts";
+import { sendLocalhost } from "./use.ts";
 
 /**
  * Opens the dashboard. It owns the screen while it is open, so nothing given to
@@ -55,7 +56,7 @@ export function dashboard(
     }),
     moveProject: explained((...what) => changing(moveProject(context, ...what))),
     setKeepOn: explained(({ name }, keepOn) => registry.setKeepOn(name, keepOn)),
-    setDefault: explained((name) => registry.setDefault(name)),
+    setDefault: explained((name, ports) => sendLocalhost(context, name, ports)),
     forget: explained(({ name }) => changing(forgetNow(context, name))),
     readScripts: explained(({ dir }) => readScripts(dir)),
     saveSetup: explained((checkout, choice) => saveSetup(context, checkout, choice)),

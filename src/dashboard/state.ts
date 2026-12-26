@@ -47,7 +47,8 @@ export type Question =
 export type Action =
   | { kind: "quit" }
   | { kind: "open"; checkout: Checkout }
-  | { kind: "setDefault"; name: string | null }
+  /** On which of the selected project's ports plain localhost goes to it, or no longer does. */
+  | { kind: "setDefault"; name: string | null; ports: number[] }
   /** Whether it stays on although nobody uses it. */
   | { kind: "setKeepOn"; checkout: Checkout; keepOn: boolean }
   /** Starts these again as they ran last. */
@@ -145,6 +146,10 @@ const STOPPED_LISTED = 5;
 /** "port 3000", "ports 3000 and 3001" */
 export const portWords = (ports: number[]): string =>
   `port${ports.length === 1 ? "" : "s"} ${joined(ports.map(String))}`;
+
+/** The project that has plain localhost on this port, running or not. */
+export const plainName = ({ plainLocalhost = [] }: Status, port: number): string | null =>
+  plainLocalhost.find((choice) => choice.port === port)?.name ?? null;
 
 const programId = (program: Program): string => `program ${program.pid} ${program.startedAt}`;
 
@@ -307,7 +312,7 @@ export interface Choices {
   /** What it would be from then on. */
   keepOn: { checkout: Checkout; keepOn: boolean } | null;
   /** Null as the name: gives plain localhost up. */
-  setDefault: { name: string | null } | null;
+  setDefault: { name: string | null; ports: number[] } | null;
   forget: Question | null;
   /** The project whose setup can be opened. */
   setup: Checkout | null;
@@ -415,9 +420,12 @@ export function choices(state: State): Choices {
   const leadsNowhere = wrongPort?.expected.length === checkout.ports.length;
   if (row.project.state !== "starting" && !leadsNowhere) found.open = checkout;
   found.stop = { kind: "stopProject", checkout };
-  const name = status.defaultName === checkout.name ? null : checkout.name;
-  if (name !== null && leadsNowhere) return found;
-  if (free({ kind: "setDefault", name })) found.setDefault = { name };
+  const ports = checkout.ports.map(({ publicPort }) => publicPort);
+  const plain = ports.filter((port) => plainName(status, port) === checkout.name);
+  if (leadsNowhere && plain.length === 0) return found;
+  const name = leadsNowhere || plain.length === ports.length ? null : checkout.name;
+  const change = { name, ports: name === null ? plain : ports };
+  if (free({ kind: "setDefault", ...change })) found.setDefault = change;
   return found;
 }
 
@@ -494,7 +502,7 @@ export function press(before: State, key: Key, page: Page): Step {
     case "r":
       return found.resume ? begin(state, found.resume) : only(state);
     case "u":
-      return setDefault ? begin(state, { kind: "setDefault", name: setDefault.name }) : only(state);
+      return setDefault ? begin(state, { kind: "setDefault", ...setDefault }) : only(state);
     case "/":
       return only(search ? settle({ ...state, search: "", index: 0 }) : state);
     case "s":
@@ -746,8 +754,10 @@ function stillTrue(message: Message, status: Status): Message | null {
     }
     case "setDefault": {
       if (error) return message;
-      const { name } = action;
-      const holds = status.defaultName === name && (name === null || runs(name) !== null);
+      const { name, ports } = action;
+      const holds =
+        ports.every((port) => plainName(status, port) === name) &&
+        (name === null || runs(name) !== null);
       return holds ? message : null;
     }
     default:
@@ -915,8 +925,8 @@ function done(action: Action): string {
       return `Forgot ${clean(action.checkout.name)}. Its own files are still there.`;
     case "setDefault":
       return action.name === null
-        ? "Plain localhost now shows the project list."
-        : `Plain localhost now goes to ${clean(action.name)}.`;
+        ? `Plain localhost now shows the project list on ${portWords(action.ports)}.`
+        : `Plain localhost now goes to ${clean(action.name)} on ${portWords(action.ports)}.`;
     case "quit":
       return "";
   }

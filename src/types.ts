@@ -103,10 +103,21 @@ export interface Checkout {
 
 export type StopReason = "one" | "all" | "idle";
 
+/** Requests to plain localhost on this public port go to this project, by `portmates use`. */
+export interface PlainLocalhost {
+  port: number;
+  name: string;
+}
+
 export interface RegistryState {
   version: 1;
   checkouts: Checkout[];
-  /** Where requests to plain localhost go, set by `portmates use`. */
+  /** Who has plain localhost, at most one per port, the latest choice last. Missing: nobody. */
+  plainLocalhost?: PlainLocalhost[];
+  /**
+   * The project of that latest choice, for Portmates 0.2.0 and before, which knew only one.
+   * Only the registry uses it (docs/architecture.md, "Plain localhost").
+   */
   defaultName: string | null;
   /** After how many unused hours a background run is stopped. 0: never. Missing: IDLE_HOURS. */
   idleHours?: number;
@@ -142,7 +153,11 @@ export interface Registry {
   setKeepOn(name: string, keepOn: boolean): Promise<void>;
   /** Null: back to IDLE_HOURS. */
   setIdleHours(hours: number | null): Promise<void>;
-  setDefault(name: string | null): Promise<void>;
+  /**
+   * Gives a project plain localhost on every port it has. Null: gives it to nobody, on
+   * `ports`, or on all when they are left out.
+   */
+  setDefault(name: string | null, ports?: number[]): Promise<void>;
   remove(name: string): Promise<void>;
 }
 
@@ -237,7 +252,8 @@ export interface Status {
   projects: ProjectStatus[];
   /** By number: each public port of a registered project, or 3000 when there are none. */
   ports: PortStatus[];
-  defaultName: string | null;
+  /** As in RegistryState. The project may not be running. */
+  plainLocalhost?: PlainLocalhost[];
   /** What `portmates resume` would start now, by name. Empty while something runs. */
   resume?: string[];
   /** After how many hours without use a background run is stopped. 0: that isn't done. */

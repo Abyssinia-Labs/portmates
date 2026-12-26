@@ -54,7 +54,7 @@ test("help, version and mistakes in the command line", async (t) => {
     [["start", "bun", "run", "dev"], /"run" is one too many\. Put -- before a project's command/],
     [["skill", "remove"], /There is no "remove" for the skill/],
     [["use"], /--none/],
-    [["use", "shop", "--none"], /--none/],
+    [["use", "--none", "shop", "salon"], /too many/],
     [["run"], /Which command starts the project\?/],
     [["run", "--"], /Which command starts the project\?/],
     [["run", "bun", "dev", "--port", "3000"], /portmates run -- bun dev --port 3000/],
@@ -219,6 +219,7 @@ test("list fits a narrow terminal", async (t) => {
   }
   running.add("salon").add("bakery-worktree");
   await context.registry.setDefault("salon");
+  await context.registry.setDefault("two");
   const { code, out } = await portmates("list");
   assert.equal(code, 0);
   assert.equal(
@@ -227,13 +228,14 @@ test("list fits a narrow terminal", async (t) => {
   http://bakery-worktree.localhost:3000
   …ng-parent-folder-name/bakery-worktree
 
-salon  plain localhost
+salon  plain localhost:3001
   http://salon.localhost:3000  web
   http://salon.localhost:3001  admin
   ~/salon
 
 Not running:
-  a-rather-long-name, one, three, two
+  a-rather-long-name, one, three
+  two (plain localhost:3000)
 `,
   );
   assert.ok(out.split("\n").every((line) => line.length <= 40));
@@ -292,13 +294,59 @@ test("use sets and clears the default", async (t) => {
     out: "salon now gets plain localhost:3000 and localhost:3001.\n",
     err: "",
   });
-  assert.equal((await context.registry.read()).defaultName, "salon");
+  const plain = async () =>
+    (await context.registry.read()).plainLocalhost?.map(({ port, name }) => `${port} ${name}`);
+  assert.deepEqual(await plain(), ["3000 salon", "3001 salon"]);
   running.clear();
   assert.match((await portmates("use", "salon")).out, /isn't running/);
   assert.equal((await portmates("use", "nope")).code, 1);
-  assert.equal((await context.registry.read()).defaultName, "salon");
-  assert.equal((await portmates("use", "--none")).code, 0);
-  assert.equal((await context.registry.read()).defaultName, null);
+  assert.equal((await portmates("use")).code, 2);
+
+  for (const [name, port] of [
+    ["shop", 3000],
+    ["canvas", 4519],
+    ["8080", 8080],
+  ] as const) {
+    const other = folder(root, name);
+    config(other, { apps: { web: { port } } });
+    await context.registry.ensure(other);
+    await portmates("use", name);
+  }
+  assert.deepEqual(await plain(), ["3001 salon", "3000 shop", "4519 canvas", "8080 8080"]);
+  const said = async (...argv: string[]) => {
+    const { code, out, err } = await portmates("use", ...argv);
+    assert.deepEqual([code, err], [0, ""], argv.join(" "));
+    return out;
+  };
+  const shows = (what: string) => `Plain localhost${what} the list of running projects.\n`;
+  assert.equal(await said("--none", "3000"), shows(":3000 now shows"));
+  assert.equal(await said("salon", "--none"), shows(":3001 now shows"));
+  assert.equal(await said("--none", "salon"), "salon doesn't have plain localhost on any port.\n");
+  assert.equal(await said("--none", "3000"), "No project has plain localhost:3000.\n");
+  assert.deepEqual(await plain(), ["4519 canvas", "8080 8080"]);
+  assert.match((await portmates("use", "--none", "nope")).err, /no project called "nope"/);
+  await said("salon");
+  assert.equal(await said("--none", "salon"), shows(":3000 and localhost:3001 now show"));
+  assert.equal(await said("--none"), shows(" now shows"));
+  assert.equal(await plain(), undefined);
+});
+
+test("use lets a new proxy take over before an older one sees the choice", async (t) => {
+  const root = tempFolder(t);
+  const { portmates, context, calls } = fake(root);
+  await context.registry.ensure(folder(root, "shop"));
+  const chosen = async () => (await context.registry.read()).plainLocalhost?.length ?? 0;
+  context.ensureProxy = async () => {
+    calls.push(`ensureProxy, ${await chosen()} chosen`);
+  };
+  context.otherProxy = () => ({ pid: 700, version: "1.0.0", older: false });
+  await portmates("use", "shop");
+  await portmates("use", "--none");
+  assert.deepEqual(calls, [], "a newer one stays");
+  context.otherProxy = () => ({ pid: 700, version: "0.2.0", older: true });
+  await portmates("use", "shop");
+  assert.deepEqual(calls, ["ensureProxy, 0 chosen"]);
+  assert.equal(await chosen(), 1);
 });
 
 test("forget asks first, and only a yes removes anything", async (t) => {

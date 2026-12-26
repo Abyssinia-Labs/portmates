@@ -27,9 +27,7 @@ export class FakeRegistry implements Registry {
   async noteRun(): Promise<void> {}
   async setKeepOn(): Promise<void> {}
   async setIdleHours(): Promise<void> {}
-  async setDefault(name: string | null): Promise<void> {
-    this.state.defaultName = name;
-  }
+  async setDefault(): Promise<void> {}
   async remove(name: string): Promise<void> {
     this.state.checkouts = this.state.checkouts.filter((one) => one.name !== name);
   }

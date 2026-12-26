@@ -116,7 +116,7 @@ test("with our proxy or nobody on every port, no slow program is started", async
       { port: free, holder: { kind: "nobody" } },
     ].sort((a, b) => a.port - b.port),
   );
-  assert.equal(status.defaultName, null);
+  assert.deepEqual(status.plainLocalhost, []);
 });
 
 test("ready needs every app; not answering is starting first, then silent", async (t) => {
@@ -177,7 +177,7 @@ test("reading an empty registry shows port 3000 and creates nothing", async (t) 
   assert.deepEqual(status, {
     projects: [],
     ports: [{ port: 3000, holder: { kind: "proxy" } }],
-    defaultName: null,
+    plainLocalhost: [],
     resume: [],
     idleHours: 4,
   });

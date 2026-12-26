@@ -142,8 +142,14 @@ export const heldBy = (name: string, by = program(), project?: string): PortHold
 export const status = (
   projects: ProjectStatus[],
   holder: PortHolder = { kind: "proxy" },
-  defaultName: string | null = null,
-): Status => ({ projects, ports: [{ port: 3000, holder }], defaultName, idleHours: 4 });
+  /** The project that has plain localhost:3000. */
+  plain: string | null = null,
+): Status => ({
+  projects,
+  ports: [{ port: 3000, holder }],
+  plainLocalhost: plain === null ? [] : [{ port: 3000, name: plain }],
+  idleHours: 4,
+});
 
 /** The status with this project in place of the one with its name. */
 export const withProject = (read: Status, changed: ProjectStatus): Status => ({
@@ -626,7 +632,9 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
         checkout: { ...checkout, ...(keepOn && { keepOn }) },
       })),
     ),
-    setDefault: note("setDefault", (_, defaultName: string | null) => ({ defaultName })),
+    setDefault: note("setDefault", (_, name: string | null, ports: number[]) => ({
+      plainLocalhost: name === null ? [] : ports.map((port) => ({ port, name })),
+    })),
     forget: note("forget", ({ projects }, { name }: Checkout) => ({
       projects: projects.filter(({ checkout }) => checkout.name !== name),
     })),
