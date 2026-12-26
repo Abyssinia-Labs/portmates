@@ -41,7 +41,12 @@ const NEW_LINE = `${MARK}\n`;
  * Starts a project and its extras without a terminal, so that they go on when the
  * program that asked for it ends. Resolves once the run is recorded in the registry.
  */
-export async function startInBackground(checkout: Checkout, start: StartCommand): Promise<void> {
+export async function startInBackground(
+  checkout: Checkout,
+  start: StartCommand,
+  /** What the project gets: that of whoever asks, unless it isn't what a terminal has. */
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   const { name } = checkout;
   await refuseRunning(name);
   const folder = await stat(start.cwd).catch(() => null);
@@ -61,7 +66,7 @@ export async function startInBackground(checkout: Checkout, start: StartCommand)
   // Appending, so that the file can be shortened while the project writes.
   const output = await open(ownFile, "ax+", 0o600);
   try {
-    const child = launch(start, output.fd, ownFile);
+    const child = launch(start, output.fd, ownFile, environment);
     const ended = new Promise<void>((resolve, reject) => {
       child.once("exit", () => resolve());
       child.once("error", reject);
@@ -185,13 +190,18 @@ async function refuseRunning(name: string): Promise<void> {
 }
 
 /** `portmates run` in a session of its own, where no terminal can end it or be kept open by it. */
-function launch(start: StartCommand, output: number, ownFile: string): ChildProcess {
+function launch(
+  start: StartCommand,
+  output: number,
+  ownFile: string,
+  environment: NodeJS.ProcessEnv,
+): ChildProcess {
   const { command, cwd, extras = [] } = start;
   // cli.ts next to this file, or cli.js in the build.
   const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
   const cli = fileURLToPath(new URL(`./cli.${extension}`, import.meta.url));
   // Set when asked from a terminal that some project opened: this isn't part of that one.
-  const { PORTMATES_PORTS: _, PORTMATES_EXTRAS: __, PORTMATES_RUN: ___, ...env } = process.env;
+  const { PORTMATES_PORTS: _, PORTMATES_EXTRAS: __, PORTMATES_RUN: ___, ...env } = environment;
   return spawn(process.execPath, ["--no-warnings", cli, "run", "--", ...command], {
     cwd,
     env: {
