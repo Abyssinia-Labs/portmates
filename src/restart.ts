@@ -161,8 +161,12 @@ export async function cancelRestart(
   await registry.setRestart(name, (checkout) => {
     if (restartingSince(checkout) === null) return checkout.restart ?? null;
     found = checkout;
+    // In this same step: its old run can end at any moment, and says then why it did.
+    if (checkout.run && isRunning(checkout)) {
+      if (checkout.run.stop !== "one") checkout.run.stop = how;
+    }
     // Its old run ended for the restart. Now it is stopped, and only `stop --all` is resumed.
-    if (how === "one" && !isRunning(checkout)) delete checkout.lastRun?.resume;
+    else if (how === "one") delete checkout.lastRun?.resume;
     return null;
   });
   return found;

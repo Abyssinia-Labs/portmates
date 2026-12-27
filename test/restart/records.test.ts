@@ -130,6 +130,17 @@ test("a stop in between wins, and only `stop --all` is resumed", async (t) => {
   assert.equal(await cancelRestart(registry, "shop", "one"), null, "nothing to cancel");
 });
 
+test("a stop counts at once, also when the old run ends right then", async (t) => {
+  const { registry, checkout, run } = await setUp(t);
+  for (const how of ["one", "all"] as const) {
+    await run();
+    await beginRestart(registry, "shop");
+    assert.ok(await cancelRestart(registry, "shop", how));
+    await registry.setRun("shop", null, { interrupted: true });
+    assert.equal((await checkout()).lastRun?.resume, how === "all" ? true : undefined, how);
+  }
+});
+
 test("a start in between wins too", async (t) => {
   const { checkout, run, between } = await setUp(t);
   const { id } = await between();
