@@ -8,6 +8,12 @@ appendFileSync(log, `${JSON.stringify(args)}\n`);
 const dir = args.find((arg) => arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
 const lock = `${dir}/SingletonLock`;
 
+// Before it has the lock: a test can quit it as soon as that is there.
+process.on("SIGTERM", () => {
+  rmSync(lock);
+  process.exit(0);
+});
+
 try {
   symlinkSync(`${hostname()}-${process.pid}`, lock);
 } catch {
@@ -15,8 +21,4 @@ try {
   process.exit(0);
 }
 writeFileSync(`${dir}/Local State`, "{}");
-process.on("SIGTERM", () => {
-  rmSync(lock);
-  process.exit(0);
-});
 setInterval(() => {}, 60_000);
