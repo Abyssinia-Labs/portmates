@@ -214,7 +214,6 @@ export function startingPage(
   start: StartCommand | undefined,
   canRetry: boolean,
 ): Page {
-  const [place = "/", query] = path.split("?");
   const isInTerminal = checkout.run !== null && !checkout.run.background;
   return {
     status: 503,
@@ -224,14 +223,41 @@ export function startingPage(
         ? "This page opens the address you asked for as soon as it answers."
         : "Try again in a moment."
     }</p>
-${facts([
-  ["Runs", start ? withExtras(start) : null],
-  // What comes after the path can hold codes, and this may be on a screen that others see.
-  ["Opens", canRetry ? `${origin.replace("http://", "")}${place}${query ? "?…" : ""}` : null],
-  ["Output", isInTerminal ? null : `portmates output ${name}`],
-])}`,
+${aboutOpening(name, start, canRetry ? origin + path : null, isInTerminal)}`,
     ...(canRetry && { retry: 2 }),
   };
+}
+
+/** While it is stopped and started again. Opens what was asked for in the same way. */
+export function restartingPage(
+  { project: { name, checkout }, origin, path }: Asked,
+  since: number,
+  start: StartCommand | undefined,
+): Page {
+  const isInTerminal = checkout.restart?.background === false;
+  return {
+    status: 503,
+    title: `${name} is restarting`,
+    body: `<p>It was stopped ${seconds(Math.max(1000, Date.now() - since))} ago to start again. This page opens the address you asked for as soon as it answers.</p>
+${aboutOpening(name, start, origin + path, isInTerminal)}`,
+    retry: 2,
+  };
+}
+
+/** `opens`: the whole address, or null when the page doesn't open it by itself. */
+function aboutOpening(
+  name: string,
+  start: StartCommand | undefined,
+  opens: string | null,
+  isInTerminal: boolean,
+): string {
+  // What comes after the path can hold codes, and this may be on a screen that others see.
+  const [place, query] = opens?.replace("http://", "").split("?") ?? [];
+  return facts([
+    ["Runs", start ? withExtras(start) : null],
+    ["Opens", place === undefined ? null : `${place}${query ? "?…" : ""}`],
+    ["Output", isInTerminal ? null : `portmates output ${name}`],
+  ]);
 }
 
 /**
