@@ -157,7 +157,7 @@ const UNDER_WAY = [
 const MAIN_NAMES = ["main", "master"];
 
 /** Asks git with these arguments. Throws unless it ends with one of the codes in `ok`. */
-type Ask = (args: string[], options?: { input?: string; ok?: number[] }) => Promise<Answer>;
+export type Ask = (args: string[], options?: { input?: string; ok?: number[] }) => Promise<Answer>;
 
 interface Answer {
   code: number;
@@ -286,27 +286,51 @@ const lines = (text: string): string[] => text.split("\n").filter((line) => line
  * Git for one worktree: it reads, and does nothing else. The folder may hold anything, so no
  * setting in it may name a program that then runs, and nothing may lead to the network.
  */
-async function openGit(top: string, signal: AbortSignal): Promise<Ask> {
+export async function openGit(top: string, signal: AbortSignal): Promise<Ask> {
+  const { program, begin } = await prepareGit(top, signal);
+  return (args, options) => execute(program, [...begin, ...args], signal, options);
+}
+
+export interface PreparedGit {
+  program: string;
+  /** What comes before the command: the folder, and what is turned off. */
+  begin: string[];
+}
+
+/** Git for the folder `top`. What the settings in `others` could run is turned off, too. */
+export async function prepareGit(
+  top: string,
+  signal: AbortSignal,
+  others: string[] = [],
+): Promise<PreparedGit> {
   const program = await findProgram(signal);
   const settings = [
     // Empty also turns it off for versions that take it for the name of a program.
     "core.fsmonitor=",
     "core.hooksPath=/dev/null",
   ];
-  const flags = () => settings.flatMap((setting) => ["-c", setting]);
-  const always = ["-C", top, "--no-pager", "--no-optional-locks", "--literal-pathspecs"];
-  const ask: Ask = (args, options) =>
-    execute(program, [...flags(), ...always, ...args], signal, options);
+  const begin = (dir: string) => [
+    ...settings.flatMap((setting) => ["-c", setting]),
+    ...["-C", dir, "--no-pager", "--no-optional-locks", "--literal-pathspecs"],
+  ];
 
   // Status has these programs read the files that seem to have changed.
   const filter = /^filter\.(.*)\.[^.]+$/s;
-  const { text } = await ask(["config", "--list", "--name-only", "-z", "--includes"]);
-  for (const name of new Set(text.split("\0").flatMap((each) => filter.exec(each)?.[1] ?? []))) {
+  const list = ["config", "--list", "--name-only", "-z", "--includes"];
+  const names = new Set<string>();
+  for (const dir of [top, ...others]) {
+    const { text } = await execute(program, [...begin(dir), ...list], signal);
+    for (const each of text.split("\0")) {
+      const name = filter.exec(each)?.[1];
+      if (name !== undefined) names.add(name);
+    }
+  }
+  for (const name of names) {
     if (name.includes("=")) throw new Error("This filter can't be turned off.");
     settings.push(`filter.${name}.clean=`, `filter.${name}.smudge=`, `filter.${name}.process=`);
     settings.push(`filter.${name}.required=false`);
   }
-  return ask;
+  return { program, begin: begin(top) };
 }
 
 const APPLE_GIT = "/usr/bin/git";
@@ -326,12 +350,8 @@ async function findProgram(signal: AbortSignal): Promise<string> {
 /** What git needs of the environment. The rest could lead it to another repository. */
 const KEPT = ["PATH", "HOME", "USER", "TMPDIR", "XDG_CONFIG_HOME", "DEVELOPER_DIR"];
 
-function execute(
-  program: string,
-  args: string[],
-  signal: AbortSignal,
-  { input = "", ok = [0] }: { input?: string; ok?: number[] } = {},
-): Promise<Answer> {
+/** The environment for git, which leads it nowhere else and lets it ask nothing. */
+export function gitEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     LC_ALL: "C",
     // The commits that a partial clone left out would be fetched when they are needed.
@@ -341,13 +361,22 @@ function execute(
     GIT_TERMINAL_PROMPT: "0",
   };
   for (const name of KEPT) if (process.env[name] !== undefined) env[name] = process.env[name];
+  return env;
+}
+
+function execute(
+  program: string,
+  args: string[],
+  signal: AbortSignal,
+  { input = "", ok = [0] }: { input?: string; ok?: number[] } = {},
+): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       program,
       args,
       {
         cwd: "/",
-        env,
+        env: gitEnvironment(),
         signal,
         killSignal: "SIGKILL",
         encoding: "buffer",
