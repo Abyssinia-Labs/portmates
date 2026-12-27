@@ -3,6 +3,20 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
+## 0.6.0
+
+- `portmates restart` stops a project and starts it again as it ran: the same command, folder and
+  what ran alongside. With `--wait` it returns once the project answers. A project in a terminal
+  starts again in that terminal, if it was started there by this version or a later one.
+- `R` in the dashboard does the same, without a question. The project says `Restarting` until it
+  answers.
+- While a project restarts, its address waits for it. A page that you open says that it is
+  restarting and goes on by itself, and other requests wait up to 10 seconds instead of failing.
+  A project window can't do that, as it leads straight to the project.
+- `portmates list --json` has `restarting`.
+- The agent skill uses `portmates restart --wait` instead of a stop and a start. Agents still ask
+  first when the project ran before they came.
+
 ## 0.5.0
 
 - A stopped project can be started from its address. The page there says why it isn't running, has
