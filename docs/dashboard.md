@@ -32,8 +32,8 @@ Portmates                                                                       
   Folder    ~/Projects/shop
   Server    127.0.0.1:42003, started in the background
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3000 here   o output   e setup   l start at login
-  / search   X stop all   q quit
+  enter open window   x stop   R restart   o output   u send localhost:3000 here   e setup
+  l start at login   / search   X stop all   q quit
 ```
 
 With 60 columns:
@@ -60,9 +60,9 @@ Portmates                                          3 running
   Started   38 minutes ago, in the background
   Uses      1.2 GB of memory, 14% CPU
 ────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3000 here
-  o output   e setup   l start at login   / search
-  X stop all   q quit
+  enter open window   x stop   R restart   o output
+  u send localhost:3000 here   e setup   l start at login
+  / search   X stop all   q quit
 ```
 
 Another program holds a port. It gets its own group, and the line at the top names it:
@@ -379,8 +379,8 @@ Portmates                                                                       
   Branch    claude/bookings-split
   Server    127.0.0.1:42009, started in the background
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3000 here   o output   e setup   l start at login
-  / search   X stop all   q quit
+  enter open window   x stop   R restart   o output   u send localhost:3000 here   e setup
+  l start at login   / search   X stop all   q quit
 ```
 
 The folders of three projects are gone, mostly of worktrees that were removed. All that is left
@@ -409,8 +409,8 @@ Portmates                                                                       
   Folder    ~/Projects/bakery
   Server    127.0.0.1:42000, in a terminal
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3000 here   e setup   l start at login   / search
-  s show all   c forget all 3 gone   q quit
+  enter open window   x stop   R restart   u send localhost:3000 here   e setup   l start at login
+  / search   s show all   c forget all 3 gone   q quit
 ```
 
 After `c`:
@@ -527,8 +527,8 @@ Portmates                                                                       
   Server    127.0.0.1:42003, started in the background
   Alongside dev:convex ended with an error. Press o to see why.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3000 here   o output   e setup   l start at login
-  / search   X stop all   q quit
+  enter open window   x stop   R restart   o output   u send localhost:3000 here   e setup
+  l start at login   / search   X stop all   q quit
 ```
 
 The output of both. The name in front of a line is cyan:
@@ -644,7 +644,7 @@ Portmates                                                                       
 
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter set port 5100   x stop   o output   e setup   / search   X stop all   q quit
+  enter set port 5100   x stop   R restart   o output   e setup   / search   X stop all   q quit
 ```
 
 The program that holds the port belongs to a project that Portmates knows:
@@ -759,8 +759,8 @@ Portmates                                                                       
   Server    127.0.0.1:42001, started in the background
   Unused    for 3 hours. It stops by itself in 1 hour.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3005 here   o output   e setup   l start at login
-  / search   i keep it on   X stop all   q quit
+  enter open window   x stop   R restart   o output   u send localhost:3005 here   e setup
+  l start at login   / search   i keep it on   X stop all   q quit
 ```
 
 After `i`:
@@ -788,8 +788,8 @@ Portmates                                                                       
   Server    127.0.0.1:42001, started in the background
   Stays on  until you stop it
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3005 here   o output   e setup   l start at login
-  / search   i let it stop when unused   X stop all   q quit
+  enter open window   x stop   R restart   o output   u send localhost:3005 here   e setup
+  l start at login   / search   i let it stop when unused   X stop all   q quit
 ```
 
 It was stopped because nobody used it:
@@ -846,8 +846,8 @@ Portmates                                                              3 running
   Server    127.0.0.1:42003, started in the background
   Uses      1.2 GB of memory, 14% CPU, with everything it started
 ────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send localhost:3000 here   o output   e setup
-  l start at login   / search   X stop all   q quit
+  enter open window   x stop   R restart   o output   u send localhost:3000 here
+  e setup   l start at login   / search   X stop all   q quit
 ```
 
 Those whose folder is gone as rows, after `s`, to look at one or forget only that one:
@@ -904,8 +904,8 @@ Portmates                                                                       
   Folder    ~/Projects/shop
   Server    127.0.0.1:42003 and 127.0.0.1:42004, started in the background
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u send its 2 ports here   o output   e setup   l start at login
-  / search   X stop all   q quit
+  enter open window   x stop   R restart   o output   u send its 2 ports here   e setup
+  l start at login   / search   X stop all   q quit
 ```
 
 After `l`, for the first project that is to start at login. Later ones don't ask:
@@ -991,7 +991,7 @@ Portmates                                                                       
   Server    127.0.0.1:42000, started in the background
   At login  turned off in System Settings › General › Login Items
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u stop sending localhost:3000 here   o output   e setup
+  enter open window   x stop   R restart   o output   u stop sending localhost:3000 here   e setup
   l don’t start at login   / search   X stop all   q quit
 ```
 
@@ -1020,8 +1020,8 @@ Portmates                                                                       
   Server    127.0.0.1:42000, started in the background
   At login  starts by itself, and stays on until you stop it
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  r start those 2   enter open window   x stop   u stop sending localhost:3000 here   o output
-  e setup   l don’t start at login   / search   q quit
+  r start those 2   enter open window   x stop   R restart   o output
+  u stop sending localhost:3000 here   e setup   l don’t start at login   / search   q quit
 ```
 
 After `enter` on the project that answers on another port:
@@ -1079,7 +1079,7 @@ Portmates                                                                       
 
   { "apps": { "web": { "port": 5100 } } }
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  x stop   o output   e setup   / search   X stop all   q quit
+  x stop   R restart   o output   e setup   / search   X stop all   q quit
 ```
 
 ## Opening
@@ -1110,8 +1110,8 @@ has its boat, as many as fit beside the name:
   Folder    ~/Projects/accounting
   Server    127.0.0.1:42000, in a terminal
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u stop sending localhost:3000 here   e setup   l start at login
-  / search   X stop all   q quit
+  enter open window   x stop   R restart   u stop sending localhost:3000 here   e setup
+  l start at login   / search   X stop all   q quit
 ```
 
 - It takes three lines more than the title, and only when nothing else has to make way: the
@@ -1369,6 +1369,40 @@ Portmates                                                              2 running
   X stop all   q quit
 ```
 
+## Restarting
+
+After `R` on a running project, which doesn't ask. Nothing is measured until it answers, and
+the time is since the restart began:
+
+```text
+Portmates                                                                                  3 running
+
+  localhost:3000  goes to accounting
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ◌ shop                                  3000      Restarting                        2s
+  ◌ travel                                3000      Starting           96 MB      …   6s
+
+  Stopped
+  ○ gallery                               3005      Stopped
+  ○ bakery                                3000      Stopped
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  shop
+  Starts again with the same command. Open pages wait for it.
+  Runs      bun run dev
+  Folder    ~/Projects/shop
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  x stop   o output   / search   X stop all   q quit
+```
+
+It stays among the running ones. Until it answers, only `x` and `o` do something about it.
+
 ## Layout
 
 - Three parts: the top, the list, and the details with the keys fixed to the
@@ -1470,13 +1504,13 @@ Portmates                                                              2 running
   when too long. A question has the whole command, and the folder too when the
   details don't show it.
 - Status words: Ready `●`, Starting `◌`, No answer `▲`, Stopped `○`, Stopping
-  `◌`, Finished `✓`, Failed `✕`, Folder gone `✕`, Holds the port `▲`, On port 5100 `▲`.
+  `◌`, Restarting `◌`, Finished `✓`, Failed `✕`, Folder gone `✕`, Holds the port `▲`, On port 5100 `▲`.
   Every colour comes with a symbol and a word.
 
 ## Colours
 
 - Only the terminal's own: default text, faint, bold, and the ANSI colours cyan
-  (ready), yellow (starting, no answer, held, gone, one alongside failed, another port) and red (failed,
+  (ready), yellow (starting, restarting, no answer, held, gone, one alongside failed, another port) and red (failed,
   a question that stops or deletes something, and why a worktree wasn't started).
   `NO_COLOR` and `TERM=dumb` leave the colours out.
 - The selected row has `›`, bold text and a quiet tint across the full width.
@@ -1493,6 +1527,7 @@ Portmates                                                              2 running
 | enter         | Opens the running project's window, or starts the stopped one. Sets the |
 |               | port of one that answers on another, after `y`                          |
 | `x`, then `y` | Stops it. Different keys, so holding one down can't stop anything       |
+| `R`           | Restarts a running project, as it runs now. A capital, as `r` resumes   |
 | `u`           | Sends plain localhost to it, on its ports. If it has them: ends that    |
 | `l`           | Starts it when you log in to the Mac, or no longer                      |
 | `o`           | Shows its output, if it was started in the background. Again: back      |
@@ -1533,6 +1568,11 @@ Portmates                                                              2 running
   is something to resume. It starts all
   of it without asking, side by side and exactly as it ran, unless that changed since.
   A failure names the project and doesn't stop the others.
+- `R` is there for every running project, also one in a terminal, which then starts again in that
+  terminal. It doesn't ask, unlike `x`: the project comes back by itself, and its address waits
+  for it. What runs alongside is restarted too. A project that can't be started again now goes on
+  as it is, and the message says why. If it doesn't come back, the row and the message say so, as
+  after a start.
 - `X` is there when two or more projects run. It stops them side by side, so that `r`
   starts them again. Programs from outside are never stopped by it. When another project
   starts or one ends while it asks, the question goes away.
@@ -1564,7 +1604,7 @@ Portmates                                                              2 running
   window and its address would show nothing. With several apps they are, if one of them answers.
 - Pasted text only goes into the search. It never stops, starts or saves anything. Some
   terminals don't mark it, so an enter that arrives together with letters does nothing
-  either, and nor do `r`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w` and space in the setup.
+  either, and nor do `r`, `R`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w` and space in the setup.
 - The selection begins on the first running project or, when none runs, on the one
   used last, which can be a worktree. It stays on the same project when the list changes around
   it, also when that is started or stopped. The line of a family is the same one when its project

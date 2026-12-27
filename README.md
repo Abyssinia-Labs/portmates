@@ -107,13 +107,14 @@ each. The keys that work are at the bottom:
   Folder    ~/Projects/accounting
   Server    127.0.0.1:42000, in a terminal
 ────────────────────────────────────────────────────────────────────────────────
-  enter open window   x stop   u stop sending localhost:3000 here   e setup
-  l start at login   / search   X stop all   q quit
+  enter open window   x stop   R restart   u stop sending localhost:3000 here
+  e setup   l start at login   / search   X stop all   q quit
 ```
 
 Every running project has a boat in the port. The art makes way when your list needs the room.
 
 - **Memory and CPU** are those of the project with everything it started. 100% is one whole core.
+- **`R`** restarts a project as it runs, without a question. Its address waits for it.
 - **`u`** sends plain `localhost` to a project, only on the ports that it has.
 - **`l`** starts a project when you log in to the Mac, or no longer.
 - **`enter`** also sets the port of a project that turns out to be on another one. It asks first.
@@ -182,6 +183,11 @@ was stopped because nobody used it.
 ones that you used last. For tools that can't use another address, `portmates use shop` sends it to
 one project. Each port can have its own: this changes only the ports that shop has. Projects that
 take turns there see each other's cookies.
+
+**A project that restarts** keeps its address. After a change to `.env.local`, for example, run
+`portmates restart`, or press `R` in the dashboard. A page that you open meanwhile says so and goes
+on by itself, and other requests wait up to 10 seconds. Only a project window can't wait: load a page
+again there if it shows an error. A project in a terminal starts again in that terminal.
 
 ## Worktrees
 

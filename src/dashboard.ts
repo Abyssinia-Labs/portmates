@@ -47,6 +47,8 @@ export interface DashboardOptions {
   stopProject(checkout: Checkout): Promise<void>;
   /** In the background, so it goes on after the dashboard is closed. */
   startProject(checkout: Checkout, start: StartCommand): Promise<void>;
+  /** Stops it and starts it again as it runs now, in its terminal when it has one. */
+  restartProject(checkout: Checkout): Promise<void>;
   /** The last part of what its background run printed, escape codes and all. */
   readOutput(checkout: Checkout): Promise<string>;
   /** Also brings the proxy back, now that the port is free. */
@@ -273,6 +275,8 @@ function run(
         return options.openWindow(action.checkout);
       case "start":
         return options.startProject(action.checkout, action.start);
+      case "restart":
+        return options.restartProject(action.checkout);
       case "stopProject":
         return options.stopProject(action.checkout);
       case "stopProgram":
