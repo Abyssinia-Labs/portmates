@@ -224,6 +224,30 @@ export const everyday = status(
   { kind: "proxy" },
   "accounting",
 );
+/** shop was stopped two seconds ago, and its new run isn't there yet. */
+export const restarting = status(
+  [
+    accounting,
+    {
+      ...shop,
+      state: "starting",
+      restartingSince: NOW - 2 * SECOND,
+      checkout: {
+        ...shop.checkout,
+        run: null,
+        restart: {
+          ...{ id: "r1", pid: 4120, at: NOW - 2 * SECOND, background: true },
+          start: { command: DEV, cwd: `${HOME}/Projects/shop` },
+        },
+      },
+    },
+    travel,
+    gallery,
+    bakery,
+  ],
+  { kind: "proxy" },
+  "accounting",
+);
 export const held = status([accounting, shop], heldBy("travel"));
 /** Two run, and shop is this. */
 export const beside = (shop: ProjectStatus): Status =>
@@ -843,6 +867,13 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
     openWindow: note("open"),
     stopProject: note("stopProject", (status, checkout: Checkout) =>
       withProject(status, { checkout: { ...checkout, run: null }, state: "stopped" }),
+    ),
+    restartProject: note("restartProject", (status, checkout: Checkout) =>
+      withProject(status, {
+        checkout: { ...checkout, run: { pid: 4300, startedAt: Date.now(), background: true } },
+        state: "starting",
+        restartingSince: Date.now(),
+      }),
     ),
     startProject: note("startProject", (status, checkout: Checkout, _: StartCommand) =>
       withProject(status, {

@@ -38,6 +38,7 @@ import {
   groups,
   hiddenGone,
   isBeingStarted,
+  isRestarting,
   isRunning,
   isStopping,
   type Message,
@@ -763,7 +764,8 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   until(at.status);
   spans.push(span(word, colored));
   const quiet: Style = selected ? {} : { faint: true };
-  const uses = row.kind === "project" && isRunning(row.project);
+  const uses =
+    row.kind === "project" && isRunning(row.project) && !isRestarting(state, row.project);
   const usage = uses ? row.project.usage : undefined;
   // On the right, so that a bigger number is a longer one.
   if (at.memory !== null && uses) {
@@ -820,6 +822,10 @@ function describe(row: Row, state: State) {
   }
   if (row.kind === "program") {
     return { symbol: "▲", word: "Holds the port", color: yellow, startedAt };
+  }
+  if (isRestarting(state, row.project)) {
+    const { restartingSince = null } = row.project;
+    return { symbol: "◌", word: "Restarting", color: yellow, startedAt: restartingSince };
   }
   if (!isRunning(row.project) && isBeingStarted(state, row.project)) {
     return { symbol: "◌", word: "Starting", color: yellow, startedAt: null };
@@ -988,6 +994,19 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
         : worktreeLines(checkout, detail)),
       ...finishedLines(row.project, state, detail, room),
       ...loginLines(checkout, state, detail, room),
+    ];
+  }
+  if (isRestarting(state, row.project)) {
+    const { run, restart, lastRun } = checkout;
+    const how = run?.start ?? restart?.start ?? lastRun;
+    const extras = (how?.extras ?? []).map(({ name }) => clean(name));
+    const beside = extras.length > 0 ? `, with ${someOf(extras, Math.floor(room / 3))}` : "";
+    const words = "Starts again with the same command. Open pages wait for it.";
+    return [
+      title,
+      ...wrap(words, screen.columns - 2).map((text) => line(span(`  ${text}`))),
+      ...(how ? [detail("Runs", typed(how.command), beside)] : []),
+      ...places,
     ];
   }
   if (row.project.wrongPort) return [title, ...wrongPortLines(row.project, state, screen)];
@@ -1649,12 +1668,13 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
   }
   if (found.move) keys.push(key("m", "move it to Portmates"));
   if (found.stop) keys.push(key("x", found.stop.kind === "stopProgram" ? "stop it" : "stop"));
+  if (found.restart) keys.push(key("R", "restart"));
+  if (found.output !== null) keys.push(key("o", "output"));
   if (setDefault) {
     const { name, ports } = setDefault;
     const what = ports.length === 1 ? `localhost:${ports[0]}` : `its ${ports.length} ports`;
     keys.push(key("u", `${name === null ? "stop sending" : "send"} ${what} here`));
   }
-  if (found.output !== null) keys.push(key("o", "output"));
   if (found.setup) keys.push(key("e", "setup"));
   if (autostart) {
     keys.push(key("l", autostart.autostart ? "start at login" : "don’t start at login"));

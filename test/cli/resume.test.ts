@@ -24,7 +24,7 @@ async function setUp(t: TestContext) {
   const { stopProject } = tools.context;
   tools.context.stopProject = async (checkout, how) => {
     await stopProject(checkout, how);
-    await registry.noteStop(checkout.name, process.pid, how ?? "one");
+    await registry.noteStop(checkout.name, process.pid, how === "all" ? "all" : "one");
     await registry.setRun(checkout.name, null);
     tools.running.delete(checkout.name);
   };
@@ -198,6 +198,7 @@ test("list --json has every field for every project", async (t) => {
       {
         name: "shop",
         state: "starting",
+        restarting: false,
         dir: main,
         branch: null,
         gone: false,
@@ -217,6 +218,7 @@ test("list --json has every field for every project", async (t) => {
       {
         name: "shop-fix",
         state: "stopped",
+        restarting: false,
         dir: tree,
         branch: "fix-ui",
         gone: false,

@@ -19,6 +19,7 @@ export async function sayWhere(
   context: Context,
   checkout: Checkout,
   proxyFailure: string | null,
+  ready = (url: string) => `${checkout.name} is ready at ${url}`,
 ): Promise<void> {
   const { name, ports } = checkout;
   let failure = proxyFailure === null ? null : Promise.resolve<string | null>(proxyFailure);
@@ -35,7 +36,7 @@ export async function sayWhere(
     const url = address(checkout, publicPort);
     const obstacle = obstacles[i];
     if (obstacle) problems.push(`${url} doesn't lead to it: ${obstacle}`);
-    else context.out(`${name} is ready at ${url}`);
+    else context.out(ready(url));
   }
   if (problems.length === 0) return;
   throw new PortmatesError(

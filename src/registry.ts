@@ -20,6 +20,7 @@ import {
   toLabel,
 } from "./config.ts";
 import { home, registryFile } from "./paths.ts";
+import { isBetween, isRestart, refuseEnded } from "./restart.ts";
 import {
   type Checkout,
   type Ending,
@@ -80,6 +81,8 @@ export function openRegistry(): Registry {
           return;
         }
         const isSame = current?.pid === run.pid && current.startedAt === run.startedAt;
+        if (!isSame && run.restart !== undefined) refuseEnded(checkout, run.restart);
+        else if (!isSame) delete checkout.restart;
         // Its process is gone without having said how it ended: a power cut, for example.
         if (current && !isSame) settle(checkout, current, null, state);
         checkout.run = { ...run };
@@ -101,8 +104,11 @@ export function openRegistry(): Registry {
 
     noteStop: (name, pid, stop) =>
       change((state) => {
-        const { run } = find(state, name);
+        const checkout = find(state, name);
+        const { run } = checkout;
         if (run?.pid !== pid) return;
+        // Somebody who stops it doesn't want it to come back.
+        if (stop !== "idle") delete checkout.restart;
         // What a person asked for goes before "idle", and one that they stopped alone stays
         // stopped, even if they then stop all others.
         const rank = (reason?: StopReason) =>
@@ -157,6 +163,14 @@ export function openRegistry(): Registry {
           );
         }
         state.idleHours = hours;
+      }),
+
+    setRestart: (name, decide) =>
+      change((state) => {
+        const checkout = find(state, name);
+        const restart = decide(checkout);
+        if (restart) checkout.restart = restart;
+        else delete checkout.restart;
       }),
 
     setSetup: (name, { start, extras }) =>
@@ -220,7 +234,7 @@ export function openRegistry(): Registry {
     remove: (name) =>
       change((state) => {
         const checkout = find(state, name);
-        if (isRunning(checkout)) {
+        if (isRunning(checkout) || isBetween(checkout)) {
           throw new PortmatesError(`${name} is running. Stop it before removing it.`);
         }
         state.checkouts = state.checkouts.filter((other) => other !== checkout);
@@ -576,12 +590,18 @@ function dropNonsense(checkout: Checkout): void {
   if (lastRun !== undefined && !isLastRun(lastRun)) delete checkout.lastRun;
   if (keepOn !== undefined && keepOn !== true) delete checkout.keepOn;
   if (autostart !== undefined && autostart !== true) delete checkout.autostart;
+  const { restart } = checkout;
+  if (restart !== undefined && !(isRestart(restart) && isStart(restart.start))) {
+    delete checkout.restart;
+  }
   if (run === null) return;
   if (run.start !== undefined && !isStart(run.start)) delete run.start;
   if (run.background !== undefined && typeof run.background !== "boolean") delete run.background;
   if (run.extras !== undefined && !isListOf(isExtraRun)(run.extras)) delete run.extras;
   if (run.stop !== undefined && !["one", "all", "idle"].includes(run.stop)) delete run.stop;
   if (run.usedAt !== undefined && !isTime(run.usedAt)) delete run.usedAt;
+  if (run.canRestart !== undefined && run.canRestart !== true) delete run.canRestart;
+  if (run.restart !== undefined && typeof run.restart !== "string") delete run.restart;
   const { elsewhere } = run;
   if (elsewhere !== undefined && !(Array.isArray(elsewhere) && elsewhere.every(isPublicPort))) {
     delete run.elsewhere;

@@ -8,6 +8,7 @@ import {
   accounting,
   atLogin,
   bakery,
+  beside,
   evening,
   everyday,
   gallery,
@@ -130,6 +131,45 @@ describe("the dashboard", { concurrency: true }, () => {
     ]);
   });
 
+  it("R restarts a project without a question, and shows it until it answers", async (t) => {
+    const dashboard = open(t, { status: everyday });
+    await dashboard.shows(/● accounting/);
+    for (const key of ["j", "R"]) dashboard.type(key);
+    await dashboard.shows(/› ◌ shop .*Restarting[\s\S]*Restarted shop\./);
+    assert.deepEqual(dashboard.calls, [["restartProject", shop.checkout]]);
+    dashboard.status = everyday;
+    await dashboard.shows(/› ● shop .*Ready/);
+  });
+
+  it("a restart that fails says why, and one that goes on is finished after quitting", async (t) => {
+    const failing = open(t, {
+      status: everyday,
+      async restartProject() {
+        failing.status = beside(shopFailed);
+        throw new Error("shop was started again, but ended at once.");
+      },
+    });
+    await failing.shows(/● accounting/);
+    for (const key of ["j", "R"]) failing.type(key);
+    await failing.shows(/› ✕ shop .*Failed[\s\S]*shop was started again, but ended at once\./);
+
+    let finish = () => {};
+    const dashboard = open(t, {
+      status: everyday,
+      restartProject: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    await dashboard.shows(/● accounting/);
+    for (const key of ["j", "R"]) dashboard.type(key);
+    await dashboard.shows(/◌ shop .*Restarting/);
+    dashboard.type("q");
+    await until("the line", () => dashboard.writes.join("").includes("Restarting shop…"));
+    finish();
+    assert.equal(await dashboard.code, 0);
+  });
+
   it("m moves a program to Portmates after y, and then its project is selected", async (t) => {
     const dashboard = open(t, { status: outside });
     await dashboard.shows(/Started outside Portmates/);
@@ -192,7 +232,7 @@ describe("the dashboard", { concurrency: true }, () => {
     await dashboard.shows(/● shop {2}at login[\s\S]*shop starts when you log in from now on/);
     dashboard.type("l");
     await dashboard.shows(/shop no longer starts when you log in\./);
-    assert.doesNotMatch(dashboard.screen.text(), /at login {2}/);
+    assert.match(dashboard.screen.text(), /● shop {3}/);
     assert.deepEqual(
       dashboard.calls.map(([action, , autostart]) => [action, autostart]),
       [

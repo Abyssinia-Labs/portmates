@@ -70,6 +70,12 @@ export type Question =
   | { kind: "stopAll"; checkouts: Checkout[] }
   | ClearAction;
 
+/** Stops a project that runs and starts it again, as it runs now. */
+export interface RestartAction {
+  kind: "restart";
+  checkout: Checkout;
+}
+
 /** Forgets every project whose folder is gone, and every finished worktree. */
 export interface ClearAction {
   kind: "clear";
@@ -100,6 +106,7 @@ export type Action =
   | { kind: "setKeepOn"; checkout: Checkout; keepOn: boolean }
   /** Starts these again as they ran last. */
   | { kind: "resume"; checkouts: Checkout[] }
+  | RestartAction
   /** `run` is the one that goes on without what was chosen, or null. */
   | { kind: "saveSetup"; checkout: Checkout; run: Checkout["run"]; choice: SavedChoice }
   | Question;
@@ -253,6 +260,7 @@ export function actionIds(action: Action): string[] {
       return [action.row.id, `start ${action.checkout.name}`];
     case "open":
     case "start":
+    case "restart":
     case "forget":
     case "saveSetup":
     case "setKeepOn":
@@ -275,7 +283,7 @@ export function actionIds(action: Action): string[] {
 
 /** Whether a part of it can fail while the rest was done. */
 export const canHalfFail = (action: Action): boolean =>
-  "checkouts" in action || action.kind === "move" || action.kind === "setPort";
+  "checkouts" in action || ["move", "setPort", "restart"].includes(action.kind);
 
 export const isStopping = (state: State, row: ProjectRow | ProgramRow): boolean =>
   state.busy.includes(row.kind === "program" ? row.id : stopId(row.project.checkout));
@@ -283,6 +291,12 @@ export const isStopping = (state: State, row: ProjectRow | ProgramRow): boolean 
 /** From the key until a read shows how it went. */
 export const isBeingStarted = (state: State, { checkout }: ProjectStatus): boolean =>
   state.busy.includes(`start ${checkout.name}`);
+
+/** From the key until it answers again. */
+export const isRestarting = (state: State, project: ProjectStatus): boolean =>
+  isRunning(project) &&
+  (project.restartingSince !== undefined ||
+    state.busy.includes(`restart ${project.checkout.name}`));
 
 export const isRunning = ({ state }: ProjectStatus): boolean =>
   state !== "stopped" && state !== "failed";
@@ -536,6 +550,7 @@ export interface Choices {
   unfold: Family | null;
   fold: Family | null;
   resume: { kind: "resume"; checkouts: Checkout[] } | null;
+  restart: RestartAction | null;
   search: boolean;
   toggleStopped: boolean;
 }
@@ -652,6 +667,7 @@ export function choices(state: State): Choices {
     unfold: null,
     fold: null,
     resume: status && resumable(state, status),
+    restart: null,
     search: status !== null && status.projects.length > 0,
     toggleStopped: status !== null && canToggleStopped(state, status),
   };
@@ -689,6 +705,10 @@ export function choices(state: State): Choices {
   const { checkout, start, hasOutput, gone, wrongPort } = row.project;
   const isSaving = state.busy.includes(`saveSetup ${checkout.name}`);
   if (hasOutput) found.output = checkout;
+  if (isRestarting(state, row.project)) {
+    if (!isStopping(state, row)) found.stop = { kind: "stopProject", checkout };
+    return found;
+  }
   if (!gone && !isSaving) found.setup = checkout;
   if (isStopping(state, row) || isBeingStarted(state, row.project)) return found;
   const keep = keepable(status, row.project);
@@ -708,6 +728,7 @@ export function choices(state: State): Choices {
   const leadsNowhere = wrongPort?.expected.length === checkout.ports.length;
   if (row.project.state !== "starting" && !leadsNowhere) found.open = checkout;
   found.stop = { kind: "stopProject", checkout };
+  found.restart = { kind: "restart", checkout };
   const right = portToSet(row.project);
   if (right && free(right)) found.setPort = right;
   const ports = checkout.ports.map(({ publicPort }) => publicPort);
@@ -825,6 +846,8 @@ export function press(before: State, key: Key, page: Page): Step {
       return only(found.setup ? { ...state, setup: openSetup(found.setup) } : state);
     case "r":
       return found.resume ? begin(state, found.resume) : only(state);
+    case "R":
+      return found.restart ? begin(state, found.restart) : only(state);
     case "u":
       return setDefault ? begin(state, { kind: "setDefault", ...setDefault }) : only(state);
     case "/":
@@ -924,7 +947,7 @@ export function pressAll(
 /** Whether this letter is a key that only counts when it was pressed on its own. */
 function isDeliberate(letter: string, { question, output, setup, search }: State): boolean {
   if (question || output || search !== null) return false;
-  return (setup ? "mw " : "rceXmil").includes(letter);
+  return (setup ? "mw " : "rRceXmil").includes(letter);
 }
 
 function move(state: State, by: number): State {
@@ -1040,6 +1063,7 @@ function stillTrue(message: Message, status: Status): Message | null {
 
   switch (action?.kind) {
     case "start":
+    case "restart":
     case "move":
     case "setPort":
     case "resume": {
@@ -1201,6 +1225,8 @@ function stillThere(question: Question, state: State, status: Status): boolean {
     if (change?.port !== question.port || change.owner !== question.owner) return false;
     if (change.isSet !== question.isSet) return false;
   }
+  // Then its run changes, and it is about whichever there is.
+  if (question.kind === "stopProject" && now.restartingSince !== undefined) return true;
   const current = now.checkout.run;
   return isRunning(now) && current?.pid === run?.pid && current?.startedAt === run?.startedAt;
 }
@@ -1239,6 +1265,8 @@ function doing(action: Action): string {
       return `opening ${clean(action.checkout.name)}`;
     case "start":
       return `starting ${clean(action.checkout.name)}`;
+    case "restart":
+      return `restarting ${clean(action.checkout.name)}`;
     case "stopProject":
       return `stopping ${clean(action.checkout.name)}`;
     case "stopProgram":
@@ -1299,6 +1327,8 @@ function done(action: Action): string {
       return `Opened ${clean(action.checkout.name)}.`;
     case "start":
       return `Started ${clean(action.checkout.name)} in the background. It keeps running when you quit.`;
+    case "restart":
+      return `Restarted ${clean(action.checkout.name)}.`;
     case "stopProject":
       return `Stopped ${clean(action.checkout.name)}.`;
     case "stopProgram":

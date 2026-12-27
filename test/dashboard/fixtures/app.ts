@@ -127,6 +127,9 @@ const code = await runDashboard({
       if (found.state === "starting") found.state = "ready";
     }, 3000).unref();
   },
+  async restartProject() {
+    await delay(700);
+  },
   async readOutput({ name }) {
     return printed(name);
   },

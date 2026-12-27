@@ -60,7 +60,8 @@ export function fake(cwd: string, overrides: Partial<Context> = {}): Fake {
       check: async () => "yes",
     },
     stopProject: async ({ name }, how) => {
-      calls.push(`stopProject ${name}${how === "all" ? " with all" : ""}`);
+      const why = { one: "", all: " with all", restart: " for a restart" };
+      calls.push(`stopProject ${name}${why[how ?? "one"]}`);
     },
     stopProgram: async ({ pid }, port) => {
       calls.push(`stopProgram ${pid} on ${port}`);

@@ -22,6 +22,7 @@ import { dontStartAtLogin, startAtLogin } from "./autostart.ts";
 import { asTyped, type Context, errorText, findByName, printable } from "./context.ts";
 import { forgetAndDelete, lookAtEach, sayOutcome, shortNames } from "./delete-folders.ts";
 import { forgetIfFinished, forgetNow, isGone } from "./forget.ts";
+import { restartProject } from "./restart.ts";
 import { choose } from "./setup.ts";
 import { findRefusal, refuseWithoutDependencies, startWithProxy } from "./start.ts";
 import { sendLocalhost } from "./use.ts";
@@ -59,6 +60,7 @@ export function dashboard(
     }),
     openWindow: explained((checkout) => context.openWindow(checkout)),
     startProject: explained((checkout, start) => changing(startProject(context, checkout, start))),
+    restartProject: explained((checkout) => changing(restartOne(context, checkout))),
     readOutput: explained(({ name }) => context.readOutput(name)),
     stopProject: explained((checkout) => changing(context.stopProject(checkout, "one"))),
     stopProgram: explained(async (program, port) => {
@@ -311,6 +313,14 @@ async function startProject(
   sayProxyFailure(checkout, await startWithProxy(context, checkout, start));
 }
 
+async function restartOne(context: Context, checkout: Checkout): Promise<void> {
+  const { name, run } = checkout;
+  if (run?.background) await refuse(context, checkout, "restarted");
+  const done = await restartProject(context, name);
+  if (!done) throw new PortmatesError(`${name} ended in the meantime, so it wasn’t restarted.`);
+  sayProxyFailure(checkout, done.proxyFailure);
+}
+
 function sayProxyFailure({ name }: Checkout, reason: string | null): void {
   if (reason === null) return;
   throw new PortmatesError(
@@ -323,7 +333,7 @@ function sayProxyFailure({ name }: Checkout, reason: string | null): void {
 async function refuse(
   context: Context,
   checkout: Checkout,
-  done: "started" | "moved" | "changed",
+  done: "started" | "restarted" | "moved" | "changed",
 ): Promise<void> {
   const missing = await findRefusal(checkout);
   if (!missing) return;

@@ -25,17 +25,19 @@ import {
   unknownPage,
 } from "./pages.ts";
 import { isThere, type Project, Projects } from "./projects.ts";
+import { failedAttempt, hasBody, type Limits, Restarts, sayRestarting } from "./restarts.ts";
 import {
   type Asked,
   cantStartPage,
   notRunningPage,
   refusedPage,
+  restartingPage,
   runningPage,
   START_PATH,
   startingPage,
   stoppedPage,
 } from "./start-pages.ts";
-import { type Plan, Starts, type StartTools, startTools } from "./starts.ts";
+import { type Attempt, type Plan, Starts, type StartTools, startTools } from "./starts.ts";
 import { Tokens } from "./tokens.ts";
 
 export const HEALTH_PATH = "/health";
@@ -58,6 +60,8 @@ export interface ProxyOptions {
   now?: () => number;
   /** What starts a stopped project from the button on its page. */
   tools?: StartTools;
+  /** For what waits while a project restarts. */
+  limits?: Limits;
 }
 
 interface Port {
@@ -75,6 +79,7 @@ export class ProxyServer {
   readonly #tools: StartTools;
   readonly #tokens: Tokens;
   readonly #starts: Starts;
+  readonly #restarts: Restarts;
   readonly #ports = new Map<number, Port>();
   readonly #upgraded = new Set<Duplex>();
   #known = new Set<string>();
@@ -89,6 +94,7 @@ export class ProxyServer {
     this.#tokens = new Tokens(now);
     this.#starts = new Starts({ registry, isRunning, tools });
     this.#projects = new Projects(registry, isRunning, log);
+    this.#restarts = new Restarts(this.#projects, options.limits);
     this.#logins = new Logins(now);
   }
 
@@ -103,10 +109,16 @@ export class ProxyServer {
 
   /**
    * Nothing runs, but the ports stay, so that a project can be started from its address: the
-   * last one was stopped because nobody used it, or a start from its page came to nothing.
+   * last one was stopped because nobody used it, or a start from its page or a restart came to
+   * nothing.
    */
   get isWaiting(): boolean {
     return this.#isWaiting && this.ports.length > 0;
+  }
+
+  /** How many requests wait for a project that restarts. */
+  get waiting(): number {
+    return this.#restarts.waiting;
   }
 
   /** Reads the registry, which is what is slow about a first `sync`, but opens no ports yet. */
@@ -123,6 +135,7 @@ export class ProxyServer {
   async close(): Promise<void> {
     this.#closed = true;
     this.#starts.close();
+    this.#restarts.close();
     await this.#syncing;
     for (const socket of this.#upgraded) socket.destroy();
     await Promise.all(
@@ -151,7 +164,7 @@ export class ProxyServer {
     this.#isWaiting =
       running.length === 0 &&
       (this.#starts.anyUnderWay ||
-        (last !== undefined && (wasIdle(last) || this.#starts.of(last) !== null)));
+        (last !== undefined && (wasIdle(last) || this.#attempt(last) !== null)));
     const needed = new Set(running.flatMap((project) => [...project.ports.keys()]));
     const spare = running.length > 0 || this.#isWaiting ? await this.#projects.stoppedPorts() : [];
     const wanted = new Set([...needed, ...spare]);
@@ -246,7 +259,7 @@ export class ProxyServer {
 
     // `portmates use` and a stopped project count at once here, not a second later.
     await this.#projects.refresh();
-    const body = isShortForm(req) ? await readForm(req) : null;
+    const body = isShortForm(req) && !this.#isToWait(req, port) ? await readForm(req) : null;
     if (res.destroyed) return;
     const form = body?.complete ? body.start.toString("utf8") : "";
     const callback = callbackParams(path, form);
@@ -256,6 +269,13 @@ export class ProxyServer {
     const project = this.#projects.defaultFor(port);
     if (project) this.#forward(req, res, plainRoute(project, port), path, body);
     else sendPage(res, await this.#list(404));
+  }
+
+  /** A form from the page of a project that restarts, which can only be meant for that one. */
+  #isToWait({ headers }: http.IncomingMessage, port: number): boolean {
+    const project = this.#projects.defaultFor(port);
+    const isOwn = headers.origin === `http://${headers.host}`;
+    return isOwn && project !== undefined && this.#restarts.concerns(project, port);
   }
 
   /** The projects that run, and the stopped ones that somebody may want to start. */
@@ -381,8 +401,13 @@ export class ProxyServer {
   ): Page {
     const { project } = asked;
     const token = this.#tokens.make(aboutPress(project, port, plan));
-    const attempt = this.#starts.of(project.checkout);
+    const attempt = this.#attempt(project.checkout);
     return stoppedPage(asked, plan, token, { attempt, isStale });
+  }
+
+  /** The last start from its page, or a restart that came to nothing. */
+  #attempt(checkout: Checkout): Attempt | null {
+    return this.#starts.of(checkout) ?? failedAttempt(checkout);
   }
 
   /** What there is at the address of a project that doesn't run. Changes nothing. */
@@ -455,8 +480,12 @@ export class ProxyServer {
       route = project ? plainRoute(project, port) : await this.#list(404);
     }
     if (socket.destroyed) return;
-    if ("status" in route) sendPage(res, route);
-    else forwardUpgrade(req, res, socket, head, route, path, this.#events(req, res, route, path));
+    if ("status" in route) return sendPage(res, route);
+    if (!(await this.#restarts.isUp(route.project, port))) {
+      return sayRestarting(req, res, route.project.name);
+    }
+    if (!socket.destroyed)
+      forwardUpgrade(req, res, socket, head, route, path, this.#events(req, res, route, path));
   }
 
   async #namedRoute(
@@ -485,7 +514,25 @@ export class ProxyServer {
     path: string,
     body: ReadBody | null = null,
   ): void {
-    forward(req, res, route, path, this.#events(req, res, route, path), body);
+    const { project, publicPort } = route;
+    const go = (to: Route): void => {
+      forward(req, res, to, path, this.#events(req, res, to, path, body), body);
+    };
+    if (!this.#restarts.concerns(project, publicPort)) {
+      go(route);
+      return;
+    }
+    const page = async (since: number): Promise<Page> => {
+      const start = await this.#forOwnUser(req, project.checkout.restart?.start);
+      return restartingPage({ project, origin: `http://${req.headers.host}`, path }, since, start);
+    };
+    this.#restarts.pass(req, res, project, publicPort, page).then(
+      (now) => {
+        const privatePort = now?.ports.get(publicPort);
+        if (now && privatePort !== undefined) go({ ...route, project: now, privatePort });
+      },
+      (error) => this.#failed(res, error),
+    );
   }
 
   #events(
@@ -493,6 +540,7 @@ export class ProxyServer {
     res: http.ServerResponse,
     route: Route,
     path: string,
+    body: ReadBody | null = null,
   ): ForwardEvents {
     const { project, publicPort, named } = route;
     return {
@@ -504,9 +552,16 @@ export class ProxyServer {
         });
       },
       onRefused: () => {
-        const answer = async (): Promise<Page> => {
+        const answer = async (): Promise<Page | null> => {
           await this.#projects.refresh();
           const current = this.#projects.get(project.name) ?? project;
+          // It was stopped to start again a moment before that was seen here.
+          if (this.#restarts.concerns(current, publicPort)) {
+            const isLost = isWebSocket(req) || (hasBody(req) && !body?.complete);
+            if (isLost) sayRestarting(req, res, current.name);
+            else this.#forward(req, res, { ...route, project: current }, path, body);
+            return null;
+          }
           const { host = "" } = req.headers;
           if (current.running)
             return this.#silent(req, current, publicPort, `http://${host}`, path);
@@ -515,7 +570,7 @@ export class ProxyServer {
           return this.#stopped(req, current, publicPort, path);
         };
         answer().then(
-          (page) => sendPage(res, page),
+          (page) => page && sendPage(res, page),
           (error) => this.#failed(res, error),
         );
       },

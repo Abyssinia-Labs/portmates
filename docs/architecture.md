@@ -12,6 +12,7 @@ change it there instead of working around it, and look at every part that uses i
 | Project window        | `src/window.ts` (and `src/window/` if needed)                                                         | `test/window/`                |
 | Proxy                 | `src/proxy/`                                                                                          | `test/proxy/`                 |
 | Idle servers          | `src/idle.ts`, `src/idle/`                                                                            | `test/idle/`                  |
+| Restarting            | `src/restart.ts`, `src/commands/restart.ts`, `src/proxy/restarts.ts`                                  | `test/restart/`, `test/cli/`  |
 | Starting at login     | `src/login-item.ts`, `src/commands/autostart.ts`                                                      | `test/login/`, `test/cli/`    |
 | Release               | `README.md`, `CHANGELOG.md`, `package.json`, `.github/`                                               | `test/release/`               |
 | Agent skill           | `skill/`, `src/commands/skill.ts`                                                                     | `test/skill/`                 |
@@ -611,6 +612,52 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
   to prevent. One that fails doesn't keep the others from starting. The exit code is then 1.
 - Starting a project in any way takes it off the list.
 
+## Restarting
+
+- `portmates restart` and `R` in the dashboard both call `restartProject`
+  (`src/commands/restart.ts`). It repeats `run.start`, which is what the run itself used, and
+  never what a plain start would pick now. A project that doesn't run is only started, by
+  `portmates start`, and the output says so.
+- **In the background**, the process that was asked does it: it stops the run and starts another,
+  which gets its environment, as with any start. **In a terminal**, the `portmates run` there does it
+  itself, in a loop (`src/commands/run.ts`). It is asked with SIGUSR2, but only when its run says
+  `canRestart`: an older version would die of that signal, so then nothing is changed. Before the
+  next run it puts the terminal's settings back.
+- **What the registry keeps:** `restart` on the checkout, with an `id`, since when (`at`), who does
+  it (`pid`), the `start` to repeat, and whether that is in the background. It is written in one
+  step, which fails when there is one already, so only one can restart a project at a time. The
+  new run is recorded with the same `id`. It stays until another run, as it also says what the
+  last restart came to.
+- **Whether it still restarts** is never stored, but worked out (`restartingSince`): until the
+  new run is recorded, only while the process that does it is alive, and never for more than 60
+  seconds. So a restart that was cut off is over at once. Its project is then stopped, and
+  `portmates resume` offers it. Status and the proxy call it restarting until it answers.
+- **Before anything is stopped**, it is looked at whether it could be started again: the folder,
+  the port in braces and a worktree's packages. If not, the project goes on as it is.
+- **Others in between:** a person's stop removes `restart`. A run with an `id` that isn't there any
+  more is refused, so the project stays stopped. The same when somebody started it meanwhile.
+  `start` says that it restarts, and `forget` refuses.
+- **It isn't a stop:** it calls no `noteStop`, so the ports aren't given back, and it means nothing for
+  `resume`, unused projects or finished worktrees. What was chosen for the project stays.
+- **When it doesn't come back**, that is a run that failed, as after a start. When the new run
+  couldn't even begin, `restart.refused` says so.
+- **At its address** (`src/proxy/restarts.ts`), the named one and plain localhost when that goes to
+  it. A project window leads straight to the project's own port, so nothing can wait there: a page
+  opened in that moment shows the browser's own error, and has to be loaded again.
+  - A page that is opened (`Sec-Fetch-Mode` and `Sec-Fetch-Dest`, or `Accept` when a browser sends
+    neither) gets a page that says so. It tries again every 2 seconds, like the one after a press.
+  - Every other request waits until the project answers, for at most 10 seconds, and then gets
+    a short 503 with `Retry-After`. Up to 100 wait at a time, for all projects together; more get
+    the 503 at once.
+  - The body of a waiting request isn't read, beyond what Node's own buffers hold, and nothing of
+    it is logged or stored. A client that hangs up is let go. One exception: a short form sent to
+    plain localhost from another site can be a sign-in's callback, and is read to find its
+    project, as always.
+  - WebSockets are refused with the same 503. Dev servers' pages try again by themselves.
+  - The proxy only reads the registry and tries the port, so no request can start a restart or
+    make it longer. A request with a body that arrives right as the server ends, before the proxy
+    knows about the restart, gets the 503 too: part of it may have been sent already.
+
 ## Starting at login
 
 - `portmates autostart on [name]` sets `autostart` on the checkout, and `off` removes it. `on`
@@ -684,7 +731,8 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
   then, and nothing starts without a command), `worktreeScript` (on a main checkout, what was
   chosen for its worktrees), `elsewhere` (the
   ports it answers on instead of its own), `keepOn` (never stopped for being unused),
-  `autostart` (starts at login), `idleStopped` (its last run was stopped for being unused) and
+  `autostart` (starts at login), `idleStopped` (its last run was stopped for being unused),
+  `restarting` (it was stopped to start again, and doesn't answer yet; `state` is `starting` then) and
   `finished` (a worktree whose work is done; null when it isn't one, its folder is gone or git can't
   tell). Values that don't apply are null, never left out. Fields may be added, not changed.
 - `portmates skill` prints `skill/SKILL.md`. `portmates skill install` writes it to

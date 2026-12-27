@@ -1,4 +1,5 @@
 import { exists } from "../config.ts";
+import { isBetween } from "../restart.ts";
 import { lastUsed } from "../status.ts";
 import type { Checkout, Registry } from "../types.ts";
 import { isProjectName } from "./hosts.ts";
@@ -8,6 +9,7 @@ export interface Project {
   name: string;
   /** Tells apart two checkouts that had the same name one after the other. */
   dir: string;
+  /** Also while it restarts, although nothing runs then for a moment. */
   running: boolean;
   /** Public port to private port. */
   ports: ReadonlyMap<number, number>;
@@ -100,8 +102,9 @@ export class Projects {
       for (const checkout of state.checkouts) {
         // Names end up in redirects and links, so one that isn't a DNS label is no project.
         if (!isProjectName(checkout.name)) continue;
-        const running = this.#stillRuns(checkout);
-        if (running) alive.add(runKey(checkout));
+        const isAlive = this.#stillRuns(checkout);
+        if (isAlive) alive.add(runKey(checkout));
+        const running = isAlive || isBetween(checkout);
         byName.set(checkout.name, {
           name: checkout.name,
           dir: checkout.dir,

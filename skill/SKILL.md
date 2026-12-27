@@ -148,9 +148,17 @@ otherwise. So look again after a long pause. `portmates start --wait` starts it 
 before.
 
 Some changes only show after a restart: `.env.local`, or the code of a server that
-doesn't reload by itself. If you started the project, run `portmates stop` and then
-`portmates start --wait`. If it was running before you came, somebody may be using
-it, also in your own worktree: say that it needs a restart, and ask.
+doesn't reload by itself. If you started the project, run this in its folder. Don't stop
+and start it instead: during a restart its address waits, and it runs the same command again.
+
+```sh
+portmates restart --wait
+```
+
+It prints `Ready at` and the address. If the project doesn't come back, the exit code is 1 and
+the message has the last it printed: fix that, then run `portmates start --wait`. If it was
+running before you came, somebody may be using it, also in your own worktree: say that it
+needs a restart, and ask.
 
 **When it says that it doesn't know how to start the project** (a stopped one with
 `"start": null` and no `missingScript` in the list), give it the command once. The next
@@ -200,9 +208,8 @@ browser or with `curl`. Signing in works there, OAuth included.
 - When it says that the project answers on another port, it prints the `portmates setup
   --port` command that puts that right, or the `portmates.json` when there is one or it
   needs several ports. Check that this is the project's usual port. Then run the command,
-  or change the file as described for new projects, run `portmates stop` and start it
-  again. If the output shows another port and `start --wait` didn't say so, the same
-  applies.
+  or change the file as described for new projects, and run `portmates restart --wait`. If
+  the output shows another port and `start --wait` didn't say so, the same applies.
 - When it says that the command ended while something it had started was listening, that
   command only launches the server. Look in the scripts for the one that keeps running,
   such as `serve`, and start that.

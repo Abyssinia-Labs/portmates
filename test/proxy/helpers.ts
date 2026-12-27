@@ -2,6 +2,7 @@ import { once } from "node:events";
 import * as http from "node:http";
 import { type AddressInfo, connect, type Server, type Socket } from "node:net";
 import type { TestContext } from "node:test";
+import type { Limits } from "../../src/proxy/restarts.ts";
 import { ProxyServer } from "../../src/proxy/server.ts";
 import type { Plan, StartTools } from "../../src/proxy/starts.ts";
 import type { Checkout, Registry, RegistryState } from "../../src/types.ts";
@@ -24,6 +25,7 @@ export class FakeRegistry implements Registry {
   }
   async noteStop(): Promise<void> {}
   async noteExtra(): Promise<void> {}
+  async setRestart(): Promise<void> {}
   async setSetup(): Promise<void> {}
   async setWorktreeScript(): Promise<void> {}
   async setPort(): Promise<void> {}
@@ -121,9 +123,13 @@ export interface Setup {
 }
 
 /** A proxy on one free public port, with the given projects running. */
-export async function startProxy(t: TestContext, projects: Record<string, App>): Promise<Setup> {
+export async function startProxy(
+  t: TestContext,
+  projects: Record<string, App>,
+  limits: Limits = {},
+): Promise<Setup> {
   for (;;) {
-    const setup = await tryProxy(await freePort(), projects);
+    const setup = await tryProxy(await freePort(), projects, limits);
     if (setup.proxy.ports.length > 0 || Object.keys(projects).length === 0) {
       t.after(() => setup.proxy.close());
       return setup;
@@ -133,7 +139,11 @@ export async function startProxy(t: TestContext, projects: Record<string, App>):
   }
 }
 
-async function tryProxy(port: number, projects: Record<string, App>): Promise<Setup> {
+async function tryProxy(
+  port: number,
+  projects: Record<string, App>,
+  limits: Limits,
+): Promise<Setup> {
   const registry = new FakeRegistry();
   const log: string[] = [];
   const clock = { now: 1_000_000 };
@@ -156,6 +166,7 @@ async function tryProxy(port: number, projects: Record<string, App>): Promise<Se
     log: (message) => log.push(message),
     now: () => clock.now,
     tools,
+    limits,
   });
   await proxy.sync();
   return { proxy, registry, port, log, clock, tools, add };

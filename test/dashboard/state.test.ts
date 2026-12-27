@@ -3,9 +3,11 @@ import { describe, it } from "node:test";
 import {
   type Action,
   actionIds,
+  choices,
   groups,
   initialState,
   isBeingStarted,
+  isRestarting,
   isStopping,
   type State,
   selectedRow,
@@ -46,6 +48,7 @@ import {
   project,
   ranBefore,
   restarted,
+  restarting,
   SCRIPTS,
   shop,
   shopFailed,
@@ -353,6 +356,81 @@ describe("the other keys", () => {
     assert.equal(press(state, key("z")).state.message, null);
   });
 });
+
+describe("restarting", () => {
+  const isShown = (state: State) => {
+    const row = selectedRow(state);
+    return row?.kind === "project" && isRestarting(state, row.project);
+  };
+
+  it("R restarts a running project at once, without a question", () => {
+    const { state, action } = press(after(everyday, "down"), key("R"));
+    assert.deepEqual(action, { kind: "restart", checkout: shop.checkout });
+    assert.equal(state.question, null);
+    assert.ok(isShown(state));
+    assert.equal(press(state, key("R")).action, null, "once");
+  });
+
+  it("isn't there for what doesn't run through Portmates now, and r stays what it is", () => {
+    const nothing = (state: State) => {
+      const step = press(state, key("R"));
+      assert.deepEqual([step.action, step.state.question], [null, null]);
+      assert.equal(choices(state).restart, null);
+    };
+    nothing(after(idle));
+    nothing(after(held, "down", "down"));
+    nothing(after(restarting, "down"));
+    assert.equal(press(after(everyday, "down", "o"), key("R")).action, null);
+    assert.equal(press(after(everyday, "down"), key("r")).action, null);
+    assert.equal(press(after(restarted), key("r")).action?.kind, "resume");
+  });
+
+  it("until it answers there is only x, o and what isn't about it", () => {
+    const state = after(restarting, "down");
+    const { stop, output, stopAll, ...others } = choices(state);
+    const { checkout } = selectedProject(state);
+    assert.deepEqual(stop, { kind: "stopProject", checkout });
+    assert.equal(output, checkout);
+    assert.equal(stopAll?.kind, "stopAll");
+    for (const kind of ["open", "start", "setDefault", "setup", "autostart", "forget"] as const) {
+      assert.equal(others[kind], null, kind);
+    }
+    assert.equal(press(state, key("enter")).action, null);
+  });
+
+  it("the question whether to stop it stays while its run goes and comes back", () => {
+    const asked = after(restarting, "down", "x");
+    assert.equal(asked.question?.kind, "stopProject");
+    const back = withProject(restarting, {
+      ...{ state: "starting", restartingSince: Date.now() },
+      checkout: { ...shop.checkout, run: { pid: 4300, startedAt: Date.now(), background: true } },
+    });
+    assert.equal(withStatus(asked, back).question?.kind, "stopProject");
+    assert.equal(withStatus(asked, everyday).question, null, "a restart that is over");
+  });
+
+  it("is shown until a read after the end, also when it failed", () => {
+    const { state, action } = press(after(everyday, "down"), key("R"));
+    assert.ok(action);
+    for (const error of [null, "shop hasn’t ended after 15 seconds."]) {
+      const ended = withResult(state, action, error);
+      assert.ok(isShown(ended));
+      assert.equal(isShown(withStatus(ended, everyday, actionIds(action))), false);
+    }
+  });
+
+  it("isn't among pasted text", () => {
+    const state = after(everyday, "down");
+    assert.deepEqual(pressAll(state, [key("R"), key("x")]).actions, []);
+    assert.deepEqual(press(state, { kind: "paste", text: "R" }).action, null);
+  });
+});
+
+const selectedProject = (state: State): ProjectStatus => {
+  const row = selectedRow(state);
+  assert.ok(row?.kind === "project");
+  return row.project;
+};
 
 describe("starting", () => {
   const { start } = gallery;

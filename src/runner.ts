@@ -37,6 +37,7 @@ import {
 } from "./processes.ts";
 import { isOurProxy } from "./proxy/index.ts";
 import { isAlive, isRunning } from "./registry.ts";
+import { RESTART_SIGNAL } from "./restart.ts";
 import {
   type Checkout,
   type Ending,
@@ -53,6 +54,15 @@ export interface RunOptions {
   /** The command and its arguments; "{3000}" becomes the private port for 3000. */
   command: string[];
   cwd: string;
+  /** In a terminal: how it is told, and tells, that it is to run again there. */
+  again?: Again;
+}
+
+export interface Again {
+  /** The id of the restart that this run comes from. */
+  restart?: string;
+  /** Set when the run ended because it is to start again. */
+  isWanted: boolean;
 }
 
 const HOOK = fileURLToPath(new URL("./hook/port-hook.cjs", import.meta.url));
@@ -91,7 +101,14 @@ export async function runProject(options: RunOptions): Promise<number> {
   // Listening for signals before the run is recorded, so Ctrl-C can't skip the clearing.
   const stop = new StopSignals();
   const warnings: string[] = [];
-  const run = { pid: process.pid, startedAt: Date.now() };
+  const again = background ? undefined : options.again;
+  const restart = background ? process.env.PORTMATES_RESTART : again?.restart;
+  const run = {
+    pid: process.pid,
+    startedAt: Date.now(),
+    ...(again && { canRestart: true as const }),
+    ...(restart && { restart }),
+  };
   try {
     await registry.setRun(name, run);
     const output = background ? adoptOutput(name) : null;
@@ -165,6 +182,10 @@ export async function runProject(options: RunOptions): Promise<number> {
             ? `${name} was stopped${await whyStopped(registry, name).catch(() => ".")}`
             : `${name} ended by itself, with code ${code}.`,
         );
+      }
+      if (again && stop.isRestart) {
+        again.isWanted = true;
+        say(`${name} starts again, as asked for with \`portmates restart\` or in the dashboard.`);
       }
       if (launched.length > 0) await sayLaunched(registry, checkout, launched).catch(() => {});
       return code;
@@ -376,7 +397,7 @@ function projectEnv(ports: PortMapping[], run: Known, file: string, group = 0): 
   const hook = /[\s"\\]/.test(file) ? `"${file.replace(/["\\]/g, "\\$&")}"` : file;
   // What only this process is meant to know.
   const env = { ...process.env };
-  for (const own of ["BACKGROUND", "OUTPUT", "EXTRAS"]) delete env[`PORTMATES_${own}`];
+  for (const own of ["BACKGROUND", "OUTPUT", "EXTRAS", "RESTART"]) delete env[`PORTMATES_${own}`];
   return {
     ...env,
     PORTMATES_PORTS: portList(ports),
@@ -772,11 +793,14 @@ const exitCode = (code: number | null, signal: NodeJS.Signals | null): number =>
 class StopSignals {
   static readonly #names = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   first: NodeJS.Signals | null = null;
+  /** It is only to end so that it can start again, and nobody asked for more than that since. */
+  isRestart = false;
   #count = 0;
   #waiting: { count: number; resolve: () => void }[] = [];
 
   constructor() {
     for (const name of StopSignals.#names) process.on(name, this.#receive);
+    process.on(RESTART_SIGNAL, this.#restart);
   }
 
   received(count: number): Promise<void> {
@@ -788,9 +812,18 @@ class StopSignals {
 
   dispose(): void {
     for (const name of StopSignals.#names) process.off(name, this.#receive);
+    process.off(RESTART_SIGNAL, this.#restart);
   }
 
+  /** Ends the project as `portmates stop` does. One that ends already doesn't start again. */
+  #restart = (): void => {
+    if (this.first) return;
+    this.#receive("SIGTERM");
+    this.isRestart = true;
+  };
+
   #receive = (signal: NodeJS.Signals): void => {
+    this.isRestart = false;
     // Another Ctrl-C means "hurry". Another SIGTERM is only `portmates stop` asking twice.
     if (this.first && signal === "SIGTERM") return;
     this.first ??= signal;

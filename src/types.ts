@@ -44,6 +44,23 @@ export interface ExtraRun {
   state: "running" | "ended" | "failed";
 }
 
+/**
+ * That a project is being stopped to start again, or was. It says so for as long as it could be
+ * true: src/restart.ts knows when that is over.
+ */
+export interface Restart {
+  id: string;
+  /** The process that does it: whoever was asked, or the `portmates run` in a terminal itself. */
+  pid: number;
+  /** When it was asked for, as Date.now(). */
+  at: number;
+  /** What starts again, and whether in the background. */
+  start: StartCommand;
+  background: boolean;
+  /** It was stopped, but its command never started again. The reason is in its output. */
+  refused?: true;
+}
+
 /** How a project was started last. Written by the registry when a run is recorded. */
 export interface LastRun extends StartCommand {
   startedAt: number;
@@ -94,7 +111,13 @@ export interface Checkout {
      * these, so portmates.json may name the wrong one. Missing or empty otherwise.
      */
     elsewhere?: number[];
+    /** It runs in a terminal, and starts itself again there when it is asked to. */
+    canRestart?: true;
+    /** The id of the restart that it came from. */
+    restart?: string;
   } | null;
+  /** The last restart. It stays until the next run that doesn't come from it. */
+  restart?: Restart;
   /** Missing until a person chose something. Never copied to other worktrees. */
   setup?: Setup;
   /**
@@ -169,6 +192,8 @@ export interface Registry {
     pid: number,
     noted: { usedAt?: number; elsewhere?: number[] },
   ): Promise<void>;
+  /** Notes a restart, or with null that there is none. `decide` may throw, and then nothing changes. */
+  setRestart(name: string, decide: (checkout: Checkout) => Restart | null): Promise<void>;
   setSetup(name: string, setup: Setup): Promise<void>;
   /** What the worktrees of this main checkout start with. Null: as it is started itself. */
   setWorktreeScript(name: string, script: string | null): Promise<void>;
@@ -283,6 +308,8 @@ export interface ProjectStatus {
   gone?: boolean;
   /** Whether there is output of a background run to read. */
   hasOutput?: boolean;
+  /** It is being stopped and started again, since then. Its state is "starting" meanwhile. */
+  restartingSince?: number;
   /** Only of a running one. Missing until it was measured, or when it can't be. */
   usage?: Usage;
   /** Only while it doesn't answer where it should. */
