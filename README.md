@@ -120,7 +120,8 @@ Every running project has a boat in the port. The art makes way when your list n
 - **`→`** lists the stopped worktrees of a project, which share its line until then. **`←`** folds
   them again.
 - **`c`** forgets the worktrees whose work is finished, and the projects whose folder is gone. It
-  names them and asks first.
+  names them and asks first. **`d`** in that question also deletes the folders of the finished ones,
+  after a second question that says what goes with them.
 
 ## Other ports and servers
 
@@ -205,6 +206,11 @@ its own, made from the repository's name and the worktree's folder: `shop-fix-lo
   A worktree is finished when it wasn't started for 2 days, git sees nothing unsaved in it, and
   its commits are in the main branch, or were pushed before its remote branch was deleted. Only
   what Portmates keeps goes. Its folder and its branch stay.
+- To delete their folders too, press `d` after `c`, or run
+  `portmates forget --finished --delete-folders`. It shows how much space that frees and what git
+  doesn't keep, such as local test data, and asks first: this can't be undone. Git deletes the
+  folders, and the branches stay. A folder stays when a program works in it, when it has a file of
+  its own that git ignores, such as another `.env.local`, or when anything about it can't be told.
 
 ## Coding agents
 
@@ -317,7 +323,7 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates skill install`      | Installs them for Claude Code and Codex                           |
 | `portmates forget <name>`      | Removes a project's record, kept output and browser profile       |
 | `portmates forget --gone`      | Does that for every project whose folder is gone                  |
-| `portmates forget --finished`  | Does that for every worktree whose work is finished               |
+| `portmates forget --finished`  | For finished worktrees. `--delete-folders`: their folders go too  |
 | `portmates update`             | Installs the latest version of Portmates, and says what changed   |
 | `portmates update --check`     | Only says whether there is one                                    |
 

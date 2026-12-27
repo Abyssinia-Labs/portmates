@@ -3,6 +3,16 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
+## 0.6.0
+
+- Portmates can delete the folders of finished worktrees, with their packages. In the dashboard,
+  press `c`, then `d`; in a terminal, run `portmates forget --finished --delete-folders`. It says how
+  much space that frees and names what git doesn't keep, such as local test data, before it asks.
+  Their branches stay.
+- A folder stays when a program works in it, when it has a file of its own that git ignores, such as
+  another `.env.local`, or when anything about it can't be told. Portmates says which and why. `y`
+  still only forgets, and never deletes a folder.
+
 ## 0.5.0
 
 - A stopped project can be started from its address. The page there says why it isn't running, has

@@ -18,6 +18,7 @@ change it there instead of working around it, and look at every part that uses i
 | Updating              | `src/commands/update.ts`, `src/commands/package-managers.ts`                                          | `test/update/`                |
 | Memory and CPU        | `src/usage.ts`                                                                                        | `test/cli/`                   |
 | Finished worktrees    | `src/finished.ts`                                                                                     | `test/finished/`, `test/cli/` |
+| Deleting folders      | `src/worktree-folder.ts`, `src/working-folders.ts`, `src/commands/delete-folders.ts`                  | `test/folders/`, `test/cli/`  |
 | All parts together    | everything else in `src/`                                                                             | `test/e2e/`                   |
 
 Each part is tested against small fakes of the others, kept in its own test folder.
@@ -490,8 +491,47 @@ go. A wrong yes costs somebody their sign-ins, so whatever can't be told is a no
   after 10 minutes, and when the worktree's last run or branch changed. The answers of one round
   come together.
 - **`forget --finished`** and `c` look at each once more right before they forget it, and say why
-  one was kept. Only the record, the browser profile and the kept output go, never a folder or a
-  branch.
+  one was kept. Only the record, the browser profile and the kept output go, never a branch, and a
+  folder only as below.
+
+### Deleting the folders of finished worktrees
+
+`forget --finished --delete-folders`, and `d` after `c` in the dashboard, also delete the folders. A
+wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lookAtFolder` in
+`src/worktree-folder.ts` decides that, and only for a linked worktree in the registry.
+
+- **A folder stays**, and its worktree is only forgotten, when:
+  - A program works in it: `lsof` shows its working directory in the folder or below. When the
+    working directory of a program can't be read, it counts if its command line names the folder.
+    Programs of other users can't be seen without root. Neither can an editor that has the folder
+    open and works from elsewhere.
+  - It has a file that git ignores and that the main checkout doesn't have in the same place with the
+    same content. `.env*` and `.dev.vars*` are looked for in ignored folders too, except in packages.
+    Files that a tool makes again, such as `.DS_Store` and `*.tsbuildinfo`, don't count.
+  - Git was told to overlook changes in one of its files (`skip-worktree`, `assume-unchanged`): it
+    would delete those without a word.
+  - Git has it locked, it has submodules, or another repository, worktree, registered project or
+    disk is in it, at any depth.
+  - Something in it can't be read or changed, or looking at it takes more than 60 seconds.
+- **Ignored folders** are packages (`node_modules`, `.pnpm-store`, Yarn's), caches that a tool makes
+  again (`.next`, `.turbo` and the like), or anything else, such as `.convex`. The last kind is
+  named in the question, since it goes for good.
+- **The size** is what the files take on the disk. A file with several names (hard links) only counts
+  when all of them are in the folder. Copies that share their space on APFS can't be seen, so less
+  may be freed than it says.
+- **Links are never followed**, neither when measuring nor when deleting.
+- **Right before each one goes** all of this is looked at again, after `whyKept`. One that isn't
+  finished any more is neither forgotten nor deleted. One whose folder has something new to name
+  keeps its folder, and so does one that the question said would keep it. While its project window
+  is open nothing of it goes, since its record couldn't.
+- **Git deletes it:** `git worktree remove` without `--force`, from the main checkout, with hooks,
+  fsmonitor and filters turned off as above, for the worktree's own settings too. It gets
+  `status.showUntrackedFiles=all`, because with `no` in somebody's settings git deletes untracked
+  files without a word. It has no time limit and a process group of its own: ctrl-c would leave half
+  a folder.
+- **The record goes last**, once the folder is gone. When git fails, the message has what it said and
+  what is left, and the worktree stays in the list. Portmates never deletes with its own code what
+  git refused to.
 
 ## Setup and extras
 
