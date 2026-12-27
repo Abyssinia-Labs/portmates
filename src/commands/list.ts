@@ -1,5 +1,6 @@
 import { areFinished } from "../finished.ts";
 import { wasIdle } from "../registry.ts";
+import { isBetween } from "../restart.ts";
 import { readProjects } from "../status.ts";
 import {
   type Checkout,
@@ -18,7 +19,7 @@ export async function list(context: Context, json: boolean): Promise<number> {
   const state = await context.registry.read();
   const { checkouts } = state;
   const sorted = checkouts.toSorted((a, b) => (a.name < b.name ? -1 : 1));
-  const running = sorted.filter((checkout) => context.isRunning(checkout));
+  const running = sorted.filter((checkout) => context.isRunning(checkout) || isBetween(checkout));
   const stopped = sorted.filter((checkout) => !running.includes(checkout));
   if (context.columns === null) {
     for (const checkout of running) context.out(row(checkout, "running"));
@@ -84,6 +85,8 @@ async function forScripts(context: Context) {
       return {
         name: checkout.name,
         state,
+        // Being stopped and started again. Its state is "starting" then.
+        restarting: project.restartingSince !== undefined,
         dir: checkout.dir,
         branch: branch ?? null,
         gone: gone === true,
@@ -97,7 +100,7 @@ async function forScripts(context: Context) {
           plainLocalhost: plainPorts(registry, checkout).includes(publicPort),
         })),
         // About the run that is going on, so null for one that doesn't run.
-        background: isUp(state) ? checkout.run?.background === true : null,
+        background: isUp(state) ? (checkout.run ?? checkout.restart)?.background === true : null,
         extras: isUp(state) ? (checkout.run?.extras ?? []) : null,
         // It answers on these instead of its own ports, so its portmates.json may be wrong.
         elsewhere: isUp(state) ? (checkout.run?.elsewhere ?? []) : null,

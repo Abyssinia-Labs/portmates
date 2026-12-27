@@ -1,3 +1,4 @@
+import { isBetween } from "../restart.ts";
 import type { Checkout } from "../types.ts";
 import { type Context, errorText, onLocalhost, UsageError } from "./context.ts";
 import { findKnown } from "./start.ts";
@@ -12,7 +13,7 @@ export async function stop(
     return stopAll(context);
   }
   const checkout = await findKnown(context, name);
-  if (!checkout || !context.isRunning(checkout)) {
+  if (!checkout || !(context.isRunning(checkout) || isBetween(checkout))) {
     context.out(`${checkout?.name ?? "This folder's project"} isn't running.`);
     await givePortsBack(context);
     return 0;
@@ -25,7 +26,7 @@ export async function stop(
 /** At once, because each may take several seconds to end. */
 async function stopAll(context: Context): Promise<number> {
   const { checkouts } = await context.registry.read();
-  const running = checkouts.filter(context.isRunning);
+  const running = checkouts.filter((one) => context.isRunning(one) || isBetween(one));
   if (running.length === 0) {
     context.out("No project is running.");
     await givePortsBack(context);
@@ -54,7 +55,7 @@ async function givePortsBack(context: Context): Promise<void> {
   const ports = context.proxyPorts();
   if (ports.length === 0) return;
   const { checkouts } = await context.registry.read();
-  if (checkouts.some(context.isRunning)) return;
+  if (checkouts.some((one) => context.isRunning(one) || isBetween(one))) return;
   await context.registry.releasePorts();
   context.out(`Portmates gives back ${onLocalhost(ports)}.`);
 }

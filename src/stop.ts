@@ -4,6 +4,7 @@ import { listProcesses, type ProcessInfo, projectProcesses } from "./processes.t
 import { isOurProxy } from "./proxy/index.ts";
 import { readStatus } from "./proxy/lock.ts";
 import { isAlive, isRunning, openRegistry } from "./registry.ts";
+import { cancelRestart } from "./restart.ts";
 import { describe } from "./runner.ts";
 import { type Checkout, PortmatesError, type Program, type StopReason } from "./types.ts";
 
@@ -26,10 +27,23 @@ export async function findProgram(pid: number): Promise<Program | null> {
 /**
  * Stops a running project and everything it started. Resolves once it has ended.
  * `how` says whether it is stopped alone or together with all others, which are
- * the ones to resume.
+ * the ones to resume. "restart": nobody wants it to end, so nothing is noted about that.
  */
-export async function stopProject(checkout: Checkout, how: StopReason = "one"): Promise<void> {
-  const { name, run, ports } = checkout;
+export async function stopProject(
+  asked: Checkout,
+  how: StopReason | "restart" = "one",
+): Promise<void> {
+  const { name } = asked;
+  let checkout = asked;
+  if (how === "one" || how === "all") {
+    const registry = openRegistry();
+    const { checkouts } = await registry.read();
+    const isRestarting = checkouts.some((one) => one.name === name && one.restart);
+    checkout = (isRestarting && (await cancelRestart(registry, name, how))) || asked;
+    // Nothing runs at this moment, so no end of a run will say so.
+    if (checkout !== asked && !isRunning(checkout)) return registry.releasePorts();
+  }
+  const { run, ports } = checkout;
   if (!run) return;
   // The record may be older than a later process that was given the same number.
   // The run is recorded once its process is up, and ps leaves out the milliseconds.
@@ -40,9 +54,11 @@ export async function stopProject(checkout: Checkout, how: StopReason = "one"): 
   };
   if (!(await isUp())) return;
   // Before the signal, because the run looks at it when it ends. Stopping matters more, though.
-  await openRegistry()
-    .noteStop(name, run.pid, how)
-    .catch(() => {});
+  if (how !== "restart") {
+    await openRegistry()
+      .noteStop(name, run.pid, how)
+      .catch(() => {});
+  }
   // That can take a while when the registry is busy.
   if (!(await isUp())) return;
 

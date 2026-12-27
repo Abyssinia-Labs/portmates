@@ -23,6 +23,7 @@ import {
   wantsResume,
   watchRunning,
 } from "./registry.ts";
+import { isBetween, restartingSince } from "./restart.ts";
 import {
   type Checkout,
   type Extra,
@@ -143,15 +144,16 @@ async function read(
   const state = await sources.registry.read();
   const running = state.checkouts.filter((checkout) => sources.isRunning(checkout));
   const ports = publicPorts(state.checkouts);
+  const up = state.checkouts.filter((one) => running.includes(one) || isBetween(one));
   const [{ projects, resume }, holders] = await Promise.all([
-    lookAtProjects(state.checkouts, running, folders),
+    lookAtProjects(state.checkouts, up, folders),
     findHolders(sources, state, running, ports, memory, mayBeProxy),
   ]);
   return {
     projects,
     ports: ports.map((port) => ({ port, holder: holders.get(port) ?? { kind: "nobody" } })),
     plainLocalhost: state.plainLocalhost ?? [],
-    resume: running.length === 0 ? resume : [],
+    resume: up.length === 0 ? resume : [],
     idleHours: state.idleHours ?? IDLE_HOURS,
   };
 }
@@ -162,7 +164,8 @@ export async function readProjects({
   isRunning,
 }: Pick<StatusSources, "registry" | "isRunning">): Promise<Projects> {
   const { checkouts } = await registry.read();
-  return lookAtProjects(checkouts, checkouts.filter(isRunning), new Map());
+  const up = checkouts.filter((checkout) => isRunning(checkout) || isBetween(checkout));
+  return lookAtProjects(checkouts, up, new Map());
 }
 
 export interface Projects {
@@ -186,7 +189,7 @@ async function lookAtProjects(
   const resume = new Set<string>();
   const projects = await Promise.all(
     sorted.map(async (checkout): Promise<ProjectStatus> => {
-      const { name, run, lastRun } = checkout;
+      const { name, run, lastRun, restart } = checkout;
       const folder = await lookInto(checkout.dir, folders);
       const mainDir = folder.git?.mainDir;
       // What is left of a worktree that git has forgotten seems to belong to the main checkout.
@@ -201,8 +204,15 @@ async function lookAtProjects(
       const { start, worktreeChoice } = await lookForStartIn(folder, about.checkout, checkouts);
       if (running.includes(checkout)) {
         // What is kept is from an earlier run when this one has a terminal.
-        const hasOutput = run?.background === true && outputs.has(name);
+        const hasOutput = (run ?? restart)?.background === true && outputs.has(name);
+        const since = restartingSince(checkout);
         const silent = await silentApps(checkout);
+        // Its old server may still answer.
+        const isBack = silent.length === 0 || (run?.elsewhere ?? []).length > 0;
+        if (since !== null && (!isBack || isBetween(checkout))) {
+          const restarting = { state: "starting" as const, restartingSince: since };
+          return { ...about, ...restarting, hasOutput, ...(worktreeChoice && { worktreeChoice }) };
+        }
         const elsewhere = silent.length > 0 ? (run?.elsewhere ?? []) : [];
         return {
           ...about,
@@ -230,7 +240,7 @@ async function lookAtProjects(
   return { projects, resume: sorted.map(({ name }) => name).filter((name) => resume.has(name)) };
 }
 
-const runningSince = ({ run }: Checkout): number => run?.startedAt ?? 0;
+const runningSince = ({ run, restart }: Checkout): number => run?.startedAt ?? restart?.at ?? 0;
 
 /** A run that crashed is still recorded, and may be older than keeping the last one. */
 export const lastUsed = ({ run, lastRun }: Checkout): number =>

@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { isMissing } from "../config.ts";
 import { areFinished, type Finished, isFinished } from "../finished.ts";
+import { isBetween } from "../restart.ts";
 import { lastUsed } from "../status.ts";
 import { type Checkout, PortmatesError } from "../types.ts";
 import { dropUnusedItem } from "./autostart.ts";
@@ -22,7 +23,7 @@ export async function forget(
   }
   const { registry, out } = context;
   const checkout = findByName(await registry.read(), name);
-  if (context.isRunning(checkout)) {
+  if (context.isRunning(checkout) || isBetween(checkout)) {
     throw new PortmatesError(`${checkout.name} is running. Stop it first, then forget it.`);
   }
   const explanation =
@@ -172,7 +173,7 @@ async function isConfirmed(context: Context, what: string, explanation: string):
 export async function forgetNow(context: Context, name: string): Promise<void> {
   // It may have been started while the question was open. Its profile must survive then.
   const checkout = findByName(await context.registry.read(), name);
-  if (context.isRunning(checkout)) {
+  if (context.isRunning(checkout) || isBetween(checkout)) {
     throw new PortmatesError(`${name} was started just now, so it was not forgotten.`);
   }
   // The profile goes first: when its window is still open this throws, and the record stays too.

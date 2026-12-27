@@ -10,6 +10,7 @@ import { idle } from "./idle.ts";
 import { list } from "./list.ts";
 import { open } from "./open.ts";
 import { output } from "./output.ts";
+import { restart } from "./restart.ts";
 import { resume } from "./resume.ts";
 import { run } from "./run.ts";
 import { setup } from "./setup.ts";
@@ -30,6 +31,7 @@ Usage: portmates [command]
   output [name]     Show what a project started in the background prints
   stop [name]       Stop a project and everything it started
   stop --all        Stop every project
+  restart [name]    Stop a project and start it again in the same way
   resume            Start again what ran before everything was stopped
   idle [hours]      Show or choose when projects that nobody uses are stopped
   autostart         Show or choose which projects start when you log in
@@ -168,6 +170,26 @@ Stopping one that isn't running is not an error.`,
     options: { all: { type: "boolean" } },
     maxNames: 1,
     start: (context, [name], { all }) => stop(context, name, all === true),
+  },
+  restart: {
+    help: `Usage: portmates restart [name] [--wait [--timeout <seconds>]]
+
+Stops a project with everything it started, and starts it again with the same command,
+folder and extras. That is how it runs now, also when it was started with another command
+than usual. Without a name, it restarts the project of the current folder.
+Open pages, and what they ask for, wait for it. It keeps its address, and plain localhost
+if it has that.
+
+One in the background goes on there. One that runs in a terminal starts again in that
+terminal. If it was started there by a version of Portmates that can't do that, nothing is
+changed, and you are told what to do instead.
+A project that doesn't run is started as \`portmates start\` does, and you are told so.
+
+--wait also waits until the project answers on every port, and says where, as with
+\`portmates start --wait\`. If it doesn't come back, the exit code is 1.`,
+    options: { wait: { type: "boolean" }, timeout: { type: "string" } },
+    maxNames: 1,
+    start: (context, [name], { wait, timeout }) => restart(context, name, seconds(wait, timeout)),
   },
   resume: {
     help: `Usage: portmates resume

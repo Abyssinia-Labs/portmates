@@ -302,6 +302,7 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates start -- <command>` | Starts it with this command, and remembers it                     |
 | `portmates setup [name]`       | Shows or chooses what a project and its worktrees start, its port |
 | `portmates output [name]`      | Shows what a project in the background prints                     |
+| `portmates restart [name]`     | Stops a project and starts it again as it ran. `--wait` as above  |
 | `portmates stop [name]`        | Stops a project and everything it started                         |
 | `portmates stop --all`         | Stops every project                                               |
 | `portmates resume`             | Starts again what ran before `stop --all` or a restart of the Mac |

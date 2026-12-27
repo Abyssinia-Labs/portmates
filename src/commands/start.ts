@@ -3,6 +3,7 @@ import { exists, findProject, portsOf } from "../config.ts";
 import { type MissingDependencies, missingDependencies } from "../dependencies.ts";
 import { explainElsewhere, explainStrangePorts, strangePorts } from "../elsewhere.ts";
 import { startOf } from "../registry.ts";
+import { isBetween } from "../restart.ts";
 import {
   type FoundStart,
   findOutside,
@@ -33,15 +34,25 @@ export interface StartOptions {
   wait: number | null;
   /** What to start this time, or null for what Portmates knows. */
   command: string[] | null;
+  /** It was asked to restart, but doesn't run. */
+  isRestart?: true;
 }
 
 export async function start(
   context: Context,
   name: string | undefined,
-  { wait, command }: StartOptions,
+  { wait, command, isRestart }: StartOptions,
 ): Promise<number> {
   const { registry, out, err } = context;
   const known = await findKnown(context, name);
+  if (known && isBetween(known)) {
+    out(
+      `${known.name} is restarting` +
+        (command ? ", so the command you gave was not used." : ", so there is nothing to start."),
+    );
+    if (wait !== null) await untilReady(context, known.name, wait);
+    return 0;
+  }
   if (known && context.isRunning(known)) {
     const outside = lookOutside(context, known);
     out(
@@ -111,14 +122,16 @@ export async function start(
   }
   const place = found.cwd === checkout.dir ? "" : `, in ${printable(found.cwd)}`;
   out(
-    `Started ${checkout.name} in the background with: ${withExtras(found)}${place}\n` +
+    `${isRestart ? `${checkout.name} wasn't running, so it was only started,` : `Started ${checkout.name} in the background`} ` +
+      `with: ${withExtras(found)}${place}\n` +
       `See what it prints with \`portmates output ${checkout.name}\`, ` +
       `and stop it with \`portmates stop ${checkout.name}\`.`,
   );
   const note = given ? sayNext(checkout, given, next) : sayReplaced(checkout, usual);
   if (note !== null) out(note);
-  if (wait !== null) await untilReady(context, checkout.name, wait, true, proxyFailure);
-  else if (proxyFailure !== null) err(proxyWarning(checkout, proxyFailure));
+  if (wait !== null) {
+    await untilReady(context, checkout.name, wait, { background: true, proxyFailure });
+  } else if (proxyFailure !== null) err(proxyWarning(checkout, proxyFailure));
   return 0;
 }
 
@@ -255,30 +268,39 @@ async function lookOutside(context: Context, { name, dir, ports }: Checkout): Pr
 /**
  * Waits until every app answers, and says where. Throws when it ended, took too long,
  * answers on another port than it should, or when its address doesn't lead to it.
- * `background`: whether it is known to be a run in the background.
  */
-async function untilReady(
+export async function untilReady(
   context: Context,
   name: string,
   seconds: number,
-  background = false,
-  proxyFailure: string | null = null,
+  about: {
+    /** Whether it is known to be a run in the background. */
+    background?: boolean;
+    proxyFailure?: string | null;
+    /** Other words for where it is, and for that it ended after it printed this. */
+    ready?: (url: string) => string;
+    ended?: (output: string) => string;
+  } = {},
 ): Promise<void> {
+  let { background = false } = about;
   const deadline = performance.now() + seconds * 1000;
   let checkout: Checkout;
   for (;;) {
     // Each time anew: it may have ended, and a start can change its ports.
     const state = await context.registry.read();
     checkout = findByName(state, name);
-    if (!context.isRunning(checkout)) {
+    const isOld = isBetween(checkout);
+    if (!isOld && !context.isRunning(checkout)) {
       // What is kept after a run in a terminal is from an earlier one.
-      const output = background ? await said(context, name) : "";
-      throw new PortmatesError(`${name} ended before it was ready.${output}`);
+      const output = background ? await context.readOutput(name) : "";
+      if (about.ended) throw new PortmatesError(about.ended(output));
+      throw new PortmatesError(`${name} ended before it was ready.${quoted(lastLines(output))}`);
     }
-    background = checkout.run?.background === true;
-    const silent = await silentApps(checkout);
+    if (!isOld) background = checkout.run?.background === true;
+    // What still answers then is about to be stopped.
+    const silent = isOld ? checkout.ports : await silentApps(checkout);
     if (silent.length === 0) break;
-    const elsewhere = checkout.run?.elsewhere ?? [];
+    const elsewhere = isOld ? [] : (checkout.run?.elsewhere ?? []);
     if (elsewhere.length > 0) {
       throw new PortmatesError(
         `${await explainElsewhere(checkout, silent, elsewhere, state.checkouts)}\n` +
@@ -287,7 +309,7 @@ async function untilReady(
       );
     }
     if (performance.now() > deadline) {
-      const output = background ? await said(context, name) : "";
+      const output = background ? quoted(lastLines(await context.readOutput(name))) : "";
       throw new PortmatesError(
         `${name} still doesn't answer on every port after ${seconds} seconds. ` +
           `It was not stopped.${output}`,
@@ -296,14 +318,11 @@ async function untilReady(
     await sleep(LOOK_EVERY_MS);
   }
 
-  await sayWhere(context, checkout, proxyFailure);
+  await sayWhere(context, checkout, about.proxyFailure ?? null, about.ready);
 }
 
 /** The end of what it printed, to go after a message. */
-async function said(context: Context, name: string): Promise<string> {
-  const lines = lastLines(await context.readOutput(name));
-  return lines && `\nThe last it printed:\n${lines}`;
-}
+const quoted = (lines: string): string => lines && `\nThe last it printed:\n${lines}`;
 
 /**
  * Starts a project, and the proxy beside it. Prints nothing. Throws when the

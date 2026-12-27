@@ -25,14 +25,18 @@ export interface Context {
   registry: Registry;
   isRunning(checkout: Checkout): boolean;
   runProject(options: RunOptions): Promise<number>;
-  startInBackground(checkout: Checkout, start: StartCommand): Promise<void>;
+  /** `restart`: the id of the restart that it is a part of. */
+  startInBackground(checkout: Checkout, start: StartCommand, restart?: string): Promise<void>;
   /** "" when there is none. */
   readOutput(name: string): Promise<string>;
   removeOutput(name: string): Promise<void>;
   /** Leaves only this message as what the project printed last. */
   replaceOutput(name: string, message: string): Promise<void>;
-  /** "all": together with every other project, so that `portmates resume` starts it again. */
-  stopProject(checkout: Checkout, how?: "one" | "all"): Promise<void>;
+  /**
+   * "all": together with every other project, so that `portmates resume` starts it again.
+   * "restart": only to start it again at once.
+   */
+  stopProject(checkout: Checkout, how?: "one" | "all" | "restart"): Promise<void>;
   stopProgram(program: Program, port: number): Promise<void>;
   findProgram(pid: number): Promise<Program | null>;
   runDashboard(options: DashboardOptions): Promise<number>;
