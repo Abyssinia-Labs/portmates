@@ -197,7 +197,8 @@ its own, made from the repository's name and the worktree's folder: `shop-fix-lo
   share a dev backend. [A backend for each worktree](docs/backends.md) shows how to change that.
 - Install its dependencies first. Portmates refuses to start a worktree that has none, and
   gives you the command. Otherwise a worktree inside the main checkout would use the main
-  checkout's packages without saying so.
+  checkout's packages without saying so. Portmates can also
+  [install them itself](#installing-packages-in-worktrees).
 - Read what the dev command does before you start it. Something like `convex dev && vite`
   uploads the worktree's code to the backend in its `.env.local`, which may be the one your
   main checkout uses.
@@ -276,6 +277,27 @@ that worktree alone. One that doesn't have the script, on an older branch for ex
 with anything else: Portmates says so, and what to do. `portmates start -- <command>` still runs what
 you give it. `--worktrees none` takes the choice back. In the dashboard, it is `w` in the setup (`e`)
 of the main checkout.
+
+### Installing packages in worktrees
+
+```sh
+portmates setup shop --install-in-worktrees on
+```
+
+From then on, a worktree of shop that has no packages installs them when it starts, and then starts.
+Portmates takes the command from the lockfile, such as `bun install --frozen-lockfile` or `npm ci`,
+which never changes that file. It installs again when the lockfile changed since, after a merge for
+example.
+
+- It is off until you choose it, for each project, because an install also runs the packages' own
+  install scripts. `off` takes it back. In the dashboard, it is `i` in the setup of the main checkout.
+- While it is off, the dashboard asks when you start such a worktree: `y` installs this time, and
+  `a` always, for all worktrees of that project.
+- The main checkout is never installed, and nothing is copied from it, such as `.env.local`.
+- If the install fails, the project isn't started. You see the last lines it printed, and
+  `portmates output` has the rest.
+
+### The port
 
 The port is a choice of its own:
 

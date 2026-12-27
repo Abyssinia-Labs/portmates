@@ -65,6 +65,22 @@ Portmates separates addresses, not data. [backends.md](backends.md) shows how a 
 each worktree a backend of its own. Portmates knows nothing about particular backends, so that
 any of them works.
 
+## Installing packages
+
+A new worktree has no packages, so it can't start. Portmates says which command installs them.
+Running a project's install scripts is somebody's decision, so it only does it itself where a
+person chose that, within these limits:
+
+- **Off by default, and chosen per project.** One choice counts for all worktrees of a project. In
+  the dashboard a person can also say yes for one time.
+- **Only in worktrees.** The main checkout is the person's own, so Portmates never installs there.
+- **Only what the lockfile says,** with the command that never changes it. When that fails,
+  Portmates says so, and never tries a looser one. Without a lockfile it installs nothing.
+- **Nothing is copied from the main checkout.** `.env.local` least of all: with it, a worktree would
+  use the same backend.
+- **No web page can choose it.** The button on a project's page installs only where the choice was
+  made before.
+
 ## Starting at login
 
 After a restart of the Mac nothing runs, and `portmates resume` needs somebody to type it. Coding
@@ -118,7 +134,5 @@ when they log in, within these limits:
   proxy ends by itself after a person stopped the last project. It stays only after the last one was
   stopped because nobody used it, so that it can be started from its address. Nothing starts the
   proxy after a restart of the Mac.
-- **Installing packages.** Portmates says which command installs what is missing. Running a
-  project's install scripts is somebody's decision.
 - **Looking for new versions by itself.** `portmates update` does it when somebody asks.
 - **Telemetry and accounts.** There is nothing to send, and nobody to send it to.

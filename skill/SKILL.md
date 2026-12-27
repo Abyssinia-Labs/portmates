@@ -108,6 +108,15 @@ check and what you need to know.
 
 ## Install the dependencies first
 
+**In a worktree, Portmates may do it.** If the main checkout has `"installInWorktrees": true` in
+`portmates list --json`, the person chose that. Then just run `portmates start --wait`: it installs
+what the lockfile says, also after that changed, and then starts the project. That can take some
+minutes before the project's own time begins, so run it in the background or with a long limit.
+Before you test, build or type-check without starting the project, install them yourself.
+
+In every other case, do it yourself. Don't turn that choice on without asking: it runs the install
+scripts of packages in every worktree.
+
 A new worktree or clone has no `node_modules`. Before its first start, install them in
 its own top folder, with the package manager whose lockfile is there, and so that the
 lockfile stays as it is: `bun install --frozen-lockfile`, `npm ci`,
@@ -120,8 +129,9 @@ lockfile stays as it is: `bun install --frozen-lockfile`, `npm ci`,
 - Portmates refuses to start a worktree without them, and prints the command that
   installs them. Run that, then start it again.
 - Install again when the lockfile changed, for example after a merge.
-- If the lockfile doesn't match `package.json`, the install fails. Say so, rather than
-  letting it rewrite the lockfile, unless changing dependencies is your task.
+- If the lockfile doesn't match `package.json`, the install fails, also when Portmates runs it.
+  Say so, rather than letting it rewrite the lockfile, unless changing dependencies is your
+  task.
 
 ## Start it
 
@@ -193,8 +203,8 @@ browser or with `curl`. Signing in works there, OAuth included.
   and look for the error there.
 - `portmates list --json` gives each project's `name`, `state`, `dir`, `branch`
   and addresses (`apps[].url`). Yours is the one whose `dir` is your checkout.
-  `state` is `ready`, `starting`, `silent` (runs, but doesn't answer on every
-  port), `stopped` or `failed`.
+  `state` is `ready`, `installing` (its packages, before it starts), `starting`, `silent`
+  (runs, but doesn't answer on every port), `stopped` or `failed`.
 - When `start --wait` gives up after 120 seconds, the project still runs. Read its
   output before you start anything again.
 - When it says that the project answers on another port, it prints the `portmates setup

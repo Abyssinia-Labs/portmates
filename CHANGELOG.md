@@ -3,6 +3,18 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
+## 0.6.0
+
+- A new worktree can install its packages when it starts. `portmates setup --install-in-worktrees on`
+  chooses that once for all worktrees of a project, and so does `i` in the dashboard's setup of the
+  main checkout. It uses the lockfile and never changes it, and installs again when the lockfile
+  changed. It is off until you choose it, and the main checkout is never installed.
+- When it is off and you start a worktree without packages in the dashboard, it asks: `y` installs
+  them this time, `a` always for that project's worktrees.
+- While that goes on, the dashboard and `portmates list --json` say `Installing`, and so does the
+  page at the project's address. `portmates output` shows what the install prints.
+- `portmates list --json` has `installInWorktrees`, and the state `installing`.
+
 ## 0.5.0
 
 - A stopped project can be started from its address. The page there says why it isn't running, has
