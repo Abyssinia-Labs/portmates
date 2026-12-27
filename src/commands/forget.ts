@@ -60,23 +60,29 @@ async function forgetGone(context: Context, yes: boolean): Promise<number> {
   );
 }
 
-/** Forgets every worktree whose work is done. */
-async function forgetFinished(context: Context, yes: boolean): Promise<number> {
-  const { registry, out } = context;
-  const { checkouts } = await registry.read();
+export const NONE_FINISHED =
+  "No worktree is finished, so there is nothing to forget.\n" +
+  "One is finished when it wasn't started for 2 days, nothing in it is unsaved, and its " +
+  "work is in the main branch.";
+
+export async function findFinished(
+  context: Context,
+): Promise<{ checkout: Checkout; verdict: Finished }[]> {
+  const { checkouts } = await context.registry.read();
   const are = await Promise.all(checkouts.map(isGone));
   const stopped = checkouts.filter((checkout, i) => !are[i] && !context.isRunning(checkout));
   const verdicts = await areFinished(stopped);
-  const finished = stopped.flatMap((checkout, i) => {
+  return stopped.flatMap((checkout, i) => {
     const verdict = verdicts[i];
     return verdict ? [{ checkout, verdict }] : [];
   });
+}
+
+/** Forgets every worktree whose work is done. */
+async function forgetFinished(context: Context, yes: boolean): Promise<number> {
+  const finished = await findFinished(context);
   if (finished.length === 0) {
-    out(
-      "No worktree is finished, so there is nothing to forget.\n" +
-        "One is finished when it wasn't started for 2 days, nothing in it is unsaved, and its " +
-        "work is in the main branch.",
-    );
+    context.out(NONE_FINISHED);
     return 0;
   }
   const one = finished.length === 1;
@@ -108,7 +114,7 @@ function whyFinished(checkout: Checkout, { main }: Finished): string {
 }
 
 /** Why a worktree that was finished isn't forgotten after all. Null: it still is. */
-async function whyKept(context: Context, { name, dir }: Checkout): Promise<string | null> {
+export async function whyKept(context: Context, { name, dir }: Checkout): Promise<string | null> {
   const checkout = findByName(await context.registry.read(), name);
   if (checkout.dir !== dir) return "another folder has that name now";
   if (context.isRunning(checkout)) return "it was started just now";

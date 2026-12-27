@@ -1,12 +1,14 @@
 import { StringDecoder } from "node:string_decoder";
 import type { ReadStream, WriteStream } from "node:tty";
 import { errorText } from "./commands/context.ts";
+import { toLookAt, withLooks } from "./dashboard/folders.ts";
 import { type Input, type Key, KeyReader, type Rgb } from "./dashboard/keys.ts";
 import { plain, withText } from "./dashboard/output.ts";
 import type { SavedChoice } from "./dashboard/setup.ts";
 import {
   type Action,
   actionIds,
+  type ClearAction,
   canHalfFail,
   type DashboardStatus,
   goingOn,
@@ -23,6 +25,7 @@ import { takeTerminal } from "./dashboard/terminal.ts";
 import { draw, isTooSmall, outputPage, paint, showsArt, tintCode } from "./dashboard/view.ts";
 import type { Script } from "./status.ts";
 import { type Checkout, PortmatesError, type Program, type StartCommand } from "./types.ts";
+import type { Look } from "./worktree-folder.ts";
 
 /** An action failed because something has to be run first. The dashboard makes that stand out. */
 export class CommandFirst extends PortmatesError {
@@ -83,6 +86,10 @@ export interface DashboardOptions {
   stopAll(checkouts: Checkout[]): Promise<void>;
   /** Forgets each that still is what it was: `finished`, or else its folder is gone. */
   clear(checkouts: Checkout[], finished: Checkout[]): Promise<void>;
+  /** Whether the folder of each can be deleted. In the same order. */
+  lookAtFolders(checkouts: Checkout[], signal: AbortSignal): Promise<Look[]>;
+  /** The same as `clear`, and deletes the folders that can go. Resolves with how it went. */
+  clearWithFolders(action: ClearAction): Promise<string[]>;
   /** Where the reason goes when an action fails after quitting. process.stderr by default. */
   errors?: { write(text: string): unknown };
   /**
@@ -127,6 +134,7 @@ function run(
     clearTimeout(outputTimer);
     clearTimeout(escapeTimer);
     clearTimeout(colorTimer);
+    looking?.stop.abort();
     input.off("data", onData);
     output.off("resize", onResize);
     terminal.restore();
@@ -178,6 +186,26 @@ function run(
   const update = (next: State) => {
     state = next;
     show();
+    lookAtFolders();
+  };
+
+  // The folders of finished worktrees, only while the question about those is open
+
+  let looking: { at: Checkout[]; stop: AbortController } | null = null;
+
+  const lookAtFolders = () => {
+    const at = toLookAt(state);
+    if (at === (looking?.at ?? null)) return;
+    looking?.stop.abort();
+    looking = null;
+    if (!at) return;
+    const stop = new AbortController();
+    looking = { at, stop };
+    attempt(() => options.lookAtFolders(at, stop.signal)).then(
+      guarded((looks) => update(withLooks(state, at, looks))),
+      // Then deleting them isn't offered.
+      () => {},
+    );
   };
 
   // The status
@@ -306,6 +334,7 @@ function run(
     if (action.kind === "setAutostart") {
       return options.setAutostart(action.checkout, action.autostart);
     }
+    if (action.kind === "clear" && action.deleting) return options.clearWithFolders(action);
     await perform(action);
     return [];
   };

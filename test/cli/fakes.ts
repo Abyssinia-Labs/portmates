@@ -76,6 +76,7 @@ export function fake(cwd: string, overrides: Partial<Context> = {}): Fake {
     removeProfile: async (name) => {
       calls.push(`removeProfile ${name}`);
     },
+    isWindowOpen: async () => false,
     ensureProxy: async () => {
       calls.push("ensureProxy");
     },

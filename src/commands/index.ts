@@ -4,6 +4,7 @@ import { IDLE_HOURS, PortmatesError } from "../types.ts";
 import { autostart } from "./autostart.ts";
 import { type Context, errorText, printable, UsageError } from "./context.ts";
 import { dashboard } from "./dashboard.ts";
+import { forgetWithFolders } from "./delete-folders.ts";
 import { doctor } from "./doctor.ts";
 import { forget } from "./forget.ts";
 import { idle } from "./idle.ts";
@@ -43,6 +44,7 @@ Usage: portmates [command]
   forget <name>     Remove a project's record and browser profile
   forget --gone     Do that for every project whose folder is gone
   forget --finished Do that for every worktree whose work is in main
+                    --delete-folders deletes their folders too
   update            Install the latest version of Portmates
   update --check    Only say whether there is one
 
@@ -282,7 +284,7 @@ skills, after showing where and asking. --yes skips the question.`,
   forget: {
     help: `Usage: portmates forget <name> [--yes]
        portmates forget --gone [--yes]
-       portmates forget --finished [--yes]
+       portmates forget --finished [--delete-folders] [--yes]
 
 Removes the project's record, its kept output and its browser profile, with the
 logins in it. --gone does that for every project whose folder isn't there any
@@ -293,15 +295,28 @@ more, such as deleted worktrees.
 were pushed before its remote branch was deleted. It shows which and why.
 Portmates only looks at what was fetched last, and never connects to the remote.
 
-The project's own files and branches are not touched. --yes skips the question.`,
+The project's own files and branches are not touched, unless --finished comes with
+--delete-folders. Then git also deletes the folders of those worktrees, with their
+packages and all else that git ignores in them, such as local test data. That
+can't be undone. The question names each folder, how much space it frees, and what
+goes with it. Branches always stay. A folder stays when a program works in it,
+when it has a file of its own that git ignores, such as another .env.local, or
+when anything about it can't be told.
+
+--yes skips the question.`,
     options: {
       yes: { type: "boolean", short: "y" },
       gone: { type: "boolean" },
       finished: { type: "boolean" },
+      "delete-folders": { type: "boolean" },
     },
     maxNames: 1,
-    start: (context, [name], { yes, gone, finished }) =>
-      forget(context, name, yes === true, { gone: gone === true, finished: finished === true }),
+    start: (context, [name], { yes, gone, finished, "delete-folders": folders }) => {
+      const which = { gone: gone === true, finished: finished === true };
+      return folders
+        ? forgetWithFolders(context, { ...(name && { name }), ...which, yes: yes === true })
+        : forget(context, name, yes === true, which);
+    },
   },
   update: {
     help: `Usage: portmates update [--check]

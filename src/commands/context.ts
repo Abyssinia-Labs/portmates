@@ -38,6 +38,8 @@ export interface Context {
   runDashboard(options: DashboardOptions): Promise<number>;
   openWindow(checkout: Checkout): Promise<void>;
   removeProfile(name: string): Promise<void>;
+  /** Whether its project window is open. Its profile can't be removed then. */
+  isWindowOpen(name: string): Promise<boolean>;
   ensureProxy(): Promise<void>;
   isOurProxy(port: number): Promise<boolean>;
   /** The ports our proxy says it has, without asking them. */

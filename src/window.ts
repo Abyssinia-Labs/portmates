@@ -58,6 +58,12 @@ export async function openWindow(checkout: Checkout, path = "/"): Promise<void> 
   }
 }
 
+/** Whether a browser has the checkout's profile open. Then it can't be deleted. */
+export async function isWindowOpen(name: string): Promise<boolean> {
+  checkName(name);
+  return (await inspectProfile(profileDir(name))).open;
+}
+
 /** Deletes the checkout's browser profile. Throws if its window is still open. */
 export async function removeProfile(name: string): Promise<void> {
   checkName(name);

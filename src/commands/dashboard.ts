@@ -17,8 +17,10 @@ import {
   type StartCommand,
   type Status,
 } from "../types.ts";
+import type { Look } from "../worktree-folder.ts";
 import { dontStartAtLogin, startAtLogin } from "./autostart.ts";
 import { asTyped, type Context, errorText, findByName, printable } from "./context.ts";
+import { forgetAndDelete, lookAtEach, sayOutcome, shortNames } from "./delete-folders.ts";
 import { forgetIfFinished, forgetNow, isGone } from "./forget.ts";
 import { choose } from "./setup.ts";
 import { findRefusal, refuseWithoutDependencies, startWithProxy } from "./start.ts";
@@ -38,9 +40,9 @@ export function dashboard(
     () => context.proxyPorts(),
   );
   /** What was remembered may be wrong once this ended, however it ended. */
-  const changing = async (change: Promise<void>) => {
+  const changing = async <Result>(change: Promise<Result>): Promise<Result> => {
     try {
-      await change;
+      return await change;
     } finally {
       status.forget();
     }
@@ -96,6 +98,11 @@ export function dashboard(
       };
       return changing(eachOf(checkouts, "forgotten", inTurn));
     }),
+    lookAtFolders: async (checkouts, signal) =>
+      (await lookAtEach(context, checkouts, signal)).map(({ look }) => look),
+    clearWithFolders: explained(({ checkouts, finished, looks = [] }) =>
+      changing(clearWithFolders(context, checkouts, finished, looks, work.drop)),
+    ),
   });
   // What git is still asked about would keep this from ending.
   return code.finally(work.close);
@@ -229,6 +236,42 @@ async function forgetIfGone(context: Context, checkout: Checkout): Promise<void>
     throw new PortmatesError(`${checkout.name} was kept, because its folder is there again.`);
   }
   await forgetNow(context, checkout.name);
+}
+
+/** Forgets them, and deletes the folders that can go. What didn't work comes with the rest. */
+async function clearWithFolders(
+  context: Context,
+  checkouts: Checkout[],
+  finished: Checkout[],
+  looks: Look[],
+  drop: (name: string) => void,
+): Promise<string[]> {
+  const { checkouts: known } = await context.registry.read();
+  const chosen = finished.flatMap((checkout, i) => {
+    const look = looks[i];
+    return look ? [{ checkout, look }] : [];
+  });
+  const outcome = await forgetAndDelete(context, chosen);
+  // One that was kept may have changed, so it isn't offered again until that is known.
+  for (const { name } of outcome.left) drop(name);
+  const said = sayOutcome(outcome, "name", shortNames(finished, known));
+  const problems = [...outcome.kept, ...outcome.failed];
+  const gone = checkouts.filter((checkout) => !finished.includes(checkout));
+  let forgotten = 0;
+  for (const checkout of gone) {
+    try {
+      await forgetIfGone(context, checkout);
+      forgotten += 1;
+    } catch (error) {
+      problems.push(errorText(error));
+    }
+  }
+  if (forgotten > 0) {
+    const whose = forgotten === 1 ? "project whose folder was" : "projects whose folders were";
+    said.push(`Forgot ${forgotten} ${whose} gone.`);
+  }
+  if (problems.length > 0) throw new PortmatesError([...said, ...problems].join("\n"));
+  return said;
 }
 
 /** Saves what the screen showed, unless that isn't so any more. */
