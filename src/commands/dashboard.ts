@@ -2,10 +2,13 @@ import { basename, join } from "node:path";
 import type { ReadStream, WriteStream } from "node:tty";
 import { isDeepStrictEqual } from "node:util";
 import { exists } from "../config.ts";
+import type { InstallAnswer } from "../dashboard/install.ts";
 import type { SavedChoice } from "../dashboard/setup.ts";
 import { type DashboardStatus, isRunning as isUp, type PortAction } from "../dashboard/state.ts";
-import { CommandFirst } from "../dashboard.ts";
+import { CommandFirst, InstallFirst } from "../dashboard.ts";
+import { findPackagePlace } from "../dependencies.ts";
 import { watchFinished } from "../finished.ts";
+import { byHandThere, findInstall } from "../install.ts";
 import type { Status as ProxyStatus } from "../proxy/lock.ts";
 import { startOf, wantsResume } from "../registry.ts";
 import { findStartAgain, lookForStart, readProjects, readScripts, watchStatus } from "../status.ts";
@@ -56,7 +59,7 @@ export function dashboard(
       return { ...read, finished: work.of(read.projects) };
     }),
     openWindow: explained((checkout) => context.openWindow(checkout)),
-    startProject: explained((checkout, start) => changing(startProject(context, checkout, start))),
+    startProject: explained((...what) => changing(startProject(context, ...what))),
     readOutput: explained(({ name }) => context.readOutput(name)),
     stopProject: explained((checkout) => changing(context.stopProject(checkout, "one"))),
     stopProgram: explained(async (program, port) => {
@@ -78,6 +81,7 @@ export function dashboard(
     setDefault: explained((name, ports) => sendLocalhost(context, name, ports)),
     forget: explained(({ name }) => changing(forgetNow(context, name))),
     readScripts: explained(({ dir }) => readScripts(dir)),
+    readInstall: explained(async ({ dir }) => (await findPackagePlace(dir))?.install ?? null),
     saveSetup: explained((checkout, choice) => saveSetup(context, checkout, choice)),
     resume: explained((checkouts) => changing(resume(context, checkouts))),
     stopAll: explained((checkouts) =>
@@ -212,8 +216,8 @@ async function resume(context: Context, checkouts: Checkout[]): Promise<void> {
       );
     }
     const start = await findStartAgain(now, checkouts);
-    await refuseWithoutDependencies(checkout);
-    await context.startInBackground(checkout, startOf(start ?? lastRun));
+    await refuseWithoutDependencies(checkout, checkouts);
+    await context.startInBackground(checkout, startOf(start ?? lastRun), undefined, LEAVE);
   });
   const proxyFailure = await proxy;
   if (proxyFailure === null) return;
@@ -234,13 +238,15 @@ async function forgetIfGone(context: Context, checkout: Checkout): Promise<void>
 /** Saves what the screen showed, unless that isn't so any more. */
 async function saveSetup(
   { registry }: Context,
-  { name, dir, setup, worktreeScript }: Checkout,
-  { start, extras, worktrees, scripts }: SavedChoice,
+  { name, dir, setup, worktreeScript, installInWorktrees }: Checkout,
+  { start, extras, worktrees, installs, scripts }: SavedChoice,
 ): Promise<void> {
   const [now, state] = await Promise.all([readScripts(dir), registry.read()]);
   const checkout = findByName(state, name);
   const isSame =
-    isDeepStrictEqual(checkout.setup, setup) && checkout.worktreeScript === worktreeScript;
+    isDeepStrictEqual(checkout.setup, setup) &&
+    checkout.worktreeScript === worktreeScript &&
+    checkout.installInWorktrees === installInWorktrees;
   if (checkout.dir !== dir || !isSame) {
     throw new PortmatesError(`${name} changed in the meantime, so nothing was saved.`);
   }
@@ -257,15 +263,28 @@ async function saveSetup(
   const isNothing = start === undefined && extras.length === 0;
   await registry.setSetup(name, isNothing ? { extras: [] } : choose(dir, now, start, extras));
   if (forWorktrees !== undefined) await registry.setWorktreeScript(name, forWorktrees);
+  if (installs !== undefined && installs !== (installInWorktrees === true)) {
+    await registry.setInstallInWorktrees(name, installs);
+  }
 }
+
+/** The list shows how an install goes, so nothing here waits for its end. */
+const LEAVE = { leavesInstall: true };
 
 async function startProject(
   context: Context,
   checkout: Checkout,
   start: StartCommand,
+  install?: InstallAnswer,
 ): Promise<void> {
-  await refuse(context, checkout, "started");
-  sayProxyFailure(checkout, await startWithProxy(context, checkout, start));
+  if (install === undefined) await refuse(context, checkout, "started");
+  if (install === "always") {
+    const { registry } = context;
+    const main = (await findInstall(checkout, (await registry.read()).checkouts))?.main;
+    if (main) await registry.setInstallInWorktrees(main, true);
+  }
+  const wishes = { ...LEAVE, isAsked: install !== undefined };
+  sayProxyFailure(checkout, await startWithProxy(context, checkout, start, wishes));
 }
 
 function sayProxyFailure({ name }: Checkout, reason: string | null): void {
@@ -282,26 +301,33 @@ async function refuse(
   checkout: Checkout,
   done: "started" | "moved" | "changed",
 ): Promise<void> {
-  const missing = await findRefusal(checkout);
+  const { checkouts } = await context.registry.read();
+  const missing = await findRefusal(checkout, checkouts);
   if (!missing) return;
+  if (missing.busy !== null) return refuseWithoutDependencies(checkout, checkouts);
   const { name, dir, mainDir } = checkout;
+  const isUnfinished = missing.why === "unfinished";
   const isEmpty = await exists(join(missing.dir, "node_modules"));
   let effect = "it can’t run as it should";
   // Only from inside the main checkout does it find the packages there.
-  if (mainDir !== undefined && missing.dir.startsWith(join(mainDir, "/"))) {
+  if (!isUnfinished && mainDir !== undefined && missing.dir.startsWith(join(mainDir, "/"))) {
     if (await exists(join(mainDir, "node_modules"))) {
-      const { checkouts } = await context.registry.read();
       const main = checkouts.find((other) => other.dir === mainDir)?.name ?? basename(mainDir);
       effect = `it would run with ${printable(main)}’s packages`;
     }
   }
   const where = missing.dir === dir ? "in its folder" : `in ${printable(missing.dir)}`;
-  throw new CommandFirst(
-    name,
-    `It was not ${done}: ${isEmpty ? "its node_modules has no packages" : "it has no node_modules"}, ` +
-      `so ${effect}.\nRun this ${where} first:`,
-    asTyped(missing.install),
-  );
+  let why = isEmpty ? "its node_modules has no packages" : "it has no node_modules";
+  if (isUnfinished) why = "its packages were only installed in part";
+  const reason = `It was not ${done}: ${why}, so ${effect}.\nRun this ${where} first:`;
+  const command = byHandThere(missing);
+  if (done !== "started") throw new CommandFirst(name, reason, command);
+  throw new InstallFirst(name, reason, command, {
+    command: missing.command,
+    dir: missing.dir === dir ? null : missing.dir,
+    isUnfinished,
+    main: missing.main,
+  });
 }
 
 /** Stops what somebody started without Portmates, and starts the same project through it. */
@@ -323,7 +349,7 @@ async function moveProject(
   await context.stopProgram(program, port);
   let proxyFailure: string | null;
   try {
-    proxyFailure = await startWithProxy(context, checkout, start);
+    proxyFailure = await startWithProxy(context, checkout, start, LEAVE);
   } catch (error) {
     // "{3000}" is only for Portmates to fill in.
     const command = start.command.map((part) => part.replace(/\{(\d+)\}/g, "$1"));
@@ -366,7 +392,8 @@ async function setPort(
   }
   let proxyFailure: string | null;
   try {
-    proxyFailure = await startWithProxy(context, checkout, withPort(start, checkout, port));
+    const again = withPort(start, checkout, port);
+    proxyFailure = await startWithProxy(context, checkout, again, LEAVE);
   } catch (error) {
     throw new PortmatesError(
       `${set}, but ${name} could not be started again, so it isn't running now. ` +

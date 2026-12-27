@@ -705,7 +705,9 @@ Portmates                                                                       
   y move it   esc leave it as it is
 ```
 
-`enter` on a worktree whose packages aren't installed:
+`enter` on a worktree whose packages aren't installed asks about them, see
+[Packages of worktrees](#packages-of-worktrees). Where there is no room for a question, because the
+search or something else was opened since, a message says it:
 
 ```text
 Portmates                                                                                  1 running
@@ -1369,6 +1371,108 @@ Portmates                                                              2 running
   X stop all   q quit
 ```
 
+## Packages of worktrees
+
+`enter` on a worktree without packages, when nothing was chosen for the project:
+
+```text
+Portmates                                                                                  0 running
+
+  Nothing is running. Choose a project below and press enter to start it.
+
+  Stopped                                           Port      Status              Running for
+  ○ shop                                            3000      Stopped
+› ○   party-supplies-acec8e                         3000      Stopped
+  ○   old-sizes-8bb141                              3000      Stopped
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Install the packages of shop-party-supplies-acec8e?
+  This worktree has none yet, so it can’t start. Portmates would run this in its folder, and then
+  start it:
+
+  bun install --frozen-lockfile
+
+  That also runs the install scripts of its packages. The lockfile stays as it is.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  y install and start   a always do that for shop’s worktrees   esc don’t
+```
+
+- `y` installs them this time, and `a` from now on for all worktrees of that project. Without a main
+  checkout that Portmates knows, there is no `a`. Nothing else answers it, and `esc` starts nothing.
+- The question also comes when Portmates began to install them and didn't get to the end. It then
+  says that what is there is removed first.
+
+While it installs, which `x` ends:
+
+```text
+Portmates                                                                                  2 running
+
+  localhost:3000  shows the project list
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● accounting                            3000      Ready             412 MB     2%   2h 14m
+› ◌ shop-party-supplies-acec8e            3000      Installing                        11s
+
+  Stopped
+  ○ shop                                  3000      Stopped
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  shop-party-supplies-acec8e
+  Installs its packages first, as chosen for shop’s worktrees.
+  Installs  bun install --frozen-lockfile
+  Starts    bun run dev:local, after that
+  Folder    ~/Projects/shop/.claude/worktrees/party-supplies-acec8e
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  x stop   o output   / search   X stop all   q quit
+```
+
+- It counts as running. It has no memory and CPU yet, and nothing opens it. `o` shows what the
+  install prints.
+- The message after starting says that it starts after that, also when the dashboard is closed. When
+  the install fails, that becomes `▲ … ended with an error. Press o to see why.`
+
+`i` in the setup of the main checkout chooses it for all worktrees:
+
+```text
+shop setup                                                                     from its package.json
+
+  Choose what starts when you start shop, and what starts in its worktrees.
+
+  Script                      Starts                Runs
+› dev                         ● Main                bun --filter web dev
+  dev:convex                  + Alongside           bun --filter web dev:convex
+  dev:local                   ◆ In worktrees        node scripts/dev-local.mjs
+  build                                             bun --filter web build
+  test                                              bun test
+  typecheck                                         tsc --noEmit
+
+  Packages of worktrees       ✓ Install at start    bun install --frozen-lockfile
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  dev
+  Starts when you start shop. When it ends, what runs alongside is stopped too.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ↑↓ choose   i don’t install in worktrees   enter save   esc cancel
+```
+
+- The row is there when a lockfile says what to install, or when it was chosen before. It isn't part
+  of the scripts, so the selection never goes there.
+
 ## Layout
 
 - Three parts: the top, the list, and the details with the keys fixed to the
@@ -1509,7 +1613,7 @@ Portmates                                                              2 running
 | `q`, ctrl-c   | Quits. Nothing that runs is stopped                                     |
 
 - Only keys that do something for the selected row are shown, and others do
-  nothing. In a question only `y`, esc, `n` and ctrl-c work.
+  nothing. In a question only `y`, esc, `n` and ctrl-c work, and `a` in the one about packages.
 - A question is about the exact process or command it named. If that ended or
   changed in the meantime, the question goes away and nothing is stopped or
   started.
@@ -1564,7 +1668,7 @@ Portmates                                                              2 running
   window and its address would show nothing. With several apps they are, if one of them answers.
 - Pasted text only goes into the search. It never stops, starts or saves anything. Some
   terminals don't mark it, so an enter that arrives together with letters does nothing
-  either, and nor do `r`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w` and space in the setup.
+  either, and nor do `r`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w`, `i` and space in the setup.
 - The selection begins on the first running project or, when none runs, on the one
   used last, which can be a worktree. It stays on the same project when the list changes around
   it, also when that is started or stopped. The line of a family is the same one when its project
@@ -1581,6 +1685,7 @@ Portmates                                                              2 running
 | `m`          | Makes it the main one. The previous main one then doesn't start |
 | space        | Starts it alongside, or no longer. Does nothing on the main one |
 | `w`          | Starts it in the worktrees, or no longer. Not in a worktree     |
+| `i`          | Has worktrees install their packages, or no longer. Also not    |
 | enter        | Saves, and goes back. Nothing is started                        |
 | esc          | Goes back without saving                                        |
 
@@ -1623,9 +1728,9 @@ Portmates                                                              2 running
   another project's output `Its output says why.` When several of those that `r` started
   failed, it names them all. The message that a project was started goes when it turns out to
   answer on another port, so that there is room for what puts that right.
-- A worktree without packages of its own isn't started, and nor is it moved. The message says
-  why in red, below the details, and has the command that installs them in bold. Nothing is
-  installed from here.
+- A worktree without packages of its own isn't started before they are installed, which only
+  happens after a question or when it was chosen. It isn't moved, and its port isn't set: the
+  message says why in red, below the details, and has the command that installs them in bold.
 - After starting, the message says: `Started shop in the background. It keeps
   running when you quit.`
 - The output is read once a second, and only while it is open. It follows the end

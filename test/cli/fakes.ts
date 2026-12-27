@@ -38,9 +38,10 @@ export function fake(cwd: string, overrides: Partial<Context> = {}): Fake {
       calls.push(`runProject ${checkout.name}: ${command.join(" ")}`);
       return 0;
     },
-    startInBackground: async ({ name }, { command, cwd, extras }) => {
+    startInBackground: async ({ name }, { command, cwd, extras }, _environment, wishes) => {
       const beside = extras ? ` with ${extras.map((extra) => extra.command.join(" "))}` : "";
-      calls.push(`startInBackground ${name}: ${command.join(" ")} in ${cwd}${beside}`);
+      const asked = wishes?.isAsked ? ", installing first" : "";
+      calls.push(`startInBackground ${name}: ${command.join(" ")} in ${cwd}${beside}${asked}`);
     },
     readOutput: async () => "",
     removeOutput: async (name) => {

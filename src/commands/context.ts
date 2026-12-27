@@ -1,5 +1,6 @@
 import type { ReadStream, WriteStream } from "node:tty";
 import { stripVTControlCharacters } from "node:util";
+import type { InstallWishes } from "../background.ts";
 import type { DashboardOptions } from "../dashboard.ts";
 import type { LoginItem } from "../login-item.ts";
 import type { OtherProxy } from "../proxy/index.ts";
@@ -25,7 +26,12 @@ export interface Context {
   registry: Registry;
   isRunning(checkout: Checkout): boolean;
   runProject(options: RunOptions): Promise<number>;
-  startInBackground(checkout: Checkout, start: StartCommand): Promise<void>;
+  startInBackground(
+    checkout: Checkout,
+    start: StartCommand,
+    environment?: NodeJS.ProcessEnv,
+    wishes?: InstallWishes,
+  ): Promise<void>;
   /** "" when there is none. */
   readOutput(name: string): Promise<string>;
   removeOutput(name: string): Promise<void>;

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { Context } from "../../src/commands/context.ts";
-import { CommandFirst, type DashboardOptions } from "../../src/dashboard.ts";
+import { CommandFirst, type DashboardOptions, InstallFirst } from "../../src/dashboard.ts";
 import { missingDependencies } from "../../src/dependencies.ts";
 import { PortmatesError } from "../../src/types.ts";
 import { config, folder, git, repository, tempFolder } from "../registry/helpers.ts";
@@ -15,6 +15,10 @@ const write = (dir: string, files: Record<string, unknown>) => {
     writeFileSync(join(folder(dir), name), text);
   }
 };
+/** The offer below the command, while the main checkout isn't known yet. */
+const OFFER =
+  "Portmates can do that itself when a worktree starts. To choose it, run " +
+  "`portmates setup --install-in-worktrees on` in the main checkout.\n";
 const needs = { devDependencies: { vite: "7" } };
 
 test("what has to be installed, by lockfile", async (t) => {
@@ -117,7 +121,7 @@ test("start refuses a worktree without its dependencies, before it is registered
     const { code, out, err } = await portmates("start", ...more);
     assert.deepEqual([code, out], [1, ""]);
     assert.match(err, /^shop-it-s-new wasn't started, because its dependencies aren't installed\./);
-    assert.ok(err.endsWith(`:\n${command}`), err);
+    assert.ok(err.endsWith(`:\n${command}${OFFER}`), err);
   }
   assert.deepEqual(calls, []);
   assert.deepEqual((await context.registry.read()).checkouts, []);
@@ -160,7 +164,10 @@ test("resume and the dashboard refuse that worktree too, and only that", async (
   }
   const { code, out, err } = await portmates("resume");
   assert.deepEqual([code, out], [1, "Started shop in the background with: vite\n"]);
-  assert.match(err, /^shop-it-s-new wasn't started.*bun install --frozen-lockfile\n$/s);
+  assert.match(
+    err,
+    /^shop-it-s-new wasn't started.*bun install --frozen-lockfile\n.*: portmates setup shop --install-in-worktrees on\n$/s,
+  );
 
   const inDashboard = async (use: (options: DashboardOptions) => Promise<void>) => {
     context.terminal = {} as NonNullable<Context["terminal"]>;
@@ -176,6 +183,13 @@ test("resume and the dashboard refuse that worktree too, and only that", async (
   /** In parts, so that the dashboard can make the command stand out. */
   const refusedThere = (done: string) => (error: Error) => {
     assert.ok(error instanceof CommandFirst);
+    // Only a start has the question whether Portmates installs them.
+    assert.equal(error instanceof InstallFirst, done === "started");
+    if (error instanceof InstallFirst) {
+      const command = ["bun", "install", "--frozen-lockfile"];
+      const offer = { command, dir: null, isUnfinished: false, main: "shop" };
+      assert.deepEqual(error.install, offer);
+    }
     assert.equal(
       error.reason,
       `It was not ${done}: it has no node_modules, so it would run with shop’s packages.\n` +

@@ -10,6 +10,7 @@ import {
 } from "../status.ts";
 import { type Checkout, type Extra, PortmatesError, type Setup } from "../types.ts";
 import { asTyped, type Context, joined, printable, UsageError } from "./context.ts";
+import { describeInstall, readInstall, refuseInstall, sayInstallChoice } from "./setup-install.ts";
 import { findKnown } from "./start.ts";
 
 export interface Choice {
@@ -22,16 +23,19 @@ export interface Choice {
   worktrees: string[];
   /** As typed: a port, or "none" to go back. A choice of its own, which the others leave alone. */
   ports: string[];
+  /** As typed: whether the worktrees install their packages, "on" or "off". Also on its own. */
+  installs: string[];
 }
 
 /** Shows what starts for a project and in its worktrees, and its port, or chooses them. What is given replaces an earlier choice. */
 export async function setup(
   context: Context,
   name: string | undefined,
-  { start, extras, none, worktrees, ports }: Choice,
+  { start, extras, none, worktrees, ports, installs }: Choice,
 ): Promise<number> {
   const port = readPort(ports);
   const script = readWorktrees(worktrees);
+  const install = readInstall(installs);
   const isChoosing = start !== undefined || extras.length > 0;
   if (none && isChoosing) throw new UsageError("Give --none, or --start and --with, not both.");
 
@@ -40,8 +44,9 @@ export async function setup(
   // All of it is checked before any of it is saved.
   const chosen = isChoosing ? choose(dir, await readScripts(dir), start, extras) : null;
   if (script !== undefined) await refuseForWorktrees(context, dir, script);
+  if (install !== undefined) await refuseInstall(context, dir, install);
   if (typeof port === "number") await refuseBesideFile(dir, port);
-  if (chosen || typeof script === "string" || typeof port === "number") {
+  if (chosen || typeof script === "string" || typeof port === "number" || install) {
     checkout ??= await context.registry.ensure(context.cwd);
   }
   if (checkout) {
@@ -49,9 +54,12 @@ export async function setup(
     if (chosen || none) await registry.setSetup(checkout.name, chosen ?? { extras: [] });
     if (script !== undefined) await registry.setWorktreeScript(checkout.name, script);
     if (port !== undefined) await registry.setPort(checkout.name, port);
+    if (install !== undefined) await registry.setInstallInWorktrees(checkout.name, install);
   }
 
-  await show(context, name);
+  const isOnlyInstall = !isChoosing && !none && script === undefined && port === undefined;
+  if (install === undefined || !isOnlyInstall) await show(context, name);
+  else await sayInstallChoice(context, checkout ?? (await findProject(dir)), install);
   if (!checkout) return 0;
   if (typeof port === "number") await sayWhoElse(context, checkout, port);
   const again = port === undefined ? null : await commandWithPort(context, checkout);
@@ -67,7 +75,7 @@ export async function setup(
         `Stop it first, with: portmates stop ${checkout.name}`,
     );
   }
-  if (script !== undefined) await sayWhichRun(context, checkout);
+  if (script !== undefined || install) await sayWhichRun(context, checkout);
   return 0;
 }
 
@@ -274,6 +282,8 @@ async function show(context: Context, typed: string | undefined): Promise<void> 
   // Only a main checkout has them.
   if (git && git.mainDir === undefined) {
     out(`  Worktrees  ${sayWorktrees(known?.worktreeScript, scripts)}`);
+    const packages = await describeInstall(dir, known?.installInWorktrees);
+    if (packages !== null) out(`  Packages   ${packages}`);
   }
   if (project) out(`  Port       ${sayPorts(portsOf(project, checkouts), project, known)}`);
   if (scripts.length > 0) {

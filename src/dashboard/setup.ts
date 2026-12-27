@@ -27,6 +27,8 @@ export interface Choice {
    * project that can't have worktrees, such as a worktree.
    */
   worktrees?: number | null;
+  /** Whether its worktrees install their packages when they start, and with what. */
+  installs?: { isOn: boolean; command: string[] | null };
 }
 
 /** The screen that chooses what starts for one project. */
@@ -35,7 +37,7 @@ export interface Setup {
   /** Null until the scripts were read. */
   choice: Choice | null;
   /** What it said when it opened, to notice that this changed. */
-  offered: { scripts: Script[]; choice: Choice } | null;
+  offered: { scripts: Script[]; install: string[] | null; choice: Choice } | null;
   selected: number;
 }
 
@@ -46,6 +48,8 @@ export interface SavedChoice {
   extras: string[];
   /** What starts in its worktrees. Null: as it is started itself. Missing: that wasn't asked. */
   worktrees?: string | null;
+  /** Whether those install their packages when they start. Missing: that wasn't asked. */
+  installs?: boolean;
   /** The scripts as they were on the screen. */
   scripts: Script[];
 }
@@ -70,9 +74,14 @@ export const mainName = (checkout: Checkout, status: Status | null): string =>
   mainOf(checkout, status)?.name ?? basename(checkout.mainDir ?? "");
 
 /** What can be chosen for a project, and what is chosen now. */
-function offer(project: ProjectStatus, scripts: Script[], status: Status): Choice {
+function offer(
+  project: ProjectStatus,
+  scripts: Script[],
+  status: Status,
+  install: string[] | null,
+): Choice {
   const { checkout, start, worktreeChoice, isMain } = project;
-  const { dir, setup, lastRun, worktreeScript } = checkout;
+  const { dir, setup, lastRun, worktreeScript, installInWorktrees = false } = checkout;
   const rows: ScriptRow[] = scripts.map((script) => ({
     name: script.name,
     runs: script.text,
@@ -113,6 +122,11 @@ function offer(project: ProjectStatus, scripts: Script[], status: Status): Choic
     main: main >= 0 ? main : null,
     extras,
     ...(isMain && { worktrees: marked >= 0 ? marked : null }),
+    // Without a lockfile nothing says what to run, so then it can only be taken back.
+    ...(isMain &&
+      (install || installInWorktrees) && {
+        installs: { isOn: installInWorktrees, command: install },
+      }),
   };
 }
 
@@ -122,19 +136,24 @@ const find = ({ checkout: { name, dir } }: Setup, status: Status): ProjectStatus
   );
 
 /** The screen once the scripts were read. Null when the project isn't there any more. */
-export function withScripts(setup: Setup, scripts: Script[], status: Status): Setup | null {
+export function withScripts(
+  setup: Setup,
+  scripts: Script[],
+  status: Status,
+  install: string[] | null,
+): Setup | null {
   const project = find(setup, status);
   if (!project) return null;
-  const choice = offer(project, scripts, status);
-  return { ...setup, choice, offered: { scripts, choice }, selected: choice.main ?? 0 };
+  const choice = offer(project, scripts, status, install);
+  return { ...setup, choice, offered: { scripts, install, choice }, selected: choice.main ?? 0 };
 }
 
 /** Whether this status still says what the screen was opened with. */
 export function isCurrent(setup: Setup, status: Status): boolean {
   const project = find(setup, status);
   if (!project || !setup.offered) return project !== undefined;
-  const { scripts, choice } = setup.offered;
-  return isDeepStrictEqual(offer(project, scripts, status), choice);
+  const { scripts, install, choice } = setup.offered;
+  return isDeepStrictEqual(offer(project, scripts, status, install), choice);
 }
 
 /** What the keys can do with the selected row. */
@@ -181,7 +200,15 @@ export function markForWorktrees(setup: Setup): Setup {
   return { ...setup, choice: { ...choice, worktrees } };
 }
 
-export function toSave({ rows, main, extras, worktrees }: Choice): SavedChoice {
+/** Has the worktrees install their packages when they start, or no longer. */
+export function markInstalls(setup: Setup): Setup {
+  const { choice } = setup;
+  if (!choice?.installs) return setup;
+  const installs = { ...choice.installs, isOn: !choice.installs.isOn };
+  return { ...setup, choice: { ...choice, installs } };
+}
+
+export function toSave({ rows, main, extras, worktrees, installs }: Choice): SavedChoice {
   const start = main === null ? undefined : rows[main]?.script?.name;
   const scripts = rows.flatMap(({ script }) => script ?? []);
   return {
@@ -190,6 +217,7 @@ export function toSave({ rows, main, extras, worktrees }: Choice): SavedChoice {
     ...(worktrees !== undefined && {
       worktrees: worktrees === null ? null : (rows[worktrees]?.name ?? null),
     }),
+    ...(installs && { installs: installs.isOn }),
     scripts,
   };
 }

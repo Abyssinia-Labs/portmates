@@ -16,8 +16,10 @@ export async function run(context: Context, command: string[]): Promise<number> 
   }
 
   // Never refused here: somebody is looking at it, or `start` has let it pass.
-  const missing = await dependenciesWarning(checkout);
-  if (missing !== null) err(missing);
+  if (process.env.PORTMATES_INSTALL !== "1") {
+    const missing = await dependenciesWarning(checkout, (await registry.read()).checkouts);
+    if (missing !== null) err(missing);
+  }
 
   // Side by side, so that a proxy that is slow to start doesn't hold up the project either.
   let warning: string | null = null;

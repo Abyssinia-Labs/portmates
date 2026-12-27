@@ -2,7 +2,12 @@ import { startOf } from "../registry.ts";
 import { findStartAgain, readProjects } from "../status.ts";
 import type { Checkout } from "../types.ts";
 import { type Context, errorText, printable, withExtras } from "./context.ts";
-import { dependenciesWarning, refuseWithoutDependencies, sayReplaced } from "./start.ts";
+import {
+  dependenciesWarning,
+  refuseWithoutDependencies,
+  sayInstall,
+  sayReplaced,
+} from "./start.ts";
 
 /** Starts what ran when everything was stopped, by the person or by a restart of the Mac. */
 export async function resume(context: Context): Promise<number> {
@@ -15,15 +20,16 @@ export async function resume(context: Context): Promise<number> {
     return 0;
   }
   const { checkouts } = await context.registry.read();
+  const installing = sayInstall(context, false);
   const startOne = async (checkout: Checkout) => {
     const { name } = checkout;
     try {
       const start = await findStartAgain(checkout, checkouts);
       if (!start) return true;
-      await refuseWithoutDependencies(checkout);
-      const warning = await dependenciesWarning(checkout);
+      await refuseWithoutDependencies(checkout, checkouts);
+      const warning = await dependenciesWarning(checkout, checkouts);
       if (warning !== null) context.err(warning);
-      await context.startInBackground(checkout, startOf(start));
+      await context.startInBackground(checkout, startOf(start), undefined, installing);
       context.out(`Started ${name} in the background with: ${withExtras(start)}`);
       const replaced = sayReplaced(checkout, start);
       if (replaced !== null) context.out(replaced);

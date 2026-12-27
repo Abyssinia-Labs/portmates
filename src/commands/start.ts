@@ -1,8 +1,18 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { InstallWishes } from "../background.ts";
 import { exists, findProject, portsOf } from "../config.ts";
-import { type MissingDependencies, missingDependencies } from "../dependencies.ts";
+import { missingDependencies } from "../dependencies.ts";
 import { explainElsewhere, explainStrangePorts, strangePorts } from "../elsewhere.ts";
-import { startOf } from "../registry.ts";
+import {
+  beginsInstall,
+  endsInstall,
+  failedInstall,
+  findInstall,
+  installByHand,
+  type NeededInstall,
+  offerInstall,
+} from "../install.ts";
+import { isInstalling, startOf } from "../registry.ts";
 import {
   type FoundStart,
   findOutside,
@@ -48,7 +58,9 @@ export async function start(
       command
         ? `${known.name} is already running, so the command you gave was not used. ` +
             `To use it, run \`portmates stop ${known.name}\` first.`
-        : `${known.name} is already running.`,
+        : isInstalling(known)
+          ? `${known.name} is already starting, and installs its packages first.`
+          : `${known.name} is already running.`,
     );
     for (const message of await outside) err(message);
     if (wait !== null) await untilReady(context, known.name, wait);
@@ -89,9 +101,9 @@ export async function start(
     throw new PortmatesError(`${known?.name ?? project.name} wasn't started. ${obstacle.why}`);
   }
   // Before a new folder is registered, too.
-  await refuseWithoutDependencies(project);
+  await refuseWithoutDependencies(project, checkouts);
   const checkout = known ?? (await registry.ensure(context.cwd));
-  const warning = await dependenciesWarning(checkout);
+  const warning = await dependenciesWarning(checkout, checkouts);
   if (warning !== null) err(warning);
 
   if (!given && usual?.guessed) {
@@ -105,7 +117,7 @@ export async function start(
   const outside = lookOutside(context, checkout);
   let proxyFailure: string | null;
   try {
-    proxyFailure = await startWithProxy(context, checkout, found);
+    proxyFailure = await startWithProxy(context, checkout, found, sayInstall(context));
   } finally {
     for (const message of await outside) err(message);
   }
@@ -195,38 +207,74 @@ export async function planStart(
 
 type Named = Pick<Checkout, "name" | "dir">;
 
-const installing = ({ dir, install }: MissingDependencies): string =>
-  `${asTyped(["cd", dir])} && ${asTyped(install)}`;
+/** Says that packages are installed, and stops that on Ctrl-C. `isAlone`: nothing else starts. */
+export const sayInstall = ({ out }: Pick<Context, "out">, isAlone = true): InstallWishes => ({
+  endsWithCtrlC: true,
+  onInstall: (name, { command, startedAt, endedAt }) => {
+    if (endedAt === undefined) out(beginsInstall(name, command));
+    else if (isAlone) out(endsInstall(endedAt - startedAt));
+  },
+});
 
-/** What to say when a project's dependencies aren't installed, or null when they are. */
-export async function dependenciesWarning({ name, dir }: Named): Promise<string | null> {
+/**
+ * What to say when a project's dependencies aren't installed. Null when they are, and when
+ * its run installs them.
+ */
+export async function dependenciesWarning(
+  { name, dir }: Named,
+  checkouts: Checkout[],
+): Promise<string | null> {
+  const needed = await findInstall({ dir }, checkouts);
+  if (needed) {
+    if (needed.isChosen) return null;
+    const effect =
+      needed.why === "unfinished"
+        ? "were only installed in part, so it may not work"
+        : "aren't installed, so it can silently use the main checkout's, which may be other versions";
+    return `The dependencies of ${name} ${effect}. Install them with:\n${installByHand(needed)}`;
+  }
   const missing = await missingDependencies({ dir });
   if (!missing) return null;
-  const effect = missing.worktree
-    ? "it can silently use the main checkout's, which may be other versions"
-    : "it may not work";
-  return `The dependencies of ${name} aren't installed, so ${effect}. Install them with:\n${installing(missing)}`;
+  return (
+    `The dependencies of ${name} aren't installed, so it may not work. Install them with:\n` +
+    `${asTyped(["cd", missing.dir])} && ${asTyped(missing.install)}`
+  );
 }
 
 /**
- * What keeps a worktree from being started: its dependencies aren't installed. Null when
- * nothing does. Elsewhere the project fails by itself.
+ * What keeps a worktree from being started: its dependencies aren't installed, and nobody
+ * chose that Portmates does that. Null when nothing does. Elsewhere the project fails by itself.
  */
-export async function findRefusal({
-  dir,
-}: Pick<Named, "dir">): Promise<MissingDependencies | null> {
-  const missing = await missingDependencies({ dir });
-  return missing?.worktree ? missing : null;
+export async function findRefusal(
+  { dir }: Pick<Named, "dir">,
+  checkouts: Checkout[],
+): Promise<NeededInstall | null> {
+  const needed = await findInstall({ dir }, checkouts);
+  return needed?.isChosen === false ? needed : null;
 }
 
 /** Refuses to start a worktree without its dependencies. */
-export async function refuseWithoutDependencies({ name, dir }: Named): Promise<void> {
-  const missing = await findRefusal({ dir });
-  if (!missing) return;
+export async function refuseWithoutDependencies(
+  { name, dir }: Named,
+  checkouts: Checkout[],
+): Promise<void> {
+  const needed = await findRefusal({ dir }, checkouts);
+  if (!needed) return;
+  if (needed.busy !== null) {
+    throw new PortmatesError(
+      `${name} wasn't started, because its dependencies are being installed now, for ` +
+        `${needed.busy}. Start it again after that.`,
+    );
+  }
+  const why =
+    needed.why === "unfinished"
+      ? "because its dependencies were only installed in part: Portmates was stopped before " +
+        "the end, or it failed. What is there has to go first. "
+      : "because its dependencies aren't installed. A worktree needs its own: without them it " +
+        "can silently use the main checkout's, which may be other versions. ";
   throw new PortmatesError(
-    `${name} wasn't started, because its dependencies aren't installed. A worktree needs its ` +
-      "own: without them it can silently use the main checkout's, which may be other versions. " +
-      `Install them, then start it again:\n${installing(missing)}`,
+    `${name} wasn't started, ${why}Install them, then start it again:\n` +
+      `${installByHand(needed)}\n${offerInstall(needed.main)}`,
   );
 }
 
@@ -264,7 +312,8 @@ async function untilReady(
   background = false,
   proxyFailure: string | null = null,
 ): Promise<void> {
-  const deadline = performance.now() + seconds * 1000;
+  let deadline = performance.now() + seconds * 1000;
+  let isTold = false;
   let checkout: Checkout;
   for (;;) {
     // Each time anew: it may have ended, and a start can change its ports.
@@ -272,10 +321,20 @@ async function untilReady(
     checkout = findByName(state, name);
     if (!context.isRunning(checkout)) {
       // What is kept after a run in a terminal is from an earlier one.
+      const aboutInstall = background ? failedInstall(name, await context.readOutput(name)) : null;
+      if (aboutInstall !== null) throw new PortmatesError(aboutInstall);
       const output = background ? await said(context, name) : "";
       throw new PortmatesError(`${name} ended before it was ready.${output}`);
     }
     background = checkout.run?.background === true;
+    if (checkout.run?.install && isInstalling(checkout)) {
+      // Somebody else started it. The time that it may take counts from its own command.
+      if (!isTold) context.out(beginsInstall(name, checkout.run.install.command));
+      isTold = true;
+      deadline = performance.now() + seconds * 1000;
+      await sleep(LOOK_EVERY_MS);
+      continue;
+    }
     const silent = await silentApps(checkout);
     if (silent.length === 0) break;
     const elsewhere = checkout.run?.elsewhere ?? [];
@@ -313,9 +372,10 @@ export async function startWithProxy(
   context: Context,
   checkout: Checkout,
   start: StartCommand,
+  wishes?: InstallWishes,
 ): Promise<string | null> {
   const proxy = context.ensureProxy().then(() => null, errorText);
-  await context.startInBackground(checkout, startOf(start));
+  await context.startInBackground(checkout, startOf(start), undefined, wishes);
   return proxy;
 }
 

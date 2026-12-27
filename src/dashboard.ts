@@ -1,6 +1,8 @@
 import { StringDecoder } from "node:string_decoder";
 import type { ReadStream, WriteStream } from "node:tty";
 import { errorText } from "./commands/context.ts";
+import type { InstallAnswer, InstallOffer } from "./dashboard/install.ts";
+import { askInstall } from "./dashboard/install.ts";
 import { type Input, type Key, KeyReader, type Rgb } from "./dashboard/keys.ts";
 import { plain, withText } from "./dashboard/output.ts";
 import type { SavedChoice } from "./dashboard/setup.ts";
@@ -36,6 +38,15 @@ export class CommandFirst extends PortmatesError {
   }
 }
 
+/** The same about packages, which Portmates can install itself when the person says so. */
+export class InstallFirst extends CommandFirst {
+  readonly install: InstallOffer;
+  constructor(name: string, reason: string, command: string, install: InstallOffer) {
+    super(name, reason, command);
+    this.install = install;
+  }
+}
+
 export interface DashboardOptions {
   input: ReadStream;
   output: WriteStream;
@@ -46,7 +57,7 @@ export interface DashboardOptions {
   openWindow(checkout: Checkout): Promise<void>;
   stopProject(checkout: Checkout): Promise<void>;
   /** In the background, so it goes on after the dashboard is closed. */
-  startProject(checkout: Checkout, start: StartCommand): Promise<void>;
+  startProject(checkout: Checkout, start: StartCommand, install?: InstallAnswer): Promise<void>;
   /** The last part of what its background run printed, escape codes and all. */
   readOutput(checkout: Checkout): Promise<string>;
   /** Also brings the proxy back, now that the port is free. */
@@ -73,6 +84,8 @@ export interface DashboardOptions {
   forget(checkout: Checkout): Promise<void>;
   /** The scripts of its package.json. */
   readScripts(checkout: Checkout): Promise<Script[]>;
+  /** What installs the packages of its worktrees, or null when nothing says it. */
+  readInstall(checkout: Checkout): Promise<string[] | null>;
   /** Fails when the scripts aren't the ones of the choice any more. */
   saveSetup(checkout: Checkout, choice: SavedChoice): Promise<void>;
   // These are about several projects, side by side. One that fails doesn't keep the others
@@ -256,8 +269,9 @@ function run(
       // Closed by now, and maybe another one opened.
       if (state.setup === opened) update(next());
     });
-    attempt(() => options.readScripts(opened.checkout)).then(
-      (scripts) => ended(() => withSetup(state, scripts)),
+    const { checkout } = opened;
+    attempt(() => Promise.all([options.readScripts(checkout), options.readInstall(checkout)])).then(
+      ([scripts, install]) => ended(() => withSetup(state, scripts, install)),
       (error) => {
         const text = `Reading package.json failed: ${errorText(error)}`;
         ended(() => ({ ...state, setup: null, message: { text, error: true } }));
@@ -272,7 +286,8 @@ function run(
       case "open":
         return options.openWindow(action.checkout);
       case "start":
-        return options.startProject(action.checkout, action.start);
+        if (!action.answer) return options.startProject(action.checkout, action.start);
+        return options.startProject(action.checkout, action.start, action.answer);
       case "stopProject":
         return options.stopProject(action.checkout);
       case "stopProgram":
@@ -317,7 +332,8 @@ function run(
     (action: Action, error: string | null, cause: unknown, problems: string[]) => {
       if (error === null || canHalfFail(action)) settled.push(...actionIds(action));
       const first = cause instanceof CommandFirst ? cause : null;
-      update(withResult(state, action, first?.reason ?? error, first?.command, problems));
+      const asking = first instanceof InstallFirst && askInstall(state, action, first.install);
+      update(asking || withResult(state, action, first?.reason ?? error, first?.command, problems));
       read();
     },
   );

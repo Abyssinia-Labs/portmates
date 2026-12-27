@@ -213,6 +213,7 @@ test("list --json has every field for every project", async (t) => {
         start: null,
         missingScript: null,
         worktreeScript: null,
+        installInWorktrees: false,
       },
       {
         name: "shop-fix",
@@ -232,6 +233,7 @@ test("list --json has every field for every project", async (t) => {
         start: { command: "vite 'it'\\''s'", guessed: true, extras: [], from: "main" },
         missingScript: null,
         worktreeScript: null,
+        installInWorktrees: false,
       },
     ],
   });

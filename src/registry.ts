@@ -24,11 +24,13 @@ import {
   type Checkout,
   type Ending,
   IDLE_HOURS,
+  type Installed,
   type PlainLocalhost,
   type PortMapping,
   PortmatesError,
   type Registry,
   type RegistryState,
+  type RunInstall,
   type Setup,
   type StartCommand,
   type StopReason,
@@ -85,11 +87,12 @@ export function openRegistry(): Registry {
         checkout.run = { ...run };
         // Something may have been noted about it before its command had started.
         if (isSame) {
-          const { stop, usedAt, elsewhere } = current;
+          const { stop, usedAt, elsewhere, install } = current;
           checkout.run = {
             ...(stop !== undefined && { stop }),
             ...(usedAt !== undefined && { usedAt }),
             ...(elsewhere !== undefined && { elsewhere }),
+            ...(install !== undefined && { install }),
             ...run,
           };
         }
@@ -192,6 +195,44 @@ export function openRegistry(): Registry {
         }
       }),
 
+    setInstallInWorktrees: (name, install) =>
+      change((state) => {
+        const checkout = find(state, name);
+        if (install) checkout.installInWorktrees = true;
+        else delete checkout.installInWorktrees;
+      }),
+
+    noteInstalling: (name, pid, install, background) =>
+      change((state) => {
+        const checkout = find(state, name);
+        const { run } = checkout;
+        if (run?.pid !== pid) return false;
+        const isBusy = state.checkouts.some(
+          (other) => other !== checkout && isInstallingIn(other, install.dir),
+        );
+        run.install = { ...install, ...(isBusy && { waits: true as const }) };
+        if (background) {
+          run.background = true;
+          // Already now, so that one that is cut off here counts like any other that was.
+          const { startedAt } = run;
+          checkout.lastRun = { ...startOf(install.next), startedAt, background, failed: false };
+        }
+        // Until it is done, whatever is there counts as half an install.
+        if (!isBusy) noteLast(state, checkout, { dir: install.dir, at: install.startedAt });
+        return !isBusy;
+      }),
+
+    noteInstalled: (name, pid, { isReady, installed }) =>
+      change((state) => {
+        const checkout = find(state, name);
+        if (installed) noteLast(state, checkout, installed);
+        const { run } = checkout;
+        if (isReady && run?.pid === pid && run.install) {
+          const { waits: _, ...install } = run.install;
+          run.install = { ...install, endedAt: Date.now() };
+        }
+      }),
+
     setPort: (name, port) =>
       change(async (state) => {
         const checkout = find(state, name);
@@ -226,6 +267,30 @@ export function openRegistry(): Registry {
         state.checkouts = state.checkouts.filter((other) => other !== checkout);
       }),
   };
+}
+
+type Run = NonNullable<Checkout["run"]>;
+
+/** Whether a running project still installs its packages, or waits for another that does. */
+export const isInstalling = ({ run }: Pick<Checkout, "run">): boolean =>
+  run?.install !== undefined && run.install.endedAt === undefined;
+
+/** When the command of a run could begin, which is what waiting for its server counts from. */
+export const beganAt = (run: Run): number => run.install?.endedAt ?? run.startedAt;
+
+/** Whether a run installs packages now: for this folder, and not only waiting for another. */
+export function isInstallingIn(checkout: Checkout, dir: string): boolean {
+  const install = checkout.run?.install;
+  if (install?.dir !== dir || install.waits || install.endedAt !== undefined) return false;
+  return isRunning(checkout);
+}
+
+/** Two projects in one worktree can share a folder with packages. Only the last install counts. */
+function noteLast({ checkouts }: RegistryState, checkout: Checkout, installed: Installed): void {
+  for (const other of checkouts) {
+    if (other.installed?.dir === installed.dir) delete other.installed;
+  }
+  checkout.installed = installed;
 }
 
 /** Without `ports`: on all. */
@@ -275,8 +340,6 @@ function tidyPlain(state: RegistryState): void {
   state.defaultName = choices.at(-1)?.name ?? null;
 }
 
-type Run = NonNullable<Checkout["run"]>;
-
 /** Only what is meant to be kept, and no empty list. */
 export const startOf = ({ command, cwd, extras = [] }: StartCommand): StartCommand => ({
   command,
@@ -288,8 +351,8 @@ export const startOf = ({ command, cwd, extras = [] }: StartCommand): StartComma
 function settle(checkout: Checkout, run: Run, ending: Ending | null, state: RegistryState): void {
   const { idleHours = IDLE_HOURS } = state;
   const { lastRun } = checkout;
-  // One that never got to its command isn't the last run.
-  if (!run.start || lastRun?.startedAt !== run.startedAt) return;
+  // One that never got to its command, or to its packages, isn't the last run.
+  if (lastRun?.startedAt !== run.startedAt) return;
   // Whatever its command made of being stopped, it was Portmates that ended it.
   const idle = run.stop === "idle";
   const failed = ending?.failed === true && !idle;
@@ -309,7 +372,7 @@ function settle(checkout: Checkout, run: Run, ending: Ending | null, state: Regi
 
 /** The last run, when it is still recorded although its process is gone. For one that isn't running. */
 const cutOffRun = ({ run, lastRun }: Checkout): Run | null =>
-  run?.start !== undefined && run.startedAt === lastRun?.startedAt ? run : null;
+  run !== null && run.startedAt === lastRun?.startedAt ? run : null;
 
 /** Whether `portmates resume` starts it, as far as the registry can tell. For one that isn't running. */
 export function wantsResume(checkout: Checkout): boolean {
@@ -565,7 +628,7 @@ const isCheckout = (value: unknown): value is Checkout =>
  */
 function dropNonsense(checkout: Checkout): void {
   const { mainDir, setup, worktreeScript, chosenPort, lastRun, run, keepOn, autostart } = checkout;
-  const { registeredAt } = checkout;
+  const { registeredAt, installInWorktrees, installed } = checkout;
   if (registeredAt !== undefined && !isTime(registeredAt)) delete checkout.registeredAt;
   if (mainDir !== undefined && !isFolder(mainDir)) delete checkout.mainDir;
   if (setup !== undefined && !isSetup(setup)) delete checkout.setup;
@@ -576,7 +639,12 @@ function dropNonsense(checkout: Checkout): void {
   if (lastRun !== undefined && !isLastRun(lastRun)) delete checkout.lastRun;
   if (keepOn !== undefined && keepOn !== true) delete checkout.keepOn;
   if (autostart !== undefined && autostart !== true) delete checkout.autostart;
+  if (installInWorktrees !== undefined && installInWorktrees !== true) {
+    delete checkout.installInWorktrees;
+  }
+  if (installed !== undefined && !isInstalled(installed)) delete checkout.installed;
   if (run === null) return;
+  if (run.install !== undefined && !isRunInstall(run.install)) delete run.install;
   if (run.start !== undefined && !isStart(run.start)) delete run.start;
   if (run.background !== undefined && typeof run.background !== "boolean") delete run.background;
   if (run.extras !== undefined && !isListOf(isExtraRun)(run.extras)) delete run.extras;
@@ -600,6 +668,25 @@ const isLastRun = (value: unknown): boolean =>
   (value.resume === undefined || typeof value.resume === "boolean") &&
   (value.idle === undefined || typeof value.idle === "boolean") &&
   (value.idleHours === undefined || isHours(value.idleHours));
+
+const isRunInstall = (value: unknown): value is RunInstall =>
+  isObject(value) &&
+  isCommand(value.command) &&
+  isFolder(value.dir) &&
+  isTime(value.startedAt) &&
+  (value.endedAt === undefined || isTime(value.endedAt)) &&
+  isStart(value.next) &&
+  (value.waits === undefined || value.waits === true);
+
+const isInstalled = (value: unknown): value is Installed =>
+  isObject(value) &&
+  isFolder(value.dir) &&
+  isTime(value.at) &&
+  (value.lockfile === undefined || isName(value.lockfile)) &&
+  (value.folder === undefined ||
+    (isObject(value.folder) &&
+      typeof value.folder.id === "string" &&
+      Number.isFinite(value.folder.changedAt)));
 
 const isSetup = (value: unknown): boolean =>
   isObject(value) &&
