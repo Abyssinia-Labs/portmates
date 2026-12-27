@@ -4,6 +4,7 @@ import * as http from "node:http";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { type TestContext, test } from "node:test";
+import { InstallFailed } from "../../src/install.ts";
 import { CommandMissing, type Plan } from "../../src/proxy/starts.ts";
 import type { Checkout, LastRun } from "../../src/types.ts";
 import { type App, ask, type Reply, type Setup, startApp, startProxy, until } from "./helpers.ts";
@@ -267,6 +268,95 @@ test("what can't be started gets a page that says what to do, and no button", as
     assert.equal((await press(form)).body, page.body);
   }
   assert.deepEqual(tools.launched, []);
+});
+
+test("a worktree can only install from its page when that was chosen", async (t) => {
+  const setup = await withStopped(t);
+  const { visit, press, tools, registry, app } = setup;
+  const start = {
+    command: ["bun", "run", "dev"],
+    cwd: HERE,
+    from: "last" as const,
+    guessed: false,
+  };
+  const install = ["bun", "install", "--frozen-lockfile"];
+  const needed = {
+    ...{ dir: "/projects/fix", lockfile: "bun.lock", command: install, main: "shop", busy: null },
+    ...{ why: "missing" as const, isChosen: false },
+  };
+  const missing = { dir: needed.dir, install, worktree: true };
+  tools.plan = async () => ({ kind: "dependencies", missing, needed });
+  const off = await visit();
+  assert.doesNotMatch(off.body, /<form|<button/);
+  assert.match(
+    textOf(off),
+    /cd .*fix\nbun install --frozen-lockfile\n\nOr have the worktrees of shop install them when they start:\n\nportmates setup shop --install-in-worktrees on\n/,
+  );
+  const unfinished = { ...needed, why: "unfinished" as const };
+  tools.plan = async () => ({ kind: "dependencies", missing, needed: unfinished });
+  assert.match(
+    textOf(await visit()),
+    /only installed in part\..*\n\ncd .*\nrm -rf node_modules && bun/,
+  );
+
+  tools.plan = async () => ({ kind: "ready", start, main: null });
+  const before = formOf(await visit());
+  tools.plan = async () => ({ kind: "ready", start, main: null, install });
+  const page = await visit("/orders?code=secret");
+  assert.match(textOf(page), /Installs\nbun install --frozen-lockfile\nThen runs\nbun run dev\n/);
+  const stale = await press(before);
+  assert.equal(stale.status, 403, "that button said nothing about an install");
+  assert.deepEqual(tools.launched, []);
+
+  await app.stop();
+  tools.launch = async () => {
+    const startedAt = runs(setup) - 11_000;
+    const { run } = registry.state.checkouts[1] as Checkout;
+    const next = { command: start.command, cwd: HERE };
+    if (run) run.install = { command: install, dir: needed.dir, startedAt, next };
+  };
+  assert.equal((await press(formOf(page))).status, 303);
+  await until("the install", async () => /installing its packages/.test((await visit()).body));
+  const installing = await visit("/orders?code=secret");
+  assert.equal(installing.status, 503);
+  assert.match(installing.body, /<title>bakery is installing its packages<\/title>/);
+  assert.match(installing.body, /<meta http-equiv="refresh" content="2">/);
+  assert.match(textOf(installing), /It has been 1\d seconds\. It starts after that, and this page/);
+  assert.match(
+    textOf(installing),
+    /Installs\nbun install --frozen-lockfile\nThen runs\nbun run dev\nOpens\nbakery\.localhost:\d+\/orders\?…\nOutput\nportmates output bakery\n/,
+  );
+  assert.doesNotMatch(installing.body, /secret/);
+  tools.isOwnUser = async () => false;
+  assert.doesNotMatch(textOf(await visit()), /bun|frozen/, "other users don't see commands");
+  tools.isOwnUser = async () => true;
+
+  // However long that took, the server has its own time to answer.
+  const { run } = registry.state.checkouts[1] as Checkout;
+  assert.ok(run?.install);
+  run.startedAt -= 5 * 60_000;
+  run.install.startedAt = run.startedAt;
+  assert.match((await visit()).body, /installing its packages/);
+  run.install.endedAt = Date.now();
+  assert.match((await visit()).body, /<title>bakery is starting</);
+});
+
+test("a failed install is explained without what it printed", async (t) => {
+  const setup = await withStopped(t);
+  setup.tools.launch = async () => {
+    const startedAt = runs(setup);
+    ends(setup, { failed: true, endedAt: startedAt + 10 });
+    throw new InstallFailed("a secret from the output");
+  };
+  await setup.press(formOf(await setup.visit()));
+  await until("it failed", async () => /didn’t start/.test((await setup.visit()).body));
+  const text = textOf(await setup.visit());
+  assert.match(
+    text,
+    /Its packages couldn’t be installed\. To see why, run portmates output bakery/,
+  );
+  assert.match(text, /Try again/);
+  assert.doesNotMatch(text, /secret/);
 });
 
 test("only the button of Portmates' own page starts a project", async (t) => {

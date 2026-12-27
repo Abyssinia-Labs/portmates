@@ -6,6 +6,7 @@ import { errorText } from "../commands/context.ts";
 import { type Obstacle, planStart } from "../commands/start.ts";
 import { type MissingDependencies, missingDependencies } from "../dependencies.ts";
 import { readSockets } from "../idle/connections.ts";
+import { findInstall, InstallFailed, type NeededInstall } from "../install.ts";
 import { isRunning } from "../registry.ts";
 import { findMain, silentApps } from "../status.ts";
 import {
@@ -25,8 +26,16 @@ export type Start = NonNullable<ProjectStatus["start"]>;
 
 /** How a project would start, or why it can't. */
 export type Plan =
-  | { kind: "ready"; start: Start /** Whose command it follows. */; main: string | null }
-  | { kind: "dependencies"; missing: MissingDependencies }
+  | {
+      kind: "ready";
+      start: Start;
+      /** Whose command it follows. */
+      main: string | null;
+      /** What installs its packages first, because a person chose that for its worktrees. */
+      install?: string[];
+    }
+  /** `needed`: in a worktree, where Portmates could install them if a person chooses that. */
+  | { kind: "dependencies"; missing: MissingDependencies; needed?: NeededInstall }
   /** Its portmates.json is broken, for example. Our own words, for the person. */
   | { kind: "problem"; message: string }
   | Obstacle;
@@ -37,6 +46,8 @@ export type Failure =
   | { kind: "command"; program: string }
   /** It ended by itself before it answered. */
   | { kind: "ended"; withError: boolean; afterMs: number | null }
+  /** Its packages couldn't be installed. The reason is in its output. */
+  | { kind: "packages" }
   /** Its command never started. The reason is in its output. */
   | { kind: "refused" };
 
@@ -137,11 +148,17 @@ export class Starts {
       if (!current || isRunning(current)) return null;
       const since = current.lastRun?.startedAt ?? 0;
       attempt.run = since >= attempt.at ? since : null;
+      // Null: somebody stopped it, which is no failure.
+      if (error instanceof InstallFailed) {
+        return current.lastRun?.failed ? { kind: "packages" } : null;
+      }
       if (error instanceof CommandMissing) return { kind: "command", program: error.program };
       return { kind: "refused" };
     }
 
-    while (Date.now() - attempt.at < GIVE_UP_MS) {
+    // From here: its packages can have taken longer than that.
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < GIVE_UP_MS) {
       const current = await now();
       if (!current) return null;
       const { run, lastRun } = current;
@@ -165,11 +182,21 @@ export const startTools = (registry: Registry): StartTools => ({
     try {
       const { usual, obstacle } = await planStart(checkout, checkouts);
       if (obstacle) return obstacle;
-      const missing = await missingDependencies(checkout);
+      const needed = await findInstall(checkout, checkouts);
+      if (needed?.isChosen === false) {
+        if (needed.busy !== null) {
+          const message = `Its dependencies are being installed now, for ${needed.busy}. Reload this page after that.`;
+          return { kind: "problem", message };
+        }
+        const { dir, command: install } = needed;
+        return { kind: "dependencies", missing: { dir, install, worktree: true }, needed };
+      }
+      const missing = needed ? null : await missingDependencies(checkout);
       if (missing) return { kind: "dependencies", missing };
       const start = usual as Start;
       const main = start.from === "main" ? await findMain(checkout.dir, checkouts) : null;
-      return { kind: "ready", start, main: main?.name ?? null };
+      const install = needed && { install: needed.command };
+      return { kind: "ready", start, main: main?.name ?? null, ...install };
     } catch (error) {
       if (error instanceof PortmatesError) return { kind: "problem", message: error.message };
       throw error;

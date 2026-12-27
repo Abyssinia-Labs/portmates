@@ -1,7 +1,7 @@
 import * as http from "node:http";
 import { connect, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
-import { wasIdle } from "../registry.ts";
+import { isInstalling, wasIdle } from "../registry.ts";
 import type { Checkout, Registry } from "../types.ts";
 import {
   type ForwardEvents,
@@ -28,6 +28,7 @@ import { isThere, type Project, Projects } from "./projects.ts";
 import {
   type Asked,
   cantStartPage,
+  installingPage,
   notRunningPage,
   refusedPage,
   runningPage,
@@ -424,7 +425,11 @@ export class ProxyServer {
     const { run, lastRun } = project.checkout;
     const canRetry = req.method === "GET";
     const attempt = this.#starts.of(project.checkout);
-    const since = attempt?.at ?? run?.startedAt ?? 0;
+    if (run?.install && isInstalling(project.checkout)) {
+      const install = await this.#forOwnUser(req, run.install);
+      return installingPage({ project, origin, path }, run.install.startedAt, install, canRetry);
+    }
+    const since = run?.install?.endedAt ?? attempt?.at ?? run?.startedAt ?? 0;
     if (Date.now() - since > STARTING_MS) return notAnsweringPage(project, port, canRetry);
     const start = await this.#forOwnUser(req, run?.start ?? attempt?.start ?? lastRun);
     return startingPage({ project, origin, path }, since, start, canRetry);
@@ -549,8 +554,8 @@ const isStartPath = (path: string): boolean => path.split("?", 1)[0] === START_P
 const aboutPress = (
   { name, dir }: Project,
   port: number,
-  { start: { command, cwd, extras = [] } }: Extract<Plan, { kind: "ready" }>,
-): string => JSON.stringify([name, dir, port, command, cwd, extras]);
+  { start: { command, cwd, extras = [] }, install = [] }: Extract<Plan, { kind: "ready" }>,
+): string => JSON.stringify([name, dir, port, command, cwd, extras, install]);
 
 /**
  * Whether the browser says that a form was sent from a page at this address, and no other
