@@ -34,6 +34,25 @@ export async function lookInside(pid: number): Promise<{ command: string; dir: s
   return command && dir ? { command: unescapeName(command), dir: unescapeName(dir) } : null;
 }
 
+/**
+ * The same for every process that it can look into, by process number. What belongs to another
+ * user is left out.
+ */
+export async function workingFolders(
+  signal?: AbortSignal,
+): Promise<Map<number, { command: string; dir: string }>> {
+  const found = new Map<number, { command: string; dir: string }>();
+  let pid = 0;
+  let command = "";
+  for (const line of (await lsof(["-w", "+c0", "-d", "cwd", "-Fpcn"], signal)).split("\n")) {
+    const value = line.slice(1);
+    if (line.startsWith("p")) pid = Number(value);
+    if (line.startsWith("c")) command = unescapeName(value);
+    if (line.startsWith("n")) found.set(pid, { command, dir: unescapeName(value) });
+  }
+  return found;
+}
+
 /** Whether something accepts connections on this port of this machine. */
 export async function answersOn(port: number): Promise<boolean> {
   const answers = await Promise.all(["127.0.0.1", "::1"].map((host) => canConnect(port, host)));
@@ -53,10 +72,10 @@ export function canConnect(port: number, host: string): Promise<boolean> {
   });
 }
 
-function lsof(args: string[]): Promise<string> {
+function lsof(args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     // In the C locale it escapes everything that isn't ASCII, whatever the person's own is.
-    const options = { env: { LC_ALL: "C" }, maxBuffer: 16 * 1024 * 1024 };
+    const options = { env: { LC_ALL: "C" }, maxBuffer: 16 * 1024 * 1024, signal };
     execFile(LSOF, args, options, (error, stdout, stderr) => {
       // lsof exits with 1 when any of the ports has no listener.
       if (!error || (error.code === 1 && stderr.trim() === "")) return resolve(stdout);

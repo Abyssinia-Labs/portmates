@@ -169,6 +169,10 @@ const code = await runDashboard({
   async resume() {
     throw new Error("Nothing is ever offered here.");
   },
+  lookAtFolders: async () => [],
+  async clearWithFolders() {
+    throw new Error("Nothing is ever offered here.");
+  },
   async stopAll(checkouts) {
     await delay(how === "endless" ? 600_000 : 700);
     for (const { name } of checkouts) {

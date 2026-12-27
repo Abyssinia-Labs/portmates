@@ -27,7 +27,10 @@ to storage that allows only `http://localhost:3000`, don't work. That is expecte
 
 1. **The project stays as it is.** Portmates never writes into a project's folder. When a
    `portmates.json` is needed, it shows the file, and a person adds it. What somebody chose for
-   themselves is kept outside, in Portmates' own folder.
+   themselves is kept outside, in Portmates' own folder. The one exception is deleting the whole
+   folder of a finished worktree, when somebody asks for that. Git does it, never with force, and
+   the question names what goes. A folder stays when anything in it may be lost or in use, or when
+   that can't be told. A main checkout and a branch are never touched.
 2. **It asks before it guesses.** A command that ran here before starts at once. One that comes
    from `package.json`, or from the main checkout, is a guess, so the dashboard asks first.
 3. **Ready means reachable.** `start --wait` prints an address only when it leads to this

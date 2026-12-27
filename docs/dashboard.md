@@ -1369,6 +1369,42 @@ Portmates                                                              2 running
   X stop all   q quit
 ```
 
+A moment later, when it is known which folders can go, the question about the finished ones also
+offers `d`:
+
+```text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Forget 5 finished worktrees?
+  bakery: order-form-82a02d, delivery-dates-226ecf, price-list-c27fd5, photo-sizes-b26d3d and
+  gift-cards
+  Portmates deletes their sign-ins and kept output. Their folders and branches stay.
+
+  With d, 4 of their folders go too. That frees 5.4 GB.
+  Their work is in main, nothing in them is unsaved, and none was started for 2 days.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  y forget them   d forget them and delete 4 folders   esc keep them
+```
+
+`d` asks once more, and names what goes for good:
+
+```text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Delete the folders of 4 worktrees? This can’t be undone.
+
+  order-form-82a02d                       1.4 GB    .convex and .wrangler in packages/web
+  delivery-dates-226ecf                   1.4 GB    .convex and .wrangler in packages/web
+  price-list-c27fd5                       1.4 GB    .convex and .wrangler in packages/web
+  photo-sizes-b26d3d                      1.4 GB
+
+  On the right is what git doesn’t keep, such as local test data. It goes for good, with the
+  packages. Their branches stay, and everything on them.
+
+  ▲ gift-cards keeps its folder. Its .env.local isn’t the main checkout’s.
+  It is only forgotten. Delete the folder yourself if you don’t need that file.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  y forget 5, delete 4 folders   esc back
+```
+
 ## Layout
 
 - Three parts: the top, the list, and the details with the keys fixed to the
@@ -1500,6 +1536,7 @@ Portmates                                                              2 running
 | `s`           | Lists all stopped and gone projects, or only the eight used last        |
 | `f`, then `y` | Forgets a stopped project                                               |
 | `c`, then `y` | Forgets finished worktrees and projects whose folder is gone            |
+| `c`, `d`, `y` | The same, and deletes the folders of the finished ones that can go      |
 | `e`           | Opens its setup, to choose what starts                                  |
 | `r`           | Starts again what ran before a restart, or before `X`                   |
 | `X`, then `y` | Stops every project. A capital, so that `x` is never it by accident     |
@@ -1509,7 +1546,7 @@ Portmates                                                              2 running
 | `q`, ctrl-c   | Quits. Nothing that runs is stopped                                     |
 
 - Only keys that do something for the selected row are shown, and others do
-  nothing. In a question only `y`, esc, `n` and ctrl-c work.
+  nothing. In a question only `y`, esc, `n` and ctrl-c work, and `d` where it is shown.
 - A question is about the exact process or command it named. If that ended or
   changed in the meantime, the question goes away and nothing is stopped or
   started.
@@ -1529,6 +1566,17 @@ Portmates                                                              2 running
   for example because its window is open, doesn't stop the others.
 - When one of those that the question named isn't finished any more, or another folder is gone,
   the question goes away.
+- `d` in that question also deletes the folders of the finished ones. Which can go, and how much
+  space that frees, takes a few seconds to find out. The question doesn't wait for it: `d` appears
+  when the answer is there. There is no `d` when no folder can go, or when that can't be told.
+  - `d` leads to a second question, and only `y` there deletes anything. Esc and `n` lead back to
+    the first. `y` in the first one only forgets, as always.
+  - The second one names every folder that goes, its size and what git ignores in it besides
+    packages and caches, and says why any other keeps its folder. Without room for the columns it
+    only lists the names. Without room for all names it says so, and there is no `y`.
+  - Everything is looked at again right before each folder goes. The message says how many were
+    forgotten and deleted, how much space that freed, and which folders are still there. It gives
+    the reason for those that the question didn't name.
 - `r` is there only while nothing runs, or nothing but projects that start at login, and there
   is something to resume. It starts all
   of it without asking, side by side and exactly as it ran, unless that changed since.

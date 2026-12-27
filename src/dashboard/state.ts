@@ -4,6 +4,8 @@ import type { Finished } from "../finished.ts";
 import { wasIdle } from "../registry.ts";
 import type { Script } from "../status.ts";
 import type { Checkout, Program, ProjectStatus, StartCommand, Status } from "../types.ts";
+import type { Look } from "../worktree-folder.ts";
+import { canSayYes, goingOf } from "./folders.ts";
 import type { Key } from "./keys.ts";
 import { type Output, openOutput, type Page, scroll } from "./output.ts";
 import {
@@ -75,6 +77,10 @@ export interface ClearAction {
   checkouts: Checkout[];
   /** The ones among these that are finished. */
   finished: Checkout[];
+  /** Whether the folder of each of those can go. Missing until that is known. */
+  looks?: Look[];
+  /** Their folders go too, those that can. */
+  deleting?: true;
 }
 
 /** On which of the selected project's ports plain localhost goes to it, or no longer does. */
@@ -740,6 +746,17 @@ export function press(before: State, key: Key, page: Page): Step {
   const letter = key.kind === "text" ? key.text : null;
 
   if (state.question) {
+    if (state.question.kind === "clear") {
+      const { deleting, ...question } = state.question;
+      const isNo = key.kind === "escape" || letter === "n";
+      if (deleting && isNo) return only({ ...state, question });
+      // The page leaves out the four lines around it.
+      const screen = { ...page, rows: page.rows + 4 };
+      if (deleting && !canSayYes(question, state, screen)) return only(state);
+      if (letter === "d" && !deleting && goingOf(question).length > 0) {
+        return only({ ...state, question: { ...question, deleting: true } });
+      }
+    }
     if (key.kind === "escape" || letter === "n") return only({ ...state, question: null });
     if (letter !== "y") return only(state);
     return begin({ ...state, question: null }, state.question);
@@ -934,6 +951,10 @@ function begin(state: State, action: Action): Step {
   // It asks the person's shell, which can take a while.
   if (action.kind === "setAutostart" && action.autostart) {
     text = `Checking whether ${clean(action.checkout.name)} can start when you log in…`;
+  }
+  // Git takes a while for a large one.
+  if (action.kind === "clear" && action.deleting) {
+    text = `Deleting ${counted(goingOf(action).length, "folder")}…`;
   }
   return { state: text ? { ...started, message: { text, error: false } } : started, action };
 }
@@ -1197,7 +1218,7 @@ export function withResult(
 ): State {
   const message: Message = error
     ? { text: error, error: true, of: action, ...(command !== undefined && { command }) }
-    : { text: [done(action), ...problems].join("\n"), error: false, of: action };
+    : { text: [done(action), ...problems].filter(Boolean).join("\n"), error: false, of: action };
   // Until the next read the list still shows how it was, so the action isn't over for it:
   // what was stopped would look alive again, and `u` would do the opposite. Of several, some
   // may have worked.
@@ -1235,6 +1256,10 @@ function doing(action: Action): string {
     case "resume":
       return `starting ${countOf(action.checkouts)}`;
     case "clear":
+      if (action.deleting) {
+        const folders = counted(goingOf(action).length, "folder");
+        return `forgetting ${whatIsCleared(action)} and deleting ${folders}`;
+      }
       return `forgetting ${whatIsCleared(action)}`;
     case "saveSetup":
       return `saving what starts with ${clean(action.checkout.name)}`;
@@ -1298,6 +1323,8 @@ function done(action: Action): string {
         `${action.checkouts.length === 1 ? "It keeps" : "They keep"} running when you quit.`
       );
     case "clear": {
+      // Only whoever deleted them knows how that went, and says it.
+      if (action.deleting) return "";
       const { length } = action.finished;
       const whose = length === 1 ? "Its folder and branch" : "Their folders and branches";
       const files = length > 0 ? ` ${whose} are still there.` : "";

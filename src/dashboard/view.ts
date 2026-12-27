@@ -13,6 +13,7 @@ import type {
   Usage,
 } from "../types.ts";
 import { ART_COLUMNS, artLines } from "./art.ts";
+import { canSayYes, goingOf, offerLines, offerWords, sureLines, sureWords } from "./folders.ts";
 import type { Rgb } from "./keys.ts";
 import { type Output, type Page, plain, visible } from "./output.ts";
 import {
@@ -1388,6 +1389,7 @@ function clearQuestion(
   text: (words: string, style?: Style) => Line[],
   red: Style,
 ): Line[] {
+  if (question.deleting) return sureLines(question, state, screen);
   const { checkouts, finished } = question;
   const gone = checkouts
     .filter((checkout) => !finished.includes(checkout))
@@ -1423,6 +1425,7 @@ function clearQuestion(
           `${one ? "Its folder and branch" : "Their folders and branches"} stay.`,
       ),
       BLANK,
+      ...offerLines(question, screen),
       ...text(capital(reason), { faint: true }),
     ];
   }
@@ -1431,9 +1434,12 @@ function clearQuestion(
     ...names.flatMap((each) => text(`Finished, of ${each}`)),
     ...text(`Folder gone: ${goneNames}`),
     ...text(
-      "Portmates deletes their sign-ins and kept output. It never touches a folder or a branch.",
+      goingOf(question).length > 0
+        ? "Portmates deletes their sign-ins and kept output. Folders and branches stay."
+        : "Portmates deletes their sign-ins and kept output. It never touches a folder or a branch.",
     ),
     BLANK,
+    ...offerLines(question, screen),
     ...text(`The finished ${one ? "one" : "ones"}: ${reason}`, { faint: true }),
     ...text(IF_UNPLUGGED, { faint: true }),
   ];
@@ -1582,8 +1588,13 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     return asked(words, { bold: true }, [key("y", "start it"), key("esc", "cancel")], screen);
   }
   if (question?.kind === "clear") {
+    if (question.deleting) {
+      const yes = canSayYes(question, state, screen) ? [key("y", sureWords(question))] : [];
+      return flow([...yes, key("esc", "back")], columns);
+    }
     const which = question.checkouts.length === 1 ? "it" : "them";
-    return flow([key("y", `forget ${which}`), key("esc", `keep ${which}`)], columns);
+    const both = goingOf(question).length > 0 ? [key("d", offerWords(question))] : [];
+    return flow([key("y", `forget ${which}`), ...both, key("esc", `keep ${which}`)], columns);
   }
   if (question?.kind === "setAutostart") {
     return flow([key("y", "start it at login"), key("esc", "not now")], columns);

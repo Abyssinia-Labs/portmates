@@ -916,6 +916,8 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
     clear: note("clear", ({ projects }, checkouts: Checkout[], _finished: Checkout[]) => ({
       projects: projects.filter(({ checkout }) => !namesOf(checkouts).includes(checkout.name)),
     })),
+    lookAtFolders: async () => [],
+    clearWithFolders: async () => [],
     errors: {
       write(text) {
         dashboard.errors += text;

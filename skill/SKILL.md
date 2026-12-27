@@ -230,3 +230,5 @@ project or worktree: it belongs to the person or to another agent.
   the page and why, and ask.
 - **`portmates use`, `forget`, `stop --all`, `resume` and `idle` with a value** change
   things for everybody on this Mac. Run them only when the person asks for it.
+- **`portmates forget --finished --delete-folders`** deletes the folders of worktrees, and that
+  can't be undone. Never run it, with or without `--yes`, unless the person asks for exactly that.

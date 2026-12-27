@@ -13,7 +13,7 @@ import { isRunning, openRegistry } from "./registry.ts";
 import { runProject } from "./runner.ts";
 import { isTaken } from "./status.ts";
 import { findProgram, stopProgram, stopProject } from "./stop.ts";
-import { findBrowser, openWindow, removeProfile } from "./window.ts";
+import { findBrowser, isWindowOpen, openWindow, removeProfile } from "./window.ts";
 
 // `portmates list | head` closes the pipe early. That is not an error.
 process.stdout.on("error", (error: NodeJS.ErrnoException) => {
@@ -50,6 +50,7 @@ process.exitCode = await main(process.argv.slice(2), {
   runDashboard,
   openWindow,
   removeProfile,
+  isWindowOpen,
   ensureProxy,
   isOurProxy,
   proxyPorts: () => readProxyStatus()?.ports ?? [],
