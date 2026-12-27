@@ -99,7 +99,8 @@ A command with a port in braces that isn't the project's isn't started, because 
 port would be filled in. You then get the command that sets the project's port.
 
 A worktree isn't started while its dependencies aren't installed. You then get the
-command that installs them.`,
+command that installs them. With \`portmates setup --install-in-worktrees on\` for its main
+checkout, they are installed first. That has 15 minutes, and --timeout counts after it.`,
     options: { wait: { type: "boolean" }, timeout: { type: "string" } },
     maxNames: 1,
     takesCommand: true,
@@ -112,6 +113,7 @@ command that installs them.`,
        portmates setup [name] --none
        portmates setup [name] --worktrees <script>
        portmates setup [name] --worktrees none
+       portmates setup [name] --install-in-worktrees on|off
        portmates setup [name] --port <port>
        portmates setup [name] --port none
 
@@ -130,6 +132,12 @@ main checkout does. It is looked up by name in the worktree's own package.json. 
 without that script isn't started, and one with a choice of its own keeps that. Only
 --worktrees none takes it back: --start, --with and --none leave it alone.
 
+--install-in-worktrees on has every worktree of this main checkout install its packages
+when it starts without them, with the package manager of its lockfile, such as
+\`npm ci\`. That never changes the lockfile, but it runs the install scripts of the
+packages. It installs again when the lockfile changed since. The main checkout is never
+installed, and no \`.env.local\` is copied. It is off until you choose it.
+
 --port is the port that the project is usually on, when that isn't 3000: the one that
 its sign-in callback names. Worktrees follow the choice for their main checkout until
 they have their own. It also works before the first start, and --port none goes back.
@@ -142,6 +150,7 @@ Without a name, it is the project of the current folder.`,
       none: { type: "boolean" },
       worktrees: { type: "string", multiple: true },
       port: { type: "string", multiple: true },
+      "install-in-worktrees": { type: "string", multiple: true },
     },
     maxNames: 1,
     start: (context, [name], flags) =>
@@ -151,6 +160,7 @@ Without a name, it is the project of the current folder.`,
         none: flags.none === true,
         worktrees: (flags.worktrees as string[] | undefined) ?? [],
         ports: (flags.port as string[] | undefined) ?? [],
+        installs: (flags["install-in-worktrees"] as string[] | undefined) ?? [],
       }),
   },
   output: {

@@ -125,6 +125,8 @@ async function forScripts(context: Context) {
         missingScript: worktreeChoice?.isMissing ? worktreeChoice.script : null,
         // On a main checkout: what was chosen for its worktrees.
         worktreeScript: checkout.worktreeScript ?? null,
+        // On a main checkout: whether those install their packages when they start.
+        installInWorktrees: checkout.installInWorktrees === true,
       };
     }),
   };

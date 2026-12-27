@@ -654,6 +654,48 @@ test("what the worktrees start with is kept apart, so that an older Portmates ke
   assert.equal("worktreeScript" in (await shop()), false);
 });
 
+test("whether worktrees install, and what was installed, are kept as the rest is", async (t) => {
+  const { registry, dir, start, shop } = await withRuns(t);
+  await registry.setInstallInWorktrees("shop", true);
+  await registry.setSetup("shop", { start: { command: ["vite"], cwd: dir }, extras: [] });
+  await registry.setSetup("shop", { extras: [] });
+  await registry.setRun("shop", { ...now(), start });
+  await registry.setRun("shop", null);
+  await registry.ensure(dir);
+  assert.equal((await shop()).installInWorktrees, true);
+  await assert.rejects(registry.setInstallInWorktrees("nope", true), /no project called "nope"/);
+
+  const run = now();
+  await registry.setRun("shop", run);
+  const install = { command: ["npm", "ci"], dir, startedAt: Date.now(), next: start };
+  assert.equal(await registry.noteInstalling("shop", run.pid, install, true), true);
+  assert.deepEqual((await shop()).run?.install, install);
+  assert.equal((await shop()).installed?.lockfile, undefined, "unfinished until its end");
+  assert.equal((await shop()).installed?.dir, dir);
+  assert.deepEqual((await shop()).lastRun?.command, start.command);
+  const installed = { dir, at: 1, lockfile: "abc", folder: { id: "1", changedAt: 2 } };
+  await registry.noteInstalled("shop", run.pid, { isReady: true, installed });
+  assert.ok((await shop()).run?.install?.endedAt);
+  assert.deepEqual((await shop()).installed, installed);
+
+  const written = JSON.parse(readFileSync(registryFile(), "utf8"));
+  const [first] = written.checkouts;
+  for (const strange of [5, "yes", null, {}, { dir: 1 }]) {
+    const odd = { installInWorktrees: strange, installed: strange };
+    const checkouts = [{ ...first, ...odd, run: { ...first.run, install: strange } }];
+    writeFileSync(registryFile(), JSON.stringify({ ...written, checkouts }));
+    const read = await shop();
+    assert.equal("installInWorktrees" in read || "installed" in read, false);
+    assert.equal(read.run?.install, undefined);
+    assert.equal(read.run?.pid, run.pid, "the rest of the run stays");
+  }
+  writeFileSync(registryFile(), JSON.stringify(written));
+  await registry.setRun("shop", null);
+  await registry.setInstallInWorktrees("shop", false);
+  assert.equal("installInWorktrees" in (await shop()), false);
+  assert.deepEqual((await shop()).installed, installed);
+});
+
 test("a chosen port counts until it is taken back, and keeps the private one", async (t) => {
   const dir = folder(tempFolder(t), "shop");
   const registry = openRegistry();

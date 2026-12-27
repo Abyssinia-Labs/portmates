@@ -16,6 +16,7 @@ import {
 } from "./elsewhere.ts";
 import { type Extras, printable, readExtras, startExtras } from "./extras.ts";
 import { Family } from "./family.ts";
+import { installPackages } from "./installer.ts";
 import { endLeftovers } from "./leftovers.ts";
 import { answersOn, canConnect, findListeners, listenersOf } from "./listeners.ts";
 import { couldBeConfigured, isBackend, watchElsewhere } from "./other-ports.ts";
@@ -115,11 +116,22 @@ export async function runProject(options: RunOptions): Promise<number> {
     let ending: Ending | null = null;
     try {
       await refuseBusyPorts(checkout);
+      const ownGroup = listProcesses(process.pid).then(([own]) => own?.group);
+      const next = {
+        command: options.command,
+        cwd,
+        ...(wanted.length > 0 && { extras: wanted }),
+      };
+      const installed = await installPackages({
+        ...{ registry, checkout, run, next, background, stop, say },
+        group: (await ownGroup) ?? 0,
+        isAsked: process.env.PORTMATES_INSTALL === "1",
+      });
+      if (installed === "failed") return stop.first ? exitCode(null, stop.first) : 1;
       // Nothing gets wiped in a file, and there it would only stand in front of an error.
       if (!background) sayHowToOpen(name);
       await sayStrangePorts(registry, checkout, options.command);
       for (const extra of wanted) sayWrongPorts(extra.command, ports, extra.name);
-      const ownGroup = listProcesses(process.pid).then(([own]) => own?.group);
       const explained = await sayWhatIsBlocked(checkout);
       if (stop.first) {
         if (background) say(`${name} was stopped before its command started.`);
@@ -149,12 +161,11 @@ export async function runProject(options: RunOptions): Promise<number> {
           );
         },
       );
-      const beside = wanted.length > 0 ? { extras: wanted } : {};
       // Only now, so that a typing mistake isn't remembered as the way to start this.
       recorded = registry
         .setRun(name, {
           ...run,
-          start: { command: options.command, cwd, ...beside },
+          start: next,
           background,
           ...(wanted.length > 0 && { extras: extras.states() }),
         })
@@ -397,7 +408,9 @@ function projectEnv(ports: PortMapping[], run: Known, file: string, group = 0): 
   const hook = /[\s"\\]/.test(file) ? `"${file.replace(/["\\]/g, "\\$&")}"` : file;
   // What only this process is meant to know.
   const env = { ...process.env };
-  for (const own of ["BACKGROUND", "OUTPUT", "EXTRAS", "RESTART"]) delete env[`PORTMATES_${own}`];
+  for (const own of ["BACKGROUND", "OUTPUT", "EXTRAS", "INSTALL", "RESTART"]) {
+    delete env[`PORTMATES_${own}`];
+  }
   return {
     ...env,
     PORTMATES_PORTS: portList(ports),

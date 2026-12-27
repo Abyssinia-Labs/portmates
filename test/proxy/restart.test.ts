@@ -110,6 +110,22 @@ describe("while a project restarts", { concurrency: true }, () => {
     assert.equal((await reply).body, "up");
   });
 
+  it("says that it installs its packages while the new run does that", async (t) => {
+    const { stop, shop, port, ask, restart } = await setUp(t);
+    await stop();
+    const command = ["bun", "install", "--frozen-lockfile"];
+    const startedAt = Date.now();
+    const install = { command, dir: "/projects/shop", startedAt, next: restart.start };
+    shop.run = { pid: process.pid, startedAt, restart: "r1", background: true, install };
+    shop.ports = [{ app: "web", publicPort: port, privatePort: await freePort() }];
+    const { status, body } = await ask("/items?code=secret-7", { headers: PAGE });
+    assert.equal(status, 503);
+    assert.match(body, /<h1>shop is installing its packages<\/h1>/);
+    assert.match(body, /bun install --frozen-lockfile/);
+    assert.match(body, /bun run dev/);
+    assert.doesNotMatch(body, /secret-7/);
+  });
+
   it("after the time limit, and over the limit of how many, there is a short 503", async (t) => {
     const { stop, ask, waits } = await setUp(t, { waitMs: 300, maxWaiting: 2 });
     await stop();
@@ -225,6 +241,19 @@ describe("when a restart is over without the project", { concurrency: true }, ()
     const page = await ask("/", { headers: PAGE });
     assert.match(page.body, /<h1>shop didn’t start<\/h1>/);
     assert.match(page.body, /Try again/);
+  });
+
+  it("the page says so when its packages couldn’t be installed", async (t) => {
+    const { stop, shop, proxy, ask, restart } = await setUp(t, {}, { dir: import.meta.dirname });
+    await stop();
+    const startedAt = restart.at + 100;
+    const lastRun = { ...restart.start, startedAt, endedAt: startedAt + 700, background: true };
+    const installed = { dir: import.meta.dirname, at: startedAt + 50 };
+    Object.assign(shop, { lastRun: { ...lastRun, failed: true }, installed });
+    await proxy.sync();
+    const page = await ask("/", { headers: PAGE });
+    assert.match(page.body, /<h1>shop didn’t start<\/h1>/);
+    assert.match(page.body, /Its packages couldn’t be installed\./);
   });
 
   it("waiting requests end when it is stopped or cut off meanwhile", async (t) => {

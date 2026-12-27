@@ -1,3 +1,5 @@
+import type { StartWishes } from "../background.ts";
+import { InstallFailed } from "../install.ts";
 import {
   beginRestart,
   endRestart,
@@ -16,7 +18,14 @@ import {
   proxyWarning,
   withExtras,
 } from "./context.ts";
-import { findKnown, planStart, refuseWithoutDependencies, start, untilReady } from "./start.ts";
+import {
+  findKnown,
+  planStart,
+  refuseWithoutDependencies,
+  sayInstall,
+  start,
+  untilReady,
+} from "./start.ts";
 
 /** Stops a project and starts it again as it ran. One that doesn't run is only started. */
 export async function restart(
@@ -27,7 +36,7 @@ export async function restart(
   const { out, err } = context;
   const known = await findKnown(context, name);
   const ended = (output: string) => sayEnded(context, known as Checkout, output, name);
-  const done = known ? await restartProject(context, known.name, ended) : null;
+  const done = known ? await restartProject(context, known.name, sayInstall(context), ended) : null;
   if (!known || !done) return start(context, name, { wait, command: null, isRestart: true });
 
   const { background, proxyFailure } = done;
@@ -81,6 +90,7 @@ export interface Restarted {
 export async function restartProject(
   context: Context,
   name: string,
+  wishes: StartWishes,
   ended = (output: string) => {
     const lines = ownLines(output);
     return `${name} was started again, but ended at once.${lines && `\nThe last it printed:\n${lines}`}`;
@@ -101,7 +111,7 @@ export async function restartProject(
     throw error;
   }
   const proxy = context.ensureProxy().then(() => null, errorText);
-  if (background) await startAgain(context, checkout, restart, ended);
+  if (background) await startAgain(context, checkout, restart, wishes, ended);
   else await restartInTerminal(registry, name, restart);
   return { start, background, proxyFailure: await proxy };
 }
@@ -119,7 +129,7 @@ async function refuseHopeless(
     }
     if (!background) return;
     if (obstacle?.kind === "port") throw new PortmatesError(obstacle.why);
-    await refuseWithoutDependencies(checkout);
+    await refuseWithoutDependencies(checkout, checkouts);
   } catch (error) {
     throw new PortmatesError(
       `${checkout.name} goes on as it is, because it couldn't be started again now. ` +
@@ -133,13 +143,17 @@ async function startAgain(
   context: Context,
   checkout: Checkout,
   restart: Restart,
+  wishes: StartWishes,
   ended: (output: string) => string,
 ): Promise<void> {
   const { registry } = context;
   const { name } = checkout;
   const { start } = restart;
   try {
-    await context.startInBackground(checkout, start, restart.id);
+    await context.startInBackground(checkout, start, undefined, {
+      ...wishes,
+      restart: restart.id,
+    });
   } catch (error) {
     const reason = errorText(error);
     if (await wasOvertaken(registry, name, restart)) {
@@ -149,6 +163,9 @@ async function startAgain(
           ? `${name} was started by somebody else while it was restarting, and runs.`
           : `${name} was stopped while it was restarting, so it wasn't started again.`,
       );
+    }
+    if (error instanceof InstallFailed) {
+      throw new InstallFailed(`${name} was stopped to start again.\n${reason}`);
     }
     const now = findByName(await registry.read(), name);
     if (failedRestart(now)) throw new PortmatesError(ended(await context.readOutput(name)));

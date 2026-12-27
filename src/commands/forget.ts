@@ -118,7 +118,7 @@ function whyFinished(checkout: Checkout, { main }: Finished): string {
 export async function whyKept(context: Context, { name, dir }: Checkout): Promise<string | null> {
   const checkout = findByName(await context.registry.read(), name);
   if (checkout.dir !== dir) return "another folder has that name now";
-  if (context.isRunning(checkout)) return "it was started just now";
+  if (context.isRunning(checkout) || isBetween(checkout)) return "it was started just now";
   const verdict = await isFinished(checkout);
   if (verdict) return null;
   return verdict === null

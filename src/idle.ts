@@ -1,4 +1,5 @@
 import { ESTABLISHED, LISTEN, type Look, readSockets, type Socket } from "./idle/connections.ts";
+import { isInstalling } from "./registry.ts";
 import { type Checkout, IDLE_HOURS, type Registry, staysOn } from "./types.ts";
 
 export interface IdleOptions {
@@ -142,7 +143,12 @@ export class IdleWatch {
     const { checkouts, idleHours = IDLE_HOURS } = await registry.read();
     const watched = checkouts.filter(
       (checkout) =>
-        idleHours > 0 && checkout.run?.background && !checkout.run.stop && !staysOn(checkout),
+        idleHours > 0 &&
+        checkout.run?.background &&
+        !checkout.run.stop &&
+        !staysOn(checkout) &&
+        // Nobody can use it yet.
+        !isInstalling(checkout),
     );
     const entries = watched.map((checkout) => {
       const key = `${checkout.name} ${checkout.run?.pid} ${checkout.run?.startedAt}`;

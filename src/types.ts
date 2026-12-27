@@ -80,6 +80,38 @@ export interface LastRun extends StartCommand {
   idleHours?: number;
 }
 
+/** The packages that a worktree's run installs before its command starts. */
+export interface RunInstall {
+  command: string[];
+  /** The folder with the lockfile. */
+  dir: string;
+  startedAt: number;
+  /** Missing while it goes on. Then the run hasn't started its own command yet. */
+  endedAt?: number;
+  /** What starts after it. */
+  next: StartCommand;
+  /** Another project of the same worktree installs there now, and this one waits for that. */
+  waits?: true;
+}
+
+/** What Portmates installed in a worktree last. What a person installed isn't recorded. */
+export interface Installed {
+  /** The folder with the lockfile. */
+  dir: string;
+  at: number;
+  /** The hash of the lockfile that it went by. Missing: it didn't get to its end. */
+  lockfile?: string;
+  /** What it left there, to notice a later install by somebody else. Missing: it was cut off. */
+  folder?: InstalledFolder;
+}
+
+export interface InstalledFolder {
+  /** Which node_modules this is, and when a package manager last wrote its own notes there. */
+  id: string;
+  /** When something was last added to node_modules itself, or taken out. */
+  changedAt: number;
+}
+
 /** One folder on disk: a repository, or one of its git worktrees. */
 export interface Checkout {
   /** A single DNS label, unique in the registry: "shop", "shop-fix-login". */
@@ -115,6 +147,8 @@ export interface Checkout {
     canRestart?: true;
     /** The id of the restart that it came from. */
     restart?: string;
+    /** Only in a worktree whose packages Portmates installs, or has installed, for this run. */
+    install?: RunInstall;
   } | null;
   /** The last restart. It stays until the next run that doesn't come from it. */
   restart?: Restart;
@@ -125,6 +159,13 @@ export interface Checkout {
    * `portmates setup --worktrees`. Not in `setup`, which an older Portmates writes anew.
    */
   worktreeScript?: string;
+  /**
+   * This main checkout's worktrees install their packages when they start, chosen with
+   * `portmates setup --install-in-worktrees`.
+   */
+  installInWorktrees?: true;
+  /** Only of a worktree. */
+  installed?: Installed;
   /** Chosen with `portmates setup --port`. Counts while no portmates.json names its ports: see portsOf. */
   chosenPort?: number;
   /** Missing for a project that hasn't run since Portmates began to keep this. */
@@ -197,6 +238,24 @@ export interface Registry {
   setSetup(name: string, setup: Setup): Promise<void>;
   /** What the worktrees of this main checkout start with. Null: as it is started itself. */
   setWorktreeScript(name: string, script: string | null): Promise<void>;
+  /** Whether the worktrees of this main checkout install their packages when they start. */
+  setInstallInWorktrees(name: string, install: boolean): Promise<void>;
+  /**
+   * Notes that this run is about to install packages. False when another project's run is
+   * doing that in the same folder: this one then has to wait, and ask again.
+   */
+  noteInstalling(
+    name: string,
+    pid: number,
+    install: RunInstall,
+    background: boolean,
+  ): Promise<boolean>;
+  /** How that ended. `isReady`: the project's command can start. Without `installed`: it only waited. */
+  noteInstalled(
+    name: string,
+    pid: number,
+    how: { isReady: boolean; installed?: Installed },
+  ): Promise<void>;
   /** Null: back to how it is without a choice. A running project keeps its ports until its next run. */
   setPort(name: string, port: number | null): Promise<void>;
   setKeepOn(name: string, keepOn: boolean): Promise<void>;
@@ -235,9 +294,9 @@ export interface Program {
 
 /**
  * What a project is doing. "silent": running for a while, but not answering on
- * every port. "failed": stopped, and its last run was a background one that failed.
+ * every port. "installing": its packages, before its command starts. "failed": stopped, and its last run was a background one that failed.
  */
-export type ProjectState = "ready" | "starting" | "silent" | "stopped" | "failed";
+export type ProjectState = "installing" | "ready" | "starting" | "silent" | "stopped" | "failed";
 
 /** A running project's own programs answer on other ports than it should. */
 export interface WrongPort {

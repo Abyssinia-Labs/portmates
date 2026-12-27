@@ -15,7 +15,9 @@ import { managerFor } from "./dependencies.ts";
 import { findWrongPort, printable } from "./elsewhere.ts";
 import { outputFile } from "./paths.ts";
 import {
+  beganAt,
   isAlive,
+  isInstalling,
   isScriptName,
   nameFor,
   probe,
@@ -205,6 +207,7 @@ async function lookAtProjects(
       if (running.includes(checkout)) {
         // What is kept is from an earlier run when this one has a terminal.
         const hasOutput = (run ?? restart)?.background === true && outputs.has(name);
+        if (isInstalling(checkout)) return { ...about, state: "installing", hasOutput };
         const since = restartingSince(checkout);
         const silent = await silentApps(checkout);
         // Its old server may still answer.
@@ -248,7 +251,8 @@ export const lastUsed = ({ run, lastRun }: Checkout): number =>
 
 const byName = (a: Checkout, b: Checkout): number => (a.name < b.name ? -1 : 1);
 
-const isYoung = (checkout: Checkout): boolean => Date.now() - runningSince(checkout) < STARTING_MS;
+const isYoung = ({ run }: Checkout): boolean =>
+  run !== null && Date.now() - beganAt(run) < STARTING_MS;
 
 /** The apps of a running project that don't answer. */
 export async function silentApps({ ports }: Checkout): Promise<PortMapping[]> {

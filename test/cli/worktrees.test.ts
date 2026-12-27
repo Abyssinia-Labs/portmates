@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { Context } from "../../src/commands/context.ts";
-import type { DashboardOptions } from "../../src/dashboard.ts";
+import { type DashboardOptions, InstallFirst } from "../../src/dashboard.ts";
 import { findStart, lookForStart } from "../../src/status.ts";
 import { type Checkout, PortmatesError } from "../../src/types.ts";
 import { folder, git, repository, tempFolder } from "../registry/helpers.ts";
@@ -109,6 +109,93 @@ test("setup --worktrees shows, changes and takes back only that choice", async (
   assert.match(later.out, /\nshop-fix runs now, so this applies there at the next start\.\n$/);
   await portmates("setup", "--worktrees", "none");
   assert.deepEqual(await of(), [undefined, undefined, undefined, undefined]);
+});
+
+test("setup --install-in-worktrees is one choice of its own for a main checkout", async (t) => {
+  const { portmates, find, running, listed, context, root, registry } = await setUp(t);
+  const command = "bun install --frozen-lockfile";
+  const before = await portmates("setup");
+  assert.match(before.out, /\n {2}Packages {3}not installed in worktrees {2}\(--install-in/);
+  assert.equal((await listed("shop")).installInWorktrees, false);
+  const on = await portmates("setup", "shop", "--install-in-worktrees", "on");
+  assert.deepEqual(on, {
+    code: 0,
+    out: `The worktrees of shop install their packages when they start: ${command}\n`,
+    err: "",
+  });
+  assert.equal((await find("shop")).installInWorktrees, true);
+  assert.equal((await listed("shop")).installInWorktrees, true);
+  assert.equal((await listed("shop-fix")).installInWorktrees, false, "it is the main one's");
+  for (const others of [["--start", "dev"], ["--none"], ["--worktrees", "dev"]]) {
+    const { out } = await portmates("setup", ...others);
+    assert.match(out, /\n {2}Packages {3}installed when a worktree starts: bun install --frozen/);
+  }
+  running.add("shop-fix");
+  const again = await portmates("setup", "--install-in-worktrees", "on");
+  assert.match(again.out, /\nshop-fix runs now, so this applies there at the next start\.\n$/);
+  const off = await portmates("setup", "--install-in-worktrees", "off");
+  assert.match(off.out, /^The worktrees of shop don't install their packages by themselves\./);
+  assert.equal("installInWorktrees" in (await find("shop")), false);
+
+  const checkouts = JSON.stringify((await registry.read()).checkouts);
+  const fails = async (code: number, message: RegExp, ...argv: string[]) => {
+    const result = await portmates("setup", ...argv);
+    assert.deepEqual([result.code, result.out], [code, ""]);
+    assert.match(result.err, message);
+    assert.equal(JSON.stringify((await registry.read()).checkouts), checkouts);
+  };
+  await fails(2, /takes on or off/, "--install-in-worktrees", "yes");
+  for (const which of ["on", "off"]) {
+    await fails(
+      1,
+      new RegExp(
+        `shop-fix is a worktree\\..*: portmates setup shop --install-in-worktrees ${which}\\n$`,
+      ),
+      ...["shop-fix", "--install-in-worktrees", which],
+    );
+  }
+  context.cwd = folder(root, "plain");
+  await fails(
+    1,
+    /isn't in a git repository, so it has no worktrees/,
+    "--install-in-worktrees",
+    "on",
+  );
+  await registry.remove("shop");
+  context.cwd = join(root, "fix");
+  const unknown = await portmates("setup", "--install-in-worktrees", "on");
+  assert.match(unknown.err, /: cd .*shop.* && portmates setup --install-in-worktrees on\n$/);
+});
+
+test("the dashboard's answer installs once, or always for that project's worktrees", async (t) => {
+  const { portmates, context, find, main, tree, starts } = await setUp(t);
+  for (const dir of [main, tree]) {
+    const needs = { scripts: SCRIPTS, dependencies: { vite: "7" } };
+    writeFileSync(join(dir, "package.json"), JSON.stringify(needs));
+  }
+  context.terminal = {} as NonNullable<Context["terminal"]>;
+  const start = { command: ["vite"], cwd: tree };
+  const first = `startInBackground shop-fix: vite in ${tree}, installing first`;
+  context.runDashboard = async ({ startProject, readInstall }) => {
+    const fix = await find("shop-fix");
+    assert.deepEqual(await readInstall(await find("shop")), [
+      "bun",
+      "install",
+      "--frozen-lockfile",
+    ]);
+    await assert.rejects(startProject(fix, start), InstallFirst);
+    assert.deepEqual(starts(), []);
+    await startProject(fix, start, "once");
+    assert.deepEqual(starts(), [first]);
+    assert.equal((await find("shop")).installInWorktrees, undefined);
+    await startProject(fix, start, "always");
+    assert.deepEqual(starts(), [first]);
+    assert.equal((await find("shop")).installInWorktrees, true);
+    await startProject(fix, start);
+    assert.deepEqual(starts(), [first.replace(", installing first", "")], "the run decides that");
+    return 0;
+  };
+  assert.deepEqual(await portmates(), { code: 0, out: "", err: "" });
 });
 
 test("setup --worktrees refuses what can't be chosen, and changes nothing", async (t) => {

@@ -14,6 +14,7 @@ import type {
 } from "../types.ts";
 import { ART_COLUMNS, artLines } from "./art.ts";
 import { canSayYes, goingOf, offerLines, offerWords, sureLines, sureWords } from "./folders.ts";
+import { installingWords, installWords } from "./install.ts";
 import type { Rgb } from "./keys.ts";
 import { type Output, type Page, plain, visible } from "./output.ts";
 import {
@@ -322,6 +323,7 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
   const rule = line(faint("─".repeat(columns)));
   const message = state.message ? messageLines(state.message, screen) : [rule];
   const { makeMain, toggle, mark } = can(setup);
+  const { installs } = choice ?? {};
   let marks = "start in worktrees";
   if (choice?.worktrees === selected) {
     marks = choice.main === selected ? "let worktrees follow the main one" : "not in worktrees";
@@ -331,6 +333,9 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
     ...(makeMain ? [key("m", "make it the main one")] : []),
     ...(toggle ? [key("space", "start alongside")] : []),
     ...(mark ? [key("w", marks)] : []),
+    ...(installs
+      ? [key("i", installs.isOn ? "don’t install in worktrees" : "install in worktrees")]
+      : []),
     ...(choice ? [key("enter", "save")] : []),
     key("esc", "cancel"),
   ];
@@ -349,15 +354,35 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
   while (about.length < Math.max(ABOUT_LINES, longest)) about.push(BLANK);
   const below = [...message, ...flow(keys, columns)];
   // What there is no room for goes in this order, until the list has a few lines.
+  let packages = installs ? [BLANK, installLine(installs, screen)] : [];
   let middle = [rule, ...about];
   let above = [title, BLANK, ...intro.map((text) => line(span(`  ${text}`))), BLANK];
-  const room = () => rows - above.length - middle.length - below.length;
+  const room = () => rows - above.length - packages.length - middle.length - below.length;
   const enough = Math.min(LIST_LINES, body.lines.length);
   if (room() < enough) above = [title];
+  if (room() < enough) packages = packages.slice(1);
   if (room() < enough) middle = [];
+  if (room() < 1) packages = [];
   const list = listLines(body, Math.max(0, room()));
-  while (list.length < room()) list.push(BLANK);
+  const free = room() - list.length;
+  // Right below the scripts, wherever those end.
+  list.push(...packages);
+  for (let i = 0; i < free; i++) list.push(BLANK);
   return [...above, ...list, ...middle, ...below];
+}
+
+/** Whether the worktrees install their packages when they start. */
+function installLine({ isOn, command }: NonNullable<Choice["installs"]>, screen: Screen): Line {
+  const at = scriptColumns(screen, true);
+  const words = isOn ? "✓ Install at start" : "Not installed";
+  const spans = [span(`  ${cut("Packages of worktrees", at.starts - 3)}`.padEnd(at.starts))];
+  spans.push(isOn ? span(words, { color: "cyan" }) : faint(words));
+  if (at.runs !== null) {
+    const runs = command ? clean(typed(command)) : "nothing without a lockfile";
+    spans.push(span(" ".repeat(at.runs - lineWidth(spans))));
+    spans.push(faint(cutEnd(runs, screen.columns - at.runs)));
+  }
+  return line(...spans);
 }
 
 /** Where the columns begin. Narrow ones have no room for what the scripts run. */
@@ -765,7 +790,10 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   spans.push(span(word, colored));
   const quiet: Style = selected ? {} : { faint: true };
   const uses =
-    row.kind === "project" && isRunning(row.project) && !isRestarting(state, row.project);
+    row.kind === "project" &&
+    isRunning(row.project) &&
+    row.project.state !== "installing" &&
+    !isRestarting(state, row.project);
   const usage = uses ? row.project.usage : undefined;
   // On the right, so that a bigger number is a longer one.
   if (at.memory !== null && uses) {
@@ -847,6 +875,8 @@ function describe(row: Row, state: State) {
     case "ready":
       if (broken) return { symbol: "▲", word: `Ready, ${broken} failed`, color: yellow, startedAt };
       return { symbol: "●", word: "Ready", color: "cyan" as const, startedAt };
+    case "installing":
+      return { symbol: "◌", word: "Installing", color: yellow, startedAt };
     case "starting":
       return { symbol: "◌", word: "Starting", color: yellow, startedAt };
     case "silent":
@@ -994,6 +1024,17 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
         : worktreeLines(checkout, detail)),
       ...finishedLines(row.project, state, detail, room),
       ...loginLines(checkout, state, detail, room),
+    ];
+  }
+  const { install } = checkout.run ?? {};
+  if (row.project.state === "installing" && install) {
+    const words = installingWords(mainOf(checkout, state.status));
+    return [
+      title,
+      ...wrap(words, screen.columns - 2).map((each) => line(span(`  ${each}`))),
+      detail("Installs", typed(install.command)),
+      detail("Starts", typed(install.next.command), ", after that"),
+      ...places,
     ];
   }
   if (isRestarting(state, row.project)) {
@@ -1258,8 +1299,11 @@ export const worktreesStart = ({ mainDir, worktreeScript }: Checkout): string | 
     : `start with ${clean(worktreeScript)}`;
 
 function worktreeLines(checkout: Checkout, detail: Detail): Line[] {
-  const words = worktreesStart(checkout);
-  return words === null ? [] : [detail("Worktrees", words)];
+  const start = worktreesStart(checkout);
+  const installs = checkout.mainDir === undefined && checkout.installInWorktrees === true;
+  if (!installs) return start === null ? [] : [detail("Worktrees", start)];
+  const words = start === null ? " when they start" : `, and ${start}`;
+  return [detail("Worktrees", `install their packages${words}`)];
 }
 
 /** That a worktree doesn't have the script that was chosen for it, so nothing starts there. */
@@ -1372,6 +1416,17 @@ function questionLines(question: Question, state: State, screen: Screen): Line[]
     wrap(words, room).map((each) => line(span(`  ${each}`, style)));
   const red: Style = { bold: true, color: "red" };
 
+  if (question.kind === "start" && question.install) {
+    const { title, why, command, note } = installWords(question, question.install);
+    return [
+      ...text(title, { bold: true }),
+      ...text(why),
+      BLANK,
+      ...text(command, { color: "cyan" }),
+      BLANK,
+      ...text(note, { faint: true }),
+    ];
+  }
   if (question.kind === "stopProgram") return programQuestion(question.row, screen, text, red);
   if (question.kind === "move") return moveQuestion(question, screen, text);
   if (question.kind === "setAutostart") return loginQuestion(question, text);
@@ -1594,6 +1649,11 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
   const { question } = state;
   if (question?.kind === "forget") {
     return flow([key("y", "forget it"), key("esc", "keep it")], columns);
+  }
+  if (question?.kind === "start" && question.install) {
+    const { main } = question.install;
+    const always = main === null ? [] : [key("a", `always do that for ${clean(main)}’s worktrees`)];
+    return flow([key("y", "install and start"), ...always, key("esc", "don’t")], columns);
   }
   if (question?.kind === "start") {
     const { checkout, start: how } = question;

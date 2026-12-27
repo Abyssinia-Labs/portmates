@@ -6,6 +6,7 @@ import type { Script } from "../status.ts";
 import type { Checkout, Program, ProjectStatus, StartCommand, Status } from "../types.ts";
 import type { Look } from "../worktree-folder.ts";
 import { canSayYes, goingOf } from "./folders.ts";
+import { answerInstall, type InstallAnswer, type InstallOffer, installingText } from "./install.ts";
 import type { Key } from "./keys.ts";
 import { type Output, openOutput, type Page, scroll } from "./output.ts";
 import {
@@ -13,6 +14,7 @@ import {
   mainName,
   makeMain,
   markForWorktrees,
+  markInstalls,
   moveInSetup,
   openSetup,
   type SavedChoice,
@@ -27,6 +29,9 @@ export interface StartAction {
   kind: "start";
   checkout: Checkout;
   start: StartCommand & { guessed: boolean };
+  /** Its packages have to be installed first. That is the question then, with this answer. */
+  install?: InstallOffer;
+  answer?: InstallAnswer;
 }
 
 /** Stops a program that Portmates didn't start, and starts its project in its place. */
@@ -295,6 +300,8 @@ export const isBeingStarted = (state: State, { checkout }: ProjectStatus): boole
 /** From the key until it answers again. */
 export const isRestarting = (state: State, project: ProjectStatus): boolean =>
   isRunning(project) &&
+  // Then it says that instead, and for how long.
+  project.state !== "installing" &&
   (project.restartingSince !== undefined ||
     state.busy.includes(`restart ${project.checkout.name}`));
 
@@ -702,6 +709,14 @@ export function choices(state: State): Choices {
     if (family.isOpen || goesBack) found.fold = family;
   }
   if (row.kind === "family") return found;
+  if (row.project.state === "installing") {
+    // Until its command starts there is nothing else to do with it.
+    if (row.project.hasOutput) found.output = row.project.checkout;
+    if (!isStopping(state, row)) {
+      found.stop = { kind: "stopProject", checkout: row.project.checkout };
+    }
+    return found;
+  }
   const { checkout, start, hasOutput, gone, wrongPort } = row.project;
   const isSaving = state.busy.includes(`saveSetup ${checkout.name}`);
   if (hasOutput) found.output = checkout;
@@ -779,6 +794,10 @@ export function press(before: State, key: Key, page: Page): Step {
       }
     }
     if (key.kind === "escape" || letter === "n") return only({ ...state, question: null });
+    if (state.question.kind === "start" && state.question.install) {
+      const answered = answerInstall(state.question, letter);
+      return answered ? begin({ ...state, question: null }, answered) : only(state);
+    }
     if (letter !== "y") return only(state);
     return begin({ ...state, question: null }, state.question);
   }
@@ -895,15 +914,16 @@ function pressInSetup(state: State, setup: Setup, key: Key): Step {
   if (letter === "m") return only(makeMain(setup));
   if (letter === " ") return only(toggle(setup));
   if (letter === "w") return only(markForWorktrees(setup));
+  if (letter === "i") return only(markInstalls(setup));
   return { state, action: null };
 }
 
 /** The state once the scripts for the setup that was opened are known. */
-export function withSetup(state: State, scripts: Script[]): State {
+export function withSetup(state: State, scripts: Script[], install: string[] | null = null): State {
   if (!state.setup || !state.status) return state;
   const { name } = state.setup.checkout;
   if (scripts.length > 0) {
-    const setup = withScripts(state.setup, scripts, state.status);
+    const setup = withScripts(state.setup, scripts, state.status, install);
     return setup ? { ...state, setup } : { ...state, setup, message: unsaved(name) };
   }
   const text =
@@ -947,7 +967,7 @@ export function pressAll(
 /** Whether this letter is a key that only counts when it was pressed on its own. */
 function isDeliberate(letter: string, { question, output, setup, search }: State): boolean {
   if (question || output || search !== null) return false;
-  return (setup ? "mw " : "rRceXmil").includes(letter);
+  return (setup ? "mwi " : "rRceXmil").includes(letter);
 }
 
 function move(state: State, by: number): State {
@@ -1090,7 +1110,9 @@ function stillTrue(message: Message, status: Status): Message | null {
       // Another run isn't the one that was started, and may be in a terminal.
       if (!running.includes(null)) {
         const now = running.join("\n");
-        return seen === undefined || seen === now ? { ...message, seen: now } : null;
+        const projects = started.flatMap((name) => find(name) ?? []);
+        const text = error ? message.text : (installingText(projects) ?? done(action));
+        return seen === undefined || seen === now ? { ...message, text, seen: now } : null;
       }
       // It never ran, and the message is the reason.
       if (error && seen === undefined) return message;
@@ -1365,7 +1387,13 @@ function done(action: Action): string {
       const { worktrees = null } = action.choice;
       const isNew = worktrees !== (action.checkout.worktreeScript ?? null);
       const where = isNew ? ", and in its worktrees" : "";
-      return `Saved what starts with ${clean(action.checkout.name)}${where}.${next}`;
+      const { installs } = action.choice;
+      const isOther =
+        installs !== undefined && installs !== (action.checkout.installInWorktrees === true);
+      const packages = isOther
+        ? ` Its worktrees ${installs ? "install their packages when they start" : "no longer install their packages by themselves"}.`
+        : "";
+      return `Saved what starts with ${clean(action.checkout.name)}${where}.${packages}${next}`;
     }
     case "forget":
       if (action.gone) return `Forgot ${clean(action.checkout.name)}.`;

@@ -15,9 +15,10 @@ import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { failedInstall, InstallFailed } from "./install.ts";
 import { outputFile } from "./paths.ts";
 import { isRunning, openRegistry } from "./registry.ts";
-import { type Checkout, PortmatesError, type StartCommand } from "./types.ts";
+import { type Checkout, PortmatesError, type RunInstall, type StartCommand } from "./types.ts";
 
 /** Longer than the registry's lock and the checks before a command starts can take together. */
 const START_MS = 20_000;
@@ -37,16 +38,33 @@ const MARK = "\x1e";
  */
 const NEW_LINE = `${MARK}\n`;
 
+/** Mostly about the packages of a worktree, which a run can install before its command starts. */
+export interface StartWishes {
+  /** The id of the restart that this start is a part of. */
+  restart?: string;
+  /** Install them this time, whatever is chosen for the project. */
+  isAsked?: boolean;
+  /** Ctrl-C while they are installed stops that, and the project then doesn't start. */
+  endsWithCtrlC?: boolean;
+  /** Don't wait for the end of that: the project then starts by itself, or shows as failed. */
+  leavesInstall?: boolean;
+  /** Called once when it begins, and once more when it has ended well. */
+  onInstall?(name: string, install: RunInstall): void;
+}
+
 /**
  * Starts a project and its extras without a terminal, so that they go on when the
- * program that asked for it ends. Resolves once the run is recorded in the registry.
+ * program that asked for it ends. Resolves once its command has started, so after its
+ * packages were installed, if that is needed and chosen.
  */
 export async function startInBackground(
   checkout: Checkout,
   start: StartCommand,
   /** What the project gets: that of whoever asks, unless it isn't what a terminal has. */
   environment: NodeJS.ProcessEnv = process.env,
+  wishes: StartWishes = {},
 ): Promise<void> {
+  const { endsWithCtrlC = false, leavesInstall = false, onInstall } = wishes;
   const { name } = checkout;
   await refuseRunning(name);
   const folder = await stat(start.cwd).catch(() => null);
@@ -65,8 +83,9 @@ export async function startInBackground(
   const ownFile = `${file}.${randomUUID()}`;
   // Appending, so that the file can be shortened while the project writes.
   const output = await open(ownFile, "ax+", 0o600);
+  let stopInstall: (() => void) | null = null;
   try {
-    const child = launch(start, output.fd, ownFile, environment);
+    const child = launch(start, output.fd, ownFile, environment, wishes);
     const ended = new Promise<void>((resolve, reject) => {
       child.once("exit", () => resolve());
       child.once("error", reject);
@@ -78,13 +97,36 @@ export async function startInBackground(
     });
     watched.catch(() => {});
 
-    const deadline = Date.now() + START_MS;
+    let deadline = Date.now() + START_MS;
+    let told: "nothing" | "begin" | "end" = "nothing";
     while (state === "waiting") {
-      // With `start` in it, the command has really started.
       const { checkouts } = await openRegistry().read();
-      if (checkouts.some(({ run }) => run?.pid === child.pid && run?.start)) {
+      const run = checkouts.find((one) => one.run?.pid === child.pid)?.run;
+      const install = run?.install;
+      if (install && !install.waits && told === "nothing") {
+        told = "begin";
+        const { endedAt: _, ...begun } = install;
+        onInstall?.(name, begun);
+      }
+      if (install?.endedAt !== undefined && told === "begin") {
+        told = "end";
+        onInstall?.(name, install);
+      }
+      // With `start` in it, the command has really started.
+      if (run?.start || (install && leavesInstall)) {
         child.unref();
         return;
+      }
+      if (install && install.endedAt === undefined) {
+        // That has a limit of its own.
+        deadline = Date.now() + START_MS;
+        if (endsWithCtrlC && !stopInstall) {
+          stopInstall = () => {
+            const stop = openRegistry().noteStop(name, child.pid as number, "one");
+            void stop.catch(() => {}).then(() => child.kill("SIGTERM"));
+          };
+          process.once("SIGINT", stopInstall);
+        }
       }
       if (Date.now() > deadline) {
         child.kill("SIGTERM");
@@ -99,11 +141,15 @@ export async function startInBackground(
     if (child.exitCode === 0) return;
     // Another start was quicker.
     await refuseRunning(name);
+    const said = withoutMarks(text(tail(output.fd, SHOWN).bytes));
+    const aboutPackages = failedInstall(name, said);
+    if (aboutPackages !== null) throw new InstallFailed(aboutPackages);
     const lines = lastLines(output.fd);
     throw new PortmatesError(
       lines ? `${name} didn't start:\n${lines}` : `${name} didn't start, and didn't say why.`,
     );
   } finally {
+    if (stopInstall) process.off("SIGINT", stopInstall);
     await output.close();
     await rm(ownFile, { force: true });
   }
@@ -195,13 +241,16 @@ function launch(
   output: number,
   ownFile: string,
   environment: NodeJS.ProcessEnv,
+  { isAsked = false, restart }: StartWishes,
 ): ChildProcess {
   const { command, cwd, extras = [] } = start;
   // cli.ts next to this file, or cli.js in the build.
   const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
   const cli = fileURLToPath(new URL(`./cli.${extension}`, import.meta.url));
   // Set when asked from a terminal that some project opened: this isn't part of that one.
-  const { PORTMATES_PORTS: _, PORTMATES_EXTRAS: __, PORTMATES_RUN: ___, ...env } = environment;
+  const env = { ...environment };
+  for (const own of ["PORTS", "EXTRAS", "RUN", "INSTALL", "RESTART"])
+    delete env[`PORTMATES_${own}`];
   return spawn(process.execPath, ["--no-warnings", cli, "run", "--", ...command], {
     cwd,
     env: {
@@ -209,6 +258,8 @@ function launch(
       PORTMATES_BACKGROUND: "1",
       PORTMATES_OUTPUT: ownFile,
       ...(extras.length > 0 && { PORTMATES_EXTRAS: JSON.stringify(extras) }),
+      ...(isAsked && { PORTMATES_INSTALL: "1" }),
+      ...(restart !== undefined && { PORTMATES_RESTART: restart }),
     },
     detached: true,
     stdio: ["ignore", output, output],

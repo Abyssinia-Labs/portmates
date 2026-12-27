@@ -289,7 +289,7 @@ describe("the screens in docs/dashboard.md", () => {
   });
 
   it("restarting, and in a window without the times", () => {
-    assert.deepEqual(lines(after(restarting, "down")), example(47));
+    assert.deepEqual(lines(after(restarting, "down")), example(49));
     const narrow = lines(after(restarting, "down"), 60).join("\n");
     assert.match(narrow, /› ◌ shop +3000 +Restarting\n/);
   });

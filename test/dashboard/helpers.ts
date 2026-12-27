@@ -927,6 +927,7 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
       projects: projects.filter(({ checkout }) => checkout.name !== name),
     })),
     readScripts: async () => SCRIPTS,
+    readInstall: async () => null,
     saveSetup: note("saveSetup", (status, { name }: Checkout, _: SavedChoice) =>
       changing(status, [name], (checkout) => ({
         checkout: { ...checkout, setup: { extras: [CONVEX] } },

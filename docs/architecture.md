@@ -17,6 +17,7 @@ change it there instead of working around it, and look at every part that uses i
 | Release               | `README.md`, `CHANGELOG.md`, `package.json`, `.github/`                                               | `test/release/`               |
 | Agent skill           | `skill/`, `src/commands/skill.ts`                                                                     | `test/skill/`                 |
 | Updating              | `src/commands/update.ts`, `src/commands/package-managers.ts`                                          | `test/update/`                |
+| Packages of worktrees | `src/dependencies.ts`, `src/install.ts`, `src/installer.ts`, `src/dashboard/install.ts`               | `test/runner/`, `test/cli/`   |
 | Memory and CPU        | `src/usage.ts`                                                                                        | `test/cli/`                   |
 | Finished worktrees    | `src/finished.ts`                                                                                     | `test/finished/`, `test/cli/` |
 | Deleting folders      | `src/worktree-folder.ts`, `src/working-folders.ts`, `src/commands/delete-folders.ts`                  | `test/folders/`, `test/cli/`  |
@@ -224,7 +225,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   the registry and `planStart` (`src/commands/start.ts`), which `portmates start` uses too. A
   guessed command is asked about, as in the dashboard. A folder that is gone, an unknown
   command, missing dependencies and a wrong port each get a page that says what to do, without
-  a button.
+  a button. Where a person chose that worktrees install their packages, there is a button, and the
+  page names the install command too. The proxy never asks for an install of its own.
 - **The button** is a form that posts to `/.portmates/start` at the project's own address. The
   proxy answers everything at that path itself, whether the project runs or not, and passes
   nothing of it on. A GET there leads to `/`. WebSockets get 400.
@@ -234,7 +236,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   - The connection belongs to the user whose proxy this is. The kernel's list of TCP connections
     has the user of each end (`Socket.uid` in `src/idle/connections.ts`). Every program can send
     any header, and other users can reach the port too. When it can't be told, it is refused.
-  - The token in the form was made by this proxy for this project, folder, port and command,
+  - The token in the form was made by this proxy for this project, folder, port, command and
+    install command,
     less than an hour ago, and wasn't used yet. A token is signed with a key that is only in
     memory. So nothing has to be kept for one that is only given out, and asking for many
     pages can't push others out. With a token that is too old, the page comes again with a new one.
@@ -339,7 +342,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
     only checked again now and then, so that this costs next to nothing too.
     Stopping always looks afresh.
   - ready: every private port answers on 127.0.0.1. starting: not yet, in the
-    first 60 seconds. silent: not after that.
+    first 60 seconds. silent: not after that. installing: its packages are installed first, and
+    the 60 seconds count from the end of that.
   - A program from outside is named after the project its folder belongs to, as
     the registry would name it; without one, after its command.
 - **Stopping a project** sends SIGTERM to its `portmates run`, which ends what it
@@ -397,7 +401,8 @@ Each part is tested against small fakes of the others, kept in its own test fold
   session of its own, with stdin closed off. It is an ordinary run in every other
   way: same registry entry, same stopping, same checks. `PORTMATES_BACKGROUND=1`
   tells it that it is one; the project itself doesn't get to see that variable.
-- It resolves when the registry holds the new process. If that ends before, the
+- It resolves when the registry holds the new process and its command, so after an install of its
+  packages, unless asked to leave that (`InstallWishes`). If it ends before, the
   error has the last lines it printed. Starting one that already runs is an error.
 - The environment is that of the program that asks, except for a start from a project's page (see
   "Starting from the page"). Variables typed in front of
@@ -634,9 +639,13 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
   `portmates resume` offers it. Status and the proxy call it restarting until it answers.
 - **Before anything is stopped**, it is looked at whether it could be started again: the folder,
   the port in braces and a worktree's packages. If not, the project goes on as it is.
+- **In a worktree that installs its packages**, a restart does that too, when they are gone or the
+  lockfile changed. It then counts as installing instead of restarting, for the dashboard, `list` and
+  the page at its address. That can take longer than the 60 seconds, after which it is a start like
+  any other. While it installs it can be stopped, but not restarted.
 - **Others in between:** a person's stop removes `restart`. A run with an `id` that isn't there any
   more is refused, so the project stays stopped. The same when somebody started it meanwhile.
-  `start` says that it restarts, and `forget` refuses.
+  `start` says that it restarts, and `forget` refuses, also with the folder.
 - **It isn't a stop:** it calls no `noteStop`, so the ports aren't given back, and it means nothing for
   `resume`, unused projects or finished worktrees. What was chosen for the project stays.
 - **When it doesn't come back**, that is a run that failed, as after a start. When the new run
@@ -729,7 +738,8 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
   choice for this folder, "worktrees" for one for all worktrees, "last", "main" or "package"),
   `missingScript` (the script chosen for all worktrees that this one doesn't have; `start` is null
   then, and nothing starts without a command), `worktreeScript` (on a main checkout, what was
-  chosen for its worktrees), `elsewhere` (the
+  chosen for its worktrees), `installInWorktrees` (on a main checkout, whether those install their
+  packages when they start), `elsewhere` (the
   ports it answers on instead of its own), `keepOn` (never stopped for being unused),
   `autostart` (starts at login), `idleStopped` (its last run was stopped for being unused),
   `restarting` (it was stopped to start again, and doesn't answer yet; `state` is `starting` then) and
@@ -795,10 +805,45 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
   checkout has a lockfile and dependencies, but no `node_modules` in its top folder.
   Yarn's Plug'n'Play (`.pnp.cjs`) has none on purpose.
 - **In a linked worktree**, `start`, `resume` and the dashboard refuse, and give the
-  install command for its lockfile, one that leaves the lockfile as it is.
+  install command for its lockfile, one that leaves the lockfile as it is. Unless a person chose
+  that Portmates runs it, see below.
 - **Elsewhere, and for `portmates run`**, it is only a warning: there the project
   fails by itself, or a person is looking at it.
-- Portmates never installs anything itself. No programs are started to find this out.
+- No programs are started to find this out.
+
+### Installing them in worktrees
+
+`src/install.ts` tells whether something has to be installed, and has the words for it.
+`src/installer.ts` does it.
+
+- **The choice** is `installInWorktrees` on the main checkout: `portmates setup
+  --install-in-worktrees on`, or `i` in the dashboard's setup. It is kept apart from `setup`, as
+  `worktreeScript` is, and for the same reason. In a worktree it is refused, saying where to run
+  it, and outside git too. The dashboard can also say yes for one start (`PORTMATES_INSTALL`).
+- **The run does it**, before its command: `portmates run` itself, in the background or not. So
+  every way to start a project has it, a second start finds a run and does nothing, and stopping
+  it is the ordinary stop. When two projects share one folder of packages, the second waits.
+- **When:** the worktree has none; Portmates began there and didn't finish; or the lockfile isn't
+  the one that Portmates installed from. `installed` in the registry has the folder, the
+  lockfile's SHA-256, and what `node_modules` was then. If somebody installed there since,
+  that is no longer so, and Portmates leaves it alone.
+- **With what:** the command for its lockfile, in the folder that has it. It gets no `PORT`, no port
+  hook and none of Portmates' own variables, except the marker by which leftovers are found, and
+  in the background no stdin, so a question ends it. What it prints goes where the project's
+  output goes, and only its last 3 lines into an error.
+- **`run.install`** has the command, the folder, when it began and what starts afterwards, and
+  `endedAt` once that may begin. `run.start` is only there after that.
+- **Unfinished until the end:** `installed` is written without a hash before the install begins.
+  So one that failed, was stopped or was killed is known at the next start, which removes that
+  `node_modules` first: Bun takes half a package for a whole one. An install that failed because
+  of the lockfile, and changed nothing in packages that were whole, leaves them as they were.
+- **When it fails** the project isn't started, the exit code is 1, and the run counts as failed.
+  Stopping ends the install and everything it started, and the project doesn't start.
+- **Limits:** 15 minutes for the install. The 120 seconds of `start --wait` count from its end. A
+  project isn't stopped for being unused while it installs.
+- The dashboard and the page don't wait for it: they show `Installing`, and it goes on when the
+  dashboard is closed.
+- `forget` drops the record, so half an install in a forgotten worktree isn't recognised later.
 
 ## Stopping what nobody uses
 

@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { isAlive, isRunning } from "./registry.ts";
+import { isAlive, isInstalling, isRunning } from "./registry.ts";
 import { type Checkout, PortmatesError, type Registry, type Restart } from "./types.ts";
 
 /** A restart that takes longer isn't shown as one any more, whatever became of it. */
@@ -101,6 +101,11 @@ export async function beginRestart(registry: Registry, name: string): Promise<Re
             `Once it has ended, start it with: portmates start ${name}`,
         );
       }
+      if (isInstalling(checkout)) {
+        throw new PortmatesError(
+          `${name} installs its packages and starts after that, so there is nothing to restart.`,
+        );
+      }
       if (!run.start) {
         isStarting = true;
         return restart;
@@ -173,7 +178,7 @@ export async function restartInTerminal(
   { id, pid, at }: Restart,
 ): Promise<void> {
   process.kill(pid, RESTART_SIGNAL);
-  const began = performance.now();
+  let began = performance.now();
   for (;;) {
     // Before the look at the registry: it writes there how it ended, and then ends.
     const isUp = isAlive(pid);
@@ -182,6 +187,8 @@ export async function restartInTerminal(
     const { run, restart, lastRun } = checkout ?? {};
     if (run?.restart === id && run.start) return;
     if (restart?.id !== id) throw stoppedMeanwhile(name);
+    // That has a limit of its own.
+    if (checkout && run?.restart === id && isInstalling(checkout)) began = performance.now();
     const hasRun = (lastRun?.startedAt ?? 0) >= at;
     if (hasRun || !isUp) {
       throw new PortmatesError(

@@ -159,8 +159,9 @@ async function startMarked(context: Context): Promise<number> {
       let start: Start | null = null;
       try {
         start = await knownStart(context, checkout);
-        await refuseWithoutDependencies(checkout);
-        const warning = await dependenciesWarning(checkout);
+        const { checkouts } = await registry.read();
+        await refuseWithoutDependencies(checkout, checkouts);
+        const warning = await dependenciesWarning(checkout, checkouts);
         if (warning !== null) err(warning);
         await context.startInBackground(checkout, start);
         out(`Started ${name} in the background with: ${withExtras(start)}`);

@@ -6,7 +6,7 @@ import type { Checkout } from "../types.ts";
 import { type Page, sendPage, sendText } from "./pages.ts";
 import type { Project, Projects } from "./projects.ts";
 import { notRunningPage } from "./start-pages.ts";
-import type { Attempt } from "./starts.ts";
+import type { Attempt, Failure } from "./starts.ts";
 
 /** How long a request that nobody sees a page for waits until the project is back. */
 const WAIT_MS = 10_000;
@@ -181,11 +181,17 @@ export function failedAttempt(checkout: Checkout): Attempt | null {
   const { dir, lastRun } = checkout;
   const { startedAt = restart.at, endedAt, failed = false } = lastRun ?? {};
   const afterMs = endedAt === undefined ? null : endedAt - startedAt;
+  const { installed } = checkout;
+  const isAboutPackages =
+    failed && installed !== undefined && !installed.lockfile && installed.at >= restart.at;
+  let failure: Failure = { kind: "ended", withError: failed, afterMs };
+  if (restart.refused) failure = { kind: "refused" };
+  else if (isAboutPackages) failure = { kind: "packages" };
   return {
     dir,
     start: restart.start,
     at: restart.at,
     run: startedAt,
-    failure: restart.refused ? { kind: "refused" } : { kind: "ended", withError: failed, afterMs },
+    failure,
   };
 }

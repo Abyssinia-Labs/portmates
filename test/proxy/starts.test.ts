@@ -85,6 +85,19 @@ test("plans a start as `portmates start` does", async (t) => {
   const chosen = await planIn(worktree("inn-new", { scripts: { "dev:local": "node local.js" } }));
   assert.ok(chosen.kind === "ready");
   assert.deepEqual([chosen.start.command.at(-1), chosen.start.guessed], ["dev:local", false]);
+  // Its packages: only with a lockfile, and by itself only when that was chosen.
+  const local = { scripts: { "dev:local": "node local.js" }, dependencies: { left: "1.0.0" } };
+  const bare = worktree("inn-bare", local);
+  writeFileSync(join(bare.dir, "package-lock.json"), "{}");
+  const refused = await planIn(bare);
+  assert.ok(refused.kind === "dependencies");
+  assert.deepEqual([refused.needed?.isChosen, refused.needed?.main], [false, "inn"]);
+  inn.installInWorktrees = true;
+  const installs = await planIn(bare);
+  assert.ok(installs.kind === "ready");
+  assert.deepEqual(installs.install, ["npm", "ci"]);
+  delete inn.installInWorktrees;
+
   const missing = await planIn(worktree("inn-old", dev));
   assert.ok(missing.kind === "problem");
   assert.match(missing.message, /^inn-old can't be started: .*start with dev:local/);

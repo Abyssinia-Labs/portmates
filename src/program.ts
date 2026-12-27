@@ -40,8 +40,7 @@ process.exitCode = await main(process.argv.slice(2), {
   registry: openRegistry(),
   isRunning,
   runProject,
-  startInBackground: (checkout, start, restart) =>
-    startInBackground(checkout, start, { ...env, ...(restart && { PORTMATES_RESTART: restart }) }),
+  startInBackground,
   readOutput,
   removeOutput,
   replaceOutput,

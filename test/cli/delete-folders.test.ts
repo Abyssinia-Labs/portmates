@@ -186,6 +186,23 @@ shop-started was kept, because it was started just now.
   assert.deepEqual(await left(), ["shop", "shop-changed", "shop-started", "shop-window"]);
 });
 
+test("one that restarts right then keeps its folder, although nothing runs", async (t) => {
+  const { portmates, context, there, left, dir } = await setUp(t, "a");
+  const { registry } = context;
+  context.confirm = async () => {
+    const start = { command: ["vite"], cwd: dir("a") };
+    const at = Date.now();
+    await registry.setRestart("shop-a", () => ({
+      ...{ id: "r1", pid: process.pid, at, start, background: true },
+    }));
+    return true;
+  };
+  const { out } = await portmates(...ARGS);
+  assert.match(out, /shop-a was kept, because it was started just now\./);
+  assert.deepEqual(there(), ["a"]);
+  assert.deepEqual(await left(), ["shop", "shop-a"]);
+});
+
 test("when git fails, the record stays and the others go on", async (t) => {
   const { portmates, root, shop, left, there } = await setUp(t, "a", "b");
   const real = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();

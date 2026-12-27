@@ -13,6 +13,11 @@ export interface MissingDependencies {
   worktree: boolean;
 }
 
+/** Where a project's packages belong, whether they are there or not. */
+export interface PackagePlace extends MissingDependencies {
+  lockfile: string;
+}
+
 /** Lockfiles and what they belong to. The first one that is there counts. */
 const LOCKFILES: [file: string, manager: string, install: string[]][] = [
   ["bun.lock", "bun", ["bun", "install", "--frozen-lockfile"]],
@@ -57,7 +62,7 @@ export async function missingDependencies({
     const git = await findGit(dir);
     const place = await findLockfile(dir, git?.top ?? dir);
     if (!place) return null;
-    const { top, files } = place;
+    const { top, files, install } = place;
     // Yarn's Plug'n'Play has no node_modules.
     if (files.includes(".pnp.cjs") || files.includes(".pnp.js")) return null;
     if (files.includes("node_modules") && (await hasPackages(join(top, "node_modules")))) {
@@ -66,14 +71,22 @@ export async function missingDependencies({
     const dirs = top === dir ? [dir] : [dir, top];
     const need = await Promise.all(dirs.map(hasDependencies));
     if (!need.includes(true) && !(await isPnpmWorkspace(top, files))) return null;
-    const isClassic = place.manager === "yarn" && (await isYarnClassic(top));
-    return {
-      dir: top,
-      install: isClassic ? ["yarn", "install", "--frozen-lockfile"] : place.install,
-      worktree: git?.mainDir !== undefined,
-    };
+    return { dir: top, install, worktree: git?.mainDir !== undefined };
   } catch {
     return null; // Something can't be read. That is no reason to keep a project from starting.
+  }
+}
+
+/** Null without a lockfile. Never throws. */
+export async function findPackagePlace(dir: string): Promise<PackagePlace | null> {
+  try {
+    const git = await findGit(dir);
+    const place = await findLockfile(dir, git?.top ?? dir);
+    if (!place) return null;
+    const { top, install, lockfile } = place;
+    return { dir: top, install, lockfile, worktree: git?.mainDir !== undefined };
+  } catch {
+    return null;
   }
 }
 
@@ -82,7 +95,11 @@ async function findLockfile(dir: string, last: string) {
   for (const top of upwards(dir, last)) {
     const files = await readdir(top);
     const found = lockfileIn(files);
-    if (found) return { top, files, manager: found[1], install: found[2] };
+    if (!found) continue;
+    const [lockfile, manager, usual] = found;
+    const isClassic = manager === "yarn" && (await isYarnClassic(top));
+    const install = isClassic ? ["yarn", "install", "--frozen-lockfile"] : usual;
+    return { top, files, lockfile, manager, install };
   }
   return null;
 }

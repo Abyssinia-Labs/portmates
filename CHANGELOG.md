@@ -23,6 +23,15 @@ What changes for people who use Portmates. Versions follow
 - A folder stays when a program works in it, when it has a file of its own that git ignores, such as
   another `.env.local`, or when anything about it can't be told. Portmates says which and why. `y`
   still only forgets, and never deletes a folder.
+- A new worktree can install its packages when it starts. `portmates setup --install-in-worktrees on`
+  chooses that once for all worktrees of a project, and so does `i` in the dashboard's setup of the
+  main checkout. It uses the lockfile and never changes it, and installs again when the lockfile
+  changed, also at a restart. It is off until you choose it, and the main checkout is never installed.
+- When it is off and you start a worktree without packages in the dashboard, it asks: `y` installs
+  them this time, `a` always for that project's worktrees.
+- While that goes on, the dashboard and `portmates list --json` say `Installing`, and so does the
+  page at the project's address. `portmates output` shows what the install prints.
+- `portmates list --json` has `installInWorktrees`, and the state `installing`.
 
 ## 0.5.0
 

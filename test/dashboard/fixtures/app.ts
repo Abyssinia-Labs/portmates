@@ -158,6 +158,7 @@ const code = await runDashboard({
   async forget({ name }) {
     status.projects = status.projects.filter(({ checkout }) => checkout.name !== name);
   },
+  readInstall: async () => null,
   readScripts: async () =>
     ["dev", "dev:convex", "build"].map((name) => ({
       name,

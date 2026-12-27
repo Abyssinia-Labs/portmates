@@ -2,8 +2,9 @@ import { homedir } from "node:os";
 import { basename } from "node:path";
 import { asTyped, printable, withExtras } from "../commands/context.ts";
 import { ago as inWords, shellPath } from "../dashboard/text.ts";
+import { byHandThere, chooseInstall } from "../install.ts";
 import { wasIdle } from "../registry.ts";
-import type { Checkout, StartCommand } from "../types.ts";
+import type { Checkout, RunInstall, StartCommand } from "../types.ts";
 import { namedOrigin } from "./hosts.ts";
 import { escapeHtml, type Page } from "./pages.ts";
 import type { Project } from "./projects.ts";
@@ -36,9 +37,10 @@ function facts(pairs: [name: string, text: string | null][]): string {
   return `<dl>${rows.join("")}</dl>`;
 }
 
-const aboutStart = (start: StartCommand): string =>
+const aboutStart = (start: StartCommand, install?: string[]): string =>
   facts([
-    ["Runs", withExtras(start)],
+    ["Installs", install ? asTyped(install) : null],
+    [install ? "Then runs" : "Runs", withExtras(start)],
     ["Folder", tilde(start.cwd)],
   ]);
 
@@ -88,7 +90,7 @@ export const notRunningPage = ({ name }: Project, port: number, isOtherUser = fa
 /** The page with the button, for a project that can be started. */
 export function stoppedPage(
   { project, path }: Asked,
-  { start, main }: Extract<Plan, { kind: "ready" }>,
+  { start, main, install }: Extract<Plan, { kind: "ready" }>,
   token: string,
   { attempt, isStale = false, now = Date.now() }: StoppedDetails = {},
 ): Page {
@@ -98,7 +100,7 @@ export function stoppedPage(
     title,
     body: `${isStale ? `<p>${STALE}</p>\n` : ""}<p>${why}</p>
 ${button(words, path, token)}
-${aboutStart(start)}`,
+${aboutStart(start, install)}`,
     posts: true,
   });
   if (attempt?.failure) return page(`${name} didn’t start`, whyFailed(name, attempt), "Try again");
@@ -151,6 +153,7 @@ function whyFailed(name: string, { failure }: Attempt): string {
       `in your terminal, start it there: ${code(`portmates start ${name}`)}`
     );
   }
+  if (kind === "packages") return `Its packages couldn’t be installed. ${seeWhy(name)}`;
   if (kind === "refused") return `Something was in its way. ${seeWhy(name)}`;
   const { withError, afterMs } = failure as Extract<Failure, { kind: "ended" }>;
   const after = afterMs === null ? "" : ` after ${seconds(Math.max(1000, afterMs))}`;
@@ -181,12 +184,21 @@ export function cantStartPage(
 portmates start -- &lt;your dev command&gt;</pre>
 <p>If its server isn’t a Node program, write its port in braces where the command takes it, such as ${code(`--port {${plan.port}}`)}.</p>`);
     case "dependencies": {
-      const { missing } = plan;
-      return page(`<p>Its dependencies aren’t installed. ${
-        missing.worktree ? "A worktree needs its own. " : ""
-      }Install them, then reload this page:</p>
+      const { missing, needed } = plan;
+      const why =
+        needed?.why === "unfinished"
+          ? "were only installed in part."
+          : `aren’t installed.${missing.worktree ? " A worktree needs its own." : ""}`;
+      const command = needed ? byHandThere(needed) : asTyped(missing.install);
+      const main = needed?.main;
+      return page(`<p>Its dependencies ${why} Install them, then reload this page:</p>
 <pre>${cd(missing.dir)}
-${escapeHtml(asTyped(missing.install))}</pre>`);
+${escapeHtml(command)}</pre>${
+        main
+          ? `\n<p>Or have the worktrees of ${escapeHtml(main)} install them when they start:</p>
+<pre>${escapeHtml(chooseInstall(main))}</pre>`
+          : ""
+      }`);
     }
     case "port":
       return page(ownWords(plan.why));
@@ -207,6 +219,37 @@ const ownWords = (message: string): string =>
     })
     .join("\n");
 
+/** What a page that waits opens. What comes after the path can hold codes, and others may see it. */
+function opens({ origin, path }: Pick<Asked, "origin" | "path">): string {
+  const [place = "/", query] = path.split("?");
+  return `${origin.replace("http://", "")}${place}${query ? "?…" : ""}`;
+}
+
+/** While its packages are installed. Without `install`, for whoever may not see the commands. */
+export function installingPage(
+  { project: { name, checkout }, origin, path }: Asked,
+  since: number,
+  install: RunInstall | undefined,
+  canRetry: boolean,
+): Page {
+  return {
+    status: 503,
+    title: `${name} is installing its packages`,
+    body: `<p>It has been ${seconds(Date.now() - since)}. ${
+      canRetry
+        ? "It starts after that, and this page then opens the address you asked for."
+        : "It starts after that. Try again in a moment."
+    }</p>
+${facts([
+  ["Installs", install ? asTyped(install.command) : null],
+  ["Then runs", install ? withExtras(install.next) : null],
+  ["Opens", canRetry ? opens({ origin, path }) : null],
+  ["Output", checkout.run?.background ? `portmates output ${name}` : null],
+])}`,
+    ...(canRetry && { retry: 2 }),
+  };
+}
+
 /** Tries again by itself, at the address that was asked for. So that opens once it answers. */
 export function startingPage(
   { project: { name, checkout }, origin, path }: Asked,
@@ -223,7 +266,7 @@ export function startingPage(
         ? "This page opens the address you asked for as soon as it answers."
         : "Try again in a moment."
     }</p>
-${aboutOpening(name, start, canRetry ? origin + path : null, isInTerminal)}`,
+${aboutOpening(name, start, canRetry ? { origin, path } : null, isInTerminal)}`,
     ...(canRetry && { retry: 2 }),
   };
 }
@@ -239,23 +282,21 @@ export function restartingPage(
     status: 503,
     title: `${name} is restarting`,
     body: `<p>It was stopped ${seconds(Math.max(1000, Date.now() - since))} ago to start again. This page opens the address you asked for as soon as it answers.</p>
-${aboutOpening(name, start, origin + path, isInTerminal)}`,
+${aboutOpening(name, start, { origin, path }, isInTerminal)}`,
     retry: 2,
   };
 }
 
-/** `opens`: the whole address, or null when the page doesn't open it by itself. */
+/** `asked`: what the page opens by itself, or null when it doesn't. */
 function aboutOpening(
   name: string,
   start: StartCommand | undefined,
-  opens: string | null,
+  asked: Pick<Asked, "origin" | "path"> | null,
   isInTerminal: boolean,
 ): string {
-  // What comes after the path can hold codes, and this may be on a screen that others see.
-  const [place, query] = opens?.replace("http://", "").split("?") ?? [];
   return facts([
     ["Runs", start ? withExtras(start) : null],
-    ["Opens", place === undefined ? null : `${place}${query ? "?…" : ""}`],
+    ["Opens", asked && opens(asked)],
     ["Output", isInTerminal ? null : `portmates output ${name}`],
   ]);
 }
