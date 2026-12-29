@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
+  closeSync,
+  constants,
+  mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -115,6 +119,24 @@ test("with nothing running it still starts, and a killed one is replaced", async
   await ensureProxy();
   assert.notEqual(pid(), first);
   assert.ok(exists(pid() as number));
+});
+
+test("what a killed one left behind isn't the status of the next, which only starts", async (t) => {
+  const { otherProxy } = await load();
+  const { home } = useHome(t, copy);
+  mkdirSync(home);
+  const gone = spawn(process.execPath, ["-e", ""]);
+  await once(gone, "exit");
+  const file = join(home, "proxy.lock");
+  const status = (pid?: number) =>
+    writeFileSync(file, JSON.stringify({ pid, ports: [], version: "0.0.1", hash: "x" }));
+  status(gone.pid);
+  // As takeLock does, up to where it clears the file.
+  const lock = openSync(file, constants.O_RDWR | 0x20 | constants.O_NONBLOCK);
+  t.after(() => closeSync(lock));
+  assert.equal(otherProxy(), null);
+  status(process.pid);
+  assert.equal(otherProxy()?.pid, process.pid);
 });
 
 test("says why it can't start", async (t) => {
