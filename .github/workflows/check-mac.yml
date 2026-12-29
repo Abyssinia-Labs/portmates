@@ -1,0 +1,27 @@
+# The check of main on a Mac of ours, run by latem and not by GitHub: vars.LATEM is set on the
+# machine alone, so GitHub skips the job. check.yml waits for its answer.
+#
+# It runs as the person whose Mac it is, so it never runs a pull request, and the machine's own
+# config admits no ref but main (CONTRIBUTING.md, "Tests").
+name: Check (our Mac)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # check.yml looks for this name.
+    name: Check on a Mac of ours
+    if: vars.LATEM == 'true'
+    runs-on: [macos, arm64]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check

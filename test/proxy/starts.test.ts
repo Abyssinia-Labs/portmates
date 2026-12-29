@@ -8,11 +8,14 @@ import { test } from "node:test";
 import { cantStartPage } from "../../src/proxy/start-pages.ts";
 import { startTools } from "../../src/proxy/starts.ts";
 import type { Checkout } from "../../src/types.ts";
+import { listIsHidden } from "../connection-list.ts";
 import { FakeRegistry } from "./helpers.ts";
 
 const tools = startTools(new FakeRegistry());
 
-test("a connection counts as the person's own only when macOS says so", async (t) => {
+test("a connection counts as the person's own only when macOS says so", {
+  skip: listIsHidden,
+}, async (t) => {
   for (const host of ["127.0.0.1", "::1"]) {
     const server = createServer().listen(0, host);
     await once(server, "listening");
