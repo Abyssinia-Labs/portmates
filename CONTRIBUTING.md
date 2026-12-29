@@ -72,6 +72,22 @@ People run the tests on the Mac they work on, beside real projects. So a test:
 - can run at the same time as all others
 - waits for a condition, never for a fixed time
 
+A pull request is only ever checked on GitHub's own Mac. What is merged to `main` is checked on a
+Mac of ours, through [latem](https://latem.dev) (`check-mac.yml`), and on GitHub's when ours
+doesn't answer in ten minutes. A Mac is set up for that once:
+
+```sh
+latem repo add Abyssinia-Labs/portmates --allowed-refs main
+latem vars set --repo portmates LATEM true
+```
+
+Then turn on `check-mac.yml`, and only that one, for the repository in latem. Give
+`--allowed-refs` as it is here: without it the machine also takes pull requests, and here those
+are anyone's code.
+
+macOS hides the list of connections from latem's background service, so six tests that read it are
+skipped there. They run on GitHub's Mac, for every pull request.
+
 ## Pull requests
 
 Keep them small, with one change each, and say what was wrong and how you tried the fix. A fix

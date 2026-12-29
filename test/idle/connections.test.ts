@@ -19,6 +19,7 @@ import {
   type Socket,
 } from "../../src/idle/connections.ts";
 import { canConnect } from "../../src/listeners.ts";
+import { listIsHidden } from "../connection-list.ts";
 
 async function listen(t: TestContext, server: Server): Promise<number> {
   server.listen(0, "127.0.0.1");
@@ -54,7 +55,9 @@ const curl = async (port: number, ...args: string[]): Promise<number> => {
   return child.pid as number;
 };
 
-test("a curl that has ended is still there, with its pid and what it sent", async (t) => {
+test("a curl that has ended is still there, with its pid and what it sent", {
+  skip: listIsHidden,
+}, async (t) => {
   const port = await listen(
     t,
     createHttpServer((_, res) => res.end("hello")),
@@ -66,7 +69,9 @@ test("a curl that has ended is still there, with its pid and what it sent", asyn
   assert.ok(sockets.some(({ state, localPort }) => state === LISTEN && localPort === port));
 });
 
-test("a request to a server that closes first is still there too", async (t) => {
+test("a request to a server that closes first is still there too", {
+  skip: listIsHidden,
+}, async (t) => {
   const answer = (socket: NetSocket) => socket.once("data", () => socket.end("hello"));
   const port = await listen(t, createServer(answer));
   const socket = connect(port, "127.0.0.1").resume();
@@ -83,7 +88,9 @@ test("a request to a server that closes first is still there too", async (t) => 
   assert.ok(found.sent === 5 && found.received > 18, JSON.stringify(found));
 });
 
-test("Portmates' own check of a port leaves nothing but the closing packet", async (t) => {
+test("Portmates' own check of a port leaves nothing but the closing packet", {
+  skip: listIsHidden,
+}, async (t) => {
   const port = await listen(
     t,
     createServer((socket) => socket.resume()),
@@ -94,7 +101,7 @@ test("Portmates' own check of a port leaves nothing but the closing packet", asy
   assert.ok(found.received <= 72, JSON.stringify(found));
 });
 
-test("both ends of an open connection are there", async (t) => {
+test("both ends of an open connection are there", { skip: listIsHidden }, async (t) => {
   const port = await listen(
     t,
     createServer((socket) => socket.resume()),
@@ -118,7 +125,9 @@ test("closed connections stay for as long as the kernel says", async (t) => {
   assert.match(wake, /^[0-9a-f]{32}$/);
 });
 
-test("a list with another layout is no answer, instead of a wrong one", async (t) => {
+test("a list with another layout is no answer, instead of a wrong one", {
+  skip: listIsHidden,
+}, async (t) => {
   const port = await listen(t, createServer());
   const names = ["net.inet.tcp.msl", "kern.waketime", "net.inet.tcp.pcblist_n"];
   const answer = execFileSync("/usr/sbin/sysctl", ["-b", ...names], {

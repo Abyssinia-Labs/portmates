@@ -69,7 +69,11 @@ export function readStatus(): Status | null {
       closeSync(fd);
       return null;
     }
-    return JSON.parse(readFileSync(lockFile(), "utf8")) as Status;
+    const status = JSON.parse(readFileSync(lockFile(), "utf8")) as Status;
+    // A proxy that was killed leaves its status behind. The next one has the lock an instant
+    // before it clears the file, and isn't up yet.
+    process.kill(status.pid, 0);
+    return status;
   } catch {
     return null;
   }

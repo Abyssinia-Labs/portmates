@@ -1,8 +1,11 @@
-# Type check, lint and tests, on a Mac: Portmates only works there. One job, because each
-# started minute of a Mac counts while the repository is private.
+# Type check, lint and tests, on a Mac: Portmates only works there.
 #
-# This runs code from strangers' pull requests. So it only ever runs on GitHub's own
-# runners, never on somebody's machine, can only read, and gets no secrets.
+# A pull request is checked on GitHub's own Mac and never on somebody's machine: it is code
+# from strangers. It can only read, and gets no secrets.
+#
+# What is on main was merged by a maintainer, so a Mac of ours checks it, through latem
+# (check-mac.yml): GitHub's can take long to come. This waits for that answer, and asks for
+# GitHub's Mac when there is none in ten minutes.
 name: Check
 
 on:
@@ -18,44 +21,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ours:
+    name: Ask a Mac of ours
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      result: ${{ steps.wait.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+        run: .github/await-our-mac.sh
+
   check:
     name: Type check, lint and tests
+    needs: ours
+    # `ours` is skipped on a pull request, which would skip this too. A Mac of ours that
+    # found something wrong has failed it, and GitHub's isn't asked for a second opinion.
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.ours.outputs.result == 'none') }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.3.3
-
-      # The port hook runs inside people's projects, which may use an older Node than
-      # Portmates does. Its test needs a newer one, so only the hook gets this.
-      - name: Install Node 18, for the port hook
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 18
-      - name: Remember where Node 18 is
-        run: echo "HOOK_NODE=$(command -v node)" >> "$GITHUB_ENV"
-
-      - name: Install the oldest Node that Portmates supports
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22.18.0
-      - run: bun install --frozen-lockfile
-      - name: Check on Node 22.18
-        run: node --version && bun run check
-
-      - name: Install a current Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - name: Test on Node 26
-        run: node --version && bun run test
-
-      - name: Test the port hook on Node 18
-        run: |
-          "$HOOK_NODE" --version
-          node --import 'data:text/javascript,process.execPath=process.env.HOOK_NODE' test/runner/hook.test.ts
+      - uses: ./.github/actions/check
