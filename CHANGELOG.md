@@ -3,7 +3,7 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.7.0
 
 - Portmates can clean up after finished work once a day, in the projects that you choose with
   `portmates setup <name> --clean-up on`. It looks up what was merged with `git fetch --prune`, and
