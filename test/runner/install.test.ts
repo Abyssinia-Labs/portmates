@@ -90,8 +90,8 @@ async function shop(t: TestContext, { how = "well", isOn = true } = {}) {
     log: () =>
       existsSync(join(tree, "installed.log"))
         ? readFileSync(join(tree, "installed.log"), "utf8")
-            .trim()
             .split("\n")
+            .slice(0, -1) // Only whole lines: the last one may still be on its way.
             .map((each) => JSON.parse(each))
         : [],
     has: (...path: string[]) => existsSync(join(tree, "node_modules", ...path)),

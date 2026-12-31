@@ -91,7 +91,7 @@ export function fakeChrome(root: string): { launches: () => string[][] } {
     launches: () =>
       readFileSync(log, "utf8")
         .split("\n")
-        .filter(Boolean)
+        .slice(0, -1) // Only whole lines: the last one may still be on its way.
         .map((line) => JSON.parse(line)),
   };
 }
