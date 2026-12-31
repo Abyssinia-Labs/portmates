@@ -1,6 +1,7 @@
 import type { ReadStream, WriteStream } from "node:tty";
 import { stripVTControlCharacters } from "node:util";
 import type { StartWishes } from "../background.ts";
+import type { DailyItem } from "../clean-up/daily.ts";
 import type { DashboardOptions } from "../dashboard.ts";
 import type { LoginItem } from "../login-item.ts";
 import type { OtherProxy } from "../proxy/index.ts";
@@ -63,6 +64,8 @@ export interface Context {
   /** The browser for a project's window, or for a new one. Throws, saying what to do, without one. */
   findBrowser(project?: string): Promise<Browser>;
   loginItem: LoginItem;
+  /** What macOS runs once a day, only while a project is cleaned up. */
+  dailyItem: DailyItem;
   /** Every process on this machine: pid to parent pid. */
   parents(): Promise<Map<number, number>>;
   /** Asks a yes/no question, or null when nobody is there to answer. */

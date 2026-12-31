@@ -1,5 +1,4 @@
 import { basename } from "node:path";
-import { shortName } from "../dashboard/state.ts";
 import { memory } from "../dashboard/text.ts";
 import { type Checkout, PortmatesError } from "../types.ts";
 import {
@@ -15,7 +14,7 @@ import { type Context, errorText, joined, printable, UsageError } from "./contex
 import { findFinished, forgetNow, NONE_FINISHED, whyKept } from "./forget.ts";
 
 /** A finished worktree, with what the question said about its folder. */
-export interface Chosen {
+interface Chosen {
   checkout: Checkout;
   look: Look;
 }
@@ -52,20 +51,16 @@ export async function forgetWithFolders(
   }
   const outcome = await forgetAndDelete(context, chosen);
   // What was just listed isn't said again.
-  const lines = sayOutcome(outcome, yes ? "why" : "nothing");
+  const lines = sayOutcome(outcome, yes);
   if (lines.length > 0) context.out(lines.join("\n"));
   for (const each of outcome.kept) context.out(each);
   for (const each of outcome.failed) context.err(each);
   return outcome.failed.length > 0 ? 1 : 0;
 }
 
-export async function lookAtEach(
-  { registry }: Context,
-  checkouts: Checkout[],
-  signal?: AbortSignal,
-): Promise<Chosen[]> {
+async function lookAtEach({ registry }: Context, checkouts: Checkout[]): Promise<Chosen[]> {
   const { checkouts: known } = await registry.read();
-  const looks = await lookAtFolders(checkouts, known, signal && { signal });
+  const looks = await lookAtFolders(checkouts, known);
   return checkouts.map((checkout, i) => ({ checkout, look: looks[i] as Look }));
 }
 
@@ -120,7 +115,7 @@ function question(chosen: Chosen[]): string {
   return `Forget ${what} and delete ${folders}?`;
 }
 
-export interface Outcome {
+interface Outcome {
   /** How many were forgotten. */
   forgotten: number;
   /** How many of these have no folder any more. */
@@ -133,15 +128,13 @@ export interface Outcome {
   kept: string[];
   /** The same for those where something went wrong. */
   failed: string[];
-  /** All that weren't forgotten. */
-  left: Checkout[];
 }
 
 /**
  * Forgets finished worktrees and deletes their folders, one after the other, after the question
  * was answered. Looks at each once more right before. Never throws for one of them.
  */
-export async function forgetAndDelete(context: Context, chosen: Chosen[]): Promise<Outcome> {
+async function forgetAndDelete(context: Context, chosen: Chosen[]): Promise<Outcome> {
   const outcome: Outcome = {
     forgotten: 0,
     deleted: 0,
@@ -149,7 +142,6 @@ export async function forgetAndDelete(context: Context, chosen: Chosen[]): Promi
     staying: [],
     kept: [],
     failed: [],
-    left: [],
   };
   for (const { checkout, look } of chosen) {
     const { name } = checkout;
@@ -160,7 +152,6 @@ export async function forgetAndDelete(context: Context, chosen: Chosen[]): Promi
       const why = await whyKept(context, checkout);
       if (why !== null) {
         outcome.kept.push(`${name} was kept, because ${why}.`);
-        outcome.left.push(checkout);
         continue;
       }
       const reason = stays(now) ? now : await workingIn(checkout);
@@ -182,7 +173,6 @@ export async function forgetAndDelete(context: Context, chosen: Chosen[]): Promi
       else outcome.deleted += 1;
     } catch (error) {
       const text = errorText(error);
-      outcome.left.push(checkout);
       outcome.failed.push(
         isDeleted ? `The folder of ${name} was deleted, but it wasn’t forgotten: ${text}` : text,
       );
@@ -203,12 +193,8 @@ async function lookAgain(context: Context, checkout: Checkout, before: Look): Pr
   return { why: `it has ${what} now, which wasn’t there before`, about: "other" };
 }
 
-/** How it went, in sentences. `known`: what to say about folders that were known to stay. */
-export function sayOutcome(
-  { forgotten, deleted, freed, staying }: Outcome,
-  known: "nothing" | "name" | "why",
-  nameOf = ({ name }: Checkout): string => name,
-): string[] {
+/** How it went, in sentences. `saysKnown`: also why folders stay that were known to. */
+function sayOutcome({ forgotten, deleted, freed, staying }: Outcome, saysKnown: boolean): string[] {
   const lines: string[] = [];
   if (forgotten > 0) {
     const what = `Forgot ${forgotten} worktree${forgotten === 1 ? "" : "s"}`;
@@ -222,25 +208,9 @@ export function sayOutcome(
     const space = freed > 0 ? ` That freed ${memory(freed)}.` : "";
     lines.push(`${what}${folders}.${space}`);
   }
-  const explained = staying.filter(({ isKnown }) => !isKnown || known === "why");
-  const named = known === "name" ? staying.filter(({ isKnown }) => isKnown) : [];
-  if (named.length > 0) {
-    const names = joined(named.map(({ checkout }) => nameOf(checkout)));
-    lines.push(
-      named.length === 1
-        ? `The folder of ${names} is still there.`
-        : `The folders of ${names} are still there.`,
-    );
-  }
+  const explained = staying.filter(({ isKnown }) => !isKnown || saysKnown);
   for (const { checkout, look } of explained) {
-    lines.push(`The folder of ${nameOf(checkout)} is still there, because ${look.why}.`);
+    lines.push(`The folder of ${checkout.name} is still there, because ${look.why}.`);
   }
   return lines;
-}
-
-/** What a worktree is called below its project, or its whole name when they are of several. */
-export function shortNames(chosen: Checkout[], all: Checkout[]): (checkout: Checkout) => string {
-  if (new Set(chosen.map(({ mainDir }) => mainDir)).size > 1) return ({ name }) => name;
-  return ({ name, mainDir = "" }) =>
-    shortName(name, all.find(({ dir }) => dir === mainDir)?.name ?? basename(mainDir));
 }

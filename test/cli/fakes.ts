@@ -60,6 +60,17 @@ export function fake(cwd: string, overrides: Partial<Context> = {}): Fake {
       problems: async () => [],
       check: async () => "yes",
     },
+    dailyItem: {
+      install: async () => {
+        calls.push("install daily item");
+        return [];
+      },
+      remove: async () => {
+        calls.push("remove daily item");
+      },
+      problems: async () => [],
+      check: async () => "yes",
+    },
     stopProject: async ({ name }, how) => {
       const why = { one: "", all: " with all", restart: " for a restart" };
       calls.push(`stopProject ${name}${why[how ?? "one"]}`);

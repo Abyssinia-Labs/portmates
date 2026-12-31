@@ -1143,7 +1143,7 @@ shop setup                                                                     f
   test                                              bun test
   typecheck                                         tsc --noEmit
 
-
+  Finished worktrees          Not cleaned up        they stay until you delete them
 
 
 
@@ -1154,7 +1154,7 @@ shop setup                                                                     f
   Starts when you start shop, and in its worktrees too. When it ends, what runs alongside is
   stopped. If it changes a shared backend, choose another for worktrees with w.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  ↑↓ choose   enter save   esc cancel
+  ↑↓ choose   c clean up finished ones   enter save   esc cancel
 ```
 
 `↑↓` has gone to dev:local, and `w` was pressed:
@@ -1172,7 +1172,7 @@ shop setup                                                                     f
   test                                              bun test
   typecheck                                         tsc --noEmit
 
-
+  Finished worktrees          Not cleaned up        they stay until you delete them
 
 
 
@@ -1183,7 +1183,7 @@ shop setup                                                                     f
   A worktree with a choice of its own keeps that.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   ↑↓ choose   m make it the main one   space start alongside   w not in worktrees
-  enter save   esc cancel
+  c clean up finished ones   enter save   esc cancel
 ```
 
 Once that is saved, the details of a worktree:
@@ -1283,7 +1283,7 @@ Portmates                                                                       
   Worktrees 6 stopped. 5 are finished: their work is in main
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   enter start   → show its worktrees   i keep it on from now on   o output   e setup
-  l start at login   f forget   / search   c clear 5 finished   X stop all   q quit
+  l start at login   f forget   / search   c clean up 5 finished   X stop all   q quit
 ```
 
 `→` opens them below their project, here at 100 × 36, and `←` folds them again:
@@ -1324,22 +1324,30 @@ Portmates                                                                       
   Finished  Its work is in main, and nothing in it is unsaved
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   enter start   ← hide these worktrees   o output   e setup   l start at login   f forget   / search
-  c clear 5 finished   X stop all   q quit
+  c clean up 5 finished   X stop all   q quit
 ```
 
-`c` forgets the finished ones, after this question:
+`c` on a project with finished worktrees cleans those up, after this question. Until it is known
+what would go, which takes a second or two, the question says that it is looking:
 
 ```text
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  Forget 5 finished worktrees?
-  bakery: order-form-82a02d, delivery-dates-226ecf, price-list-c27fd5, photo-sizes-b26d3d and
-  gift-cards
-  Portmates deletes their sign-ins and kept output. Their folders and branches stay.
+  Clean up 4 finished worktrees of bakery?
 
-  Their work is in main, nothing in them is unsaved, and none was started for 2 days.
+  order-form-82a02d                       268 MB    its files in infra/keys are kept
+  delivery-dates-226ecf                   78 MB
+  price-list-c27fd5                       37 MB
+  photo-sizes-b26d3d                      12 MB
+
+  Their work is in main, nothing in them is unsaved, and none was used for 2 days.
+  Their folders and local branches go, packages too. So do 34 other local branches whose work is in
+  main. You can bring each one back for 7 days. Nothing on GitHub changes.
+
+  ▲ gift-cards stays: a program works in it: zsh.
+
+  With a, Portmates does this once a day for bakery, and only asks about the others.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  y forget them   esc keep them
+  y clean up now   a always, for bakery   f only forget them   esc leave them
 ```
 
 At 80 × 24 there is only room for how many worktrees there are:
@@ -1367,44 +1375,62 @@ Portmates                                                              2 running
   Worktrees 6 stopped. 5 are finished: their work is in main
 ────────────────────────────────────────────────────────────────────────────────
   enter start   → show its worktrees   i keep it on from now on   o output
-  e setup   l start at login   f forget   / search   c clear 5 finished
+  e setup   l start at login   f forget   / search   c clean up 5 finished
   X stop all   q quit
 ```
 
-A moment later, when it is known which folders can go, the question about the finished ones also
-offers `d`:
+With another project selected, `c` forgets the finished ones of all projects, and nothing else:
 
 ```text
+
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   Forget 5 finished worktrees?
   bakery: order-form-82a02d, delivery-dates-226ecf, price-list-c27fd5, photo-sizes-b26d3d and
   gift-cards
   Portmates deletes their sign-ins and kept output. Their folders and branches stay.
 
-  With d, 4 of their folders go too. That frees 5.4 GB.
   Their work is in main, nothing in them is unsaved, and none was started for 2 days.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  y forget them   d forget them and delete 4 folders   esc keep them
+  y forget them   esc keep them
 ```
 
-`d` asks once more, and names what goes for good:
+The day after it was chosen for three projects that they are cleaned up once a day, at 100 × 34:
 
 ```text
+Portmates                                                                                  2 running
+
+  localhost:3000  shows the project list
+  localhost:4519  shows the project list
+  ✓ Cleaned up 3 worktrees and 37 branches this morning, and freed 383 MB
+  ▲ 3 worktrees need you   v look at them
+
+  Running                                 Port      Status            Memory    CPU   Running for
+  ● tickets  at login                     4519      Ready             312 MB     1%   14h 20m
+  ● accounting                            3000      Ready             1.1 GB     4%   5h 12m
+
+  Stopped
+  ○ 8 worktrees of tickets                4519      Stopped
+  ○ travel  2 worktrees, 1 needs you      3000      Stopped
+  ○ shop                                  3000      Stopped
+  ○ gallery                               3005      Stopped
+  ○ shop-try                              3000      Stopped
+› ○ bakery  1 worktree                    3000      Stopped, unused
+  ○ notes  2 worktrees, 2 need you        3000      Stopped
+  ○ weather                               3000      Stopped
+
+
+
+
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  Delete the folders of 4 worktrees? This can’t be undone.
-
-  order-form-82a02d                       1.4 GB    .convex and .wrangler in packages/web
-  delivery-dates-226ecf                   1.4 GB    .convex and .wrangler in packages/web
-  price-list-c27fd5                       1.4 GB    .convex and .wrangler in packages/web
-  photo-sizes-b26d3d                      1.4 GB
-
-  On the right is what git doesn’t keep, such as local test data. It goes for good, with the
-  packages. Their branches stay, and everything on them.
-
-  ▲ gift-cards keeps its folder. Its .env.local isn’t the main checkout’s.
-  It is only forgotten. Delete the folder yourself if you don’t need that file.
+  bakery
+  Starts    bun run dev
+  Folder    ~/Projects/bakery
+  Last run  Stopped 2 days ago, after 4 hours without use
+  Worktrees 1 stopped
+  Clean up  Once a day. Last time today at 9:00
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  y forget 5, delete 4 folders   esc back
+  enter start   → show its worktree   v cleaned up   i keep it on from now on   o output   e setup
+  l start at login   f forget   / search   X stop all   q quit
 ```
 
 ## Restarting
@@ -1527,7 +1553,7 @@ shop setup                                                                     f
   typecheck                                         tsc --noEmit
 
   Packages of worktrees       ✓ Install at start    bun install --frozen-lockfile
-
+  Finished worktrees          Not cleaned up        they stay until you delete them
 
 
 
@@ -1537,11 +1563,86 @@ shop setup                                                                     f
   Starts when you start shop. When it ends, what runs alongside is stopped too.
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  ↑↓ choose   i don’t install in worktrees   enter save   esc cancel
+  ↑↓ choose   i don’t install in worktrees   c clean up finished ones   enter save   esc cancel
 ```
 
 - The row is there when a lockfile says what to install, or when it was chosen before. It isn't part
   of the scripts, so the selection never goes there.
+
+## Clean up
+
+`v` opens this screen: what needs a person, and what can be brought back:
+
+```text
+Clean up                                                                     last time today at 9:00
+
+  Needs you                                     Why it is still there           Last used
+  ▲ notes   old-tags                            2 commits aren’t in main        15 days ago
+› ▲ notes   search                              1 unsaved file                  8 days ago
+  ▲ travel  maps                                4 programs left running         3 days ago
+
+  Cleaned up                                    You can bring it back until     Used
+  ✓ bakery  order-form-82a02d                   January 22                      268 MB
+  ✓ bakery  delivery-dates-226ecf               January 22                      78 MB
+  ✓ bakery  price-list-c27fd5                   January 22                      37 MB
+  ✓ bakery  34 branches                         January 22
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  notes-search
+  Unsaved   e2e/probe.spec.ts, a new file
+  Commits   All in main
+  Folder    ~/Projects/notes/.claude/worktrees/search
+
+  With c, the file is kept for 7 days and the folder goes.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ↑↓ choose   c keep the file, clean up   o open the folder   n stop asking about it   esc back
+```
+
+`x` on one with programs that were left running asks first:
+
+```text
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Stop these 4 programs and clean up travel-maps?
+
+  Google Chrome   processes 8344, 8345, 8346 and 8347
+  Running since today at 9:00. What started them has ended.
+
+  Portmates didn’t start them. Whatever they are doing ends.
+  The worktree’s work is in main, and nothing in it is unsaved.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  y stop them, clean up   esc leave them running
+```
+
+Of those that were cleaned up, the selected one says what comes back:
+
+```text
+Clean up                                                                     last time today at 9:00
+
+  Needs you                                     Why it is still there           Last used
+  ▲ notes   old-tags                            2 commits aren’t in main        15 days ago
+  ▲ notes   search                              1 unsaved file                  8 days ago
+  ▲ travel  maps                                4 programs left running         3 days ago
+
+  Cleaned up                                    You can bring it back until     Used
+› ✓ bakery  order-form-82a02d                   January 22                      268 MB
+  ✓ bakery  delivery-dates-226ecf               January 22                      78 MB
+  ✓ bakery  price-list-c27fd5                   January 22                      37 MB
+  ✓ bakery  34 branches                         January 22
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  bakery-order-form-82a02d
+  Commit    34c6cc64, in main
+  Kept      dev.json and test.json in infra/keys
+  Was in    ~/Projects/bakery/.claude/worktrees/order-form-82a02d
+
+  It comes back in the same folder, at the same commit, with those files. Its packages aren’t kept.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ↑↓ choose   r bring it back   o open the kept files   x delete it now   esc back
+```
 
 ## Layout
 
@@ -1582,6 +1683,10 @@ shop setup                                                                     f
   are finished: `6 worktrees, 5 finished`, or only `6 worktrees` when there is no room for more.
   When the project itself runs, isn't registered or its folder is gone, they have a line of
   their own, `8 worktrees of tickets`, and the details name them. `→` lists them below that line.
+- Where clean-up found one that only a person can decide about, the line says so in yellow:
+  `5 worktrees, 1 needs you`. The main checkout's details say when it was cleaned up last.
+- For a day, a line at the top says what was cleaned up, and another how many worktrees need a
+  person, for as long as they do. They come after the lines about ports.
 - While they are folded, one that is selected, that starts at login or that is being started is
   still listed below the line.
 - A finished worktree says `✓ Finished`, and its details say why: `Its work is in main, and
@@ -1650,7 +1755,8 @@ shop setup                                                                     f
 ## Colours
 
 - Only the terminal's own: default text, faint, bold, and the ANSI colours cyan
-  (ready), yellow (starting, restarting, no answer, held, gone, one alongside failed, another port) and red (failed,
+  (ready), yellow (starting, restarting, no answer, held, gone, one alongside failed, another port,
+  needs you) and red (failed,
   a question that stops or deletes something, and why a worktree wasn't started).
   `NO_COLOR` and `TERM=dumb` leave the colours out.
 - The selected row has `›`, bold text and a quiet tint across the full width.
@@ -1675,7 +1781,9 @@ shop setup                                                                     f
 | `s`           | Lists all stopped and gone projects, or only the eight used last        |
 | `f`, then `y` | Forgets a stopped project                                               |
 | `c`, then `y` | Forgets finished worktrees and projects whose folder is gone            |
-| `c`, `d`, `y` | The same, and deletes the folders of the finished ones that can go      |
+| `c`           | On a project with finished worktrees: cleans those up, after `y`. `a`:  |
+|               | always, once a day                                                      |
+| `v`           | Opens what clean-up did, and what needs a person                        |
 | `e`           | Opens its setup, to choose what starts                                  |
 | `r`           | Starts again what ran before a restart, or before `X`                   |
 | `X`, then `y` | Stops every project. A capital, so that `x` is never it by accident     |
@@ -1685,8 +1793,7 @@ shop setup                                                                     f
 | `q`, ctrl-c   | Quits. Nothing that runs is stopped                                     |
 
 - Only keys that do something for the selected row are shown, and others do
-  nothing. In a question only `y`, esc, `n` and ctrl-c work, `d` where it is shown, and `a` in the
-  one about packages.
+  nothing. In a question only `y`, esc, `n` and ctrl-c work, and `a` and `f` where they are shown.
 - A question is about the exact process or command it named. If that ended or
   changed in the meantime, the question goes away and nothing is stopped or
   started.
@@ -1697,7 +1804,8 @@ shop setup                                                                     f
 - `←` works from each of the worktrees too, and then selects their line. A family stays open
   until then, also when its project starts or stops.
 - `c` is there whenever a worktree is finished or a project's folder is gone, listed or not,
-  whatever is selected. With both it is one question that tells them apart. For a
+  whatever is selected. On a project without finished worktrees it only forgets, all of them.
+  With both kinds it is one question that tells them apart. For a
   single one that is gone it asks what `f` asks, and isn't there when that one is selected. The
   question names the finished ones as far as there is room, and up to five that are gone, then
   `and 3 more`. Only what Portmates keeps of them goes: the question says that folders and
@@ -1706,17 +1814,18 @@ shop setup                                                                     f
   for example because its window is open, doesn't stop the others.
 - When one of those that the question named isn't finished any more, or another folder is gone,
   the question goes away.
-- `d` in that question also deletes the folders of the finished ones. Which can go, and how much
-  space that frees, takes a few seconds to find out. The question doesn't wait for it: `d` appears
-  when the answer is there. There is no `d` when no folder can go, or when that can't be told.
-  - `d` leads to a second question, and only `y` there deletes anything. Esc and `n` lead back to
-    the first. `y` in the first one only forgets, as always.
-  - The second one names every folder that goes, its size and what git ignores in it besides
-    packages and caches, and says why any other keeps its folder. Without room for the columns it
-    only lists the names. Without room for all names it says so, and there is no `y`.
-  - Everything is looked at again right before each folder goes. The message says how many were
-    forgotten and deleted, how much space that freed, and which folders are still there. It gives
-    the reason for those that the question didn't name.
+- `c` on a project with finished worktrees, or on one of those, cleans up that project instead.
+  Opening the question starts the look at what would go, and `y` and `a` appear with the answer.
+  - The question names each worktree with its size, without packages, and the files that only it
+    has, which are kept. It also counts the other local branches whose work is in main. Worktrees
+    that Portmates never started are among them. One that stays says why. Without room for the
+    table it only has the names.
+  - `y` cleans up exactly what the question named. Each one is looked at again right before, and
+    one that changed stays, which the message says.
+  - `a` does the same and chooses it for the project, as `portmates setup --clean-up on` does. From
+    then on it happens once a day, and `a` is gone from the question.
+  - `f` only forgets the listed ones, as elsewhere.
+- `v` is there when something was cleaned up in the last 7 days, or needs a person.
 - `r` is there only while nothing runs, or nothing but projects that start at login, and there
   is something to resume. It starts all
   of it without asking, side by side and exactly as it ran, unless that changed since.
@@ -1757,8 +1866,8 @@ shop setup                                                                     f
   window and its address would show nothing. With several apps they are, if one of them answers.
 - Pasted text only goes into the search. It never stops, starts or saves anything. Some
   terminals don't mark it, so an enter that arrives together with letters does nothing
-  either, and nor do `r`, `R`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w`, `i` and space in the
-  setup.
+  either, and nor do `r`, `R`, `c`, `e`, `X`, `m`, `i` and `l`, or `m`, `w`, `i`, `c` and space in
+  the setup, or the letters that do something on the screen about clean-up.
 - The selection begins on the first running project or, when none runs, on the one
   used last, which can be a worktree. It stays on the same project when the list changes around
   it, also when that is started or stopped. The line of a family is the same one when its project
@@ -1776,6 +1885,7 @@ shop setup                                                                     f
 | space        | Starts it alongside, or no longer. Does nothing on the main one |
 | `w`          | Starts it in the worktrees, or no longer. Not in a worktree     |
 | `i`          | Has worktrees install their packages, or no longer. Also not    |
+| `c`          | Has finished worktrees cleaned up once a day, or no longer      |
 | enter        | Saves, and goes back. Nothing is started                        |
 | esc          | Goes back without saving                                        |
 
@@ -1801,6 +1911,29 @@ shop setup                                                                     f
   screen closes and says that nothing was saved. The scripts are compared once more
   when it is saved.
 - Under 80 columns there is no `Runs`. Long commands are cut with `…`.
+
+## The screen about clean-up
+
+| Key          | Does                                                                      |
+| ------------ | ------------------------------------------------------------------------- |
+| ↑ ↓, `k` `j` | Choose                                                                    |
+| `c`          | Cleans up one that needs a person: keeps its unsaved files, or its branch |
+| `x`, `y`     | Stops the programs that were left running in it, and cleans it up         |
+| `n`          | Never asks about this one again. It stays as it is                        |
+| `r`          | Brings back what was cleaned up                                           |
+| `x`, `y`     | On one that was cleaned up: deletes what is kept, before its time         |
+| `o`          | Shows its folder in the Finder, or the files that are kept of it          |
+| esc, `v`     | Goes back                                                                 |
+
+- It has the state of the last clean-up, not of this moment. Everything is looked at again before
+  something goes, and when it isn't as it was shown, nothing goes, the message says so and the
+  screen shows how it is now.
+- `c` doesn't ask, since `r` undoes it for 7 days. `x` always does.
+- `c` isn't there when its commits are on no branch. The details then say how to make one.
+- The branches of a project that went together are one row, and come back together.
+  `portmates restore` can bring back one of them.
+- When the last clean-up had a problem, such as a remote that didn't answer, it stands at the top.
+- Worktrees of projects for which clean-up isn't chosen are never on it.
 
 ## Behaviour
 

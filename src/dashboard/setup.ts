@@ -29,6 +29,8 @@ export interface Choice {
   worktrees?: number | null;
   /** Whether its worktrees install their packages when they start, and with what. */
   installs?: { isOn: boolean; command: string[] | null };
+  /** Whether its finished worktrees are cleaned up. Missing for one that can't have any. */
+  cleansUp?: boolean;
 }
 
 /** The screen that chooses what starts for one project. */
@@ -50,6 +52,8 @@ export interface SavedChoice {
   worktrees?: string | null;
   /** Whether those install their packages when they start. Missing: that wasn't asked. */
   installs?: boolean;
+  /** Whether the finished ones are cleaned up. Missing: that wasn't asked. */
+  cleansUp?: boolean;
   /** The scripts as they were on the screen. */
   scripts: Script[];
 }
@@ -127,6 +131,7 @@ function offer(
       (install || installInWorktrees) && {
         installs: { isOn: installInWorktrees, command: install },
       }),
+    ...(isMain && { cleansUp: checkout.cleanUp === true }),
   };
 }
 
@@ -208,7 +213,14 @@ export function markInstalls(setup: Setup): Setup {
   return { ...setup, choice: { ...choice, installs } };
 }
 
-export function toSave({ rows, main, extras, worktrees, installs }: Choice): SavedChoice {
+/** Has its finished worktrees cleaned up once a day, or no longer. */
+export function markCleansUp(setup: Setup): Setup {
+  const { choice } = setup;
+  if (choice?.cleansUp === undefined) return setup;
+  return { ...setup, choice: { ...choice, cleansUp: !choice.cleansUp } };
+}
+
+export function toSave({ rows, main, extras, worktrees, installs, cleansUp }: Choice): SavedChoice {
   const start = main === null ? undefined : rows[main]?.script?.name;
   const scripts = rows.flatMap(({ script }) => script ?? []);
   return {
@@ -218,6 +230,7 @@ export function toSave({ rows, main, extras, worktrees, installs }: Choice): Sav
       worktrees: worktrees === null ? null : (rows[worktrees]?.name ?? null),
     }),
     ...(installs && { installs: installs.isOn }),
+    ...(cleansUp !== undefined && { cleansUp }),
     scripts,
   };
 }

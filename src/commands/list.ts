@@ -127,6 +127,8 @@ async function forScripts(context: Context) {
         worktreeScript: checkout.worktreeScript ?? null,
         // On a main checkout: whether those install their packages when they start.
         installInWorktrees: checkout.installInWorktrees === true,
+        // On a main checkout: whether finished ones are cleaned up once a day.
+        cleanUp: checkout.cleanUp === true,
       };
     }),
   };

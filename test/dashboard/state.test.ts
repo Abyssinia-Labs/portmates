@@ -764,10 +764,10 @@ describe("finished worktrees", () => {
     finished: new Map([...(families.finished ?? [])].filter(([each]) => each !== name)),
   });
 
-  it("c asks about all of them, folded or not, from any row", () => {
+  it("c asks about all of them, folded or not, from rows of projects without any", () => {
     const question = { kind: "clear", checkouts: finished, finished };
     assert.deepEqual(asked.question, question);
-    assert.deepEqual(after(families, ...TO_BAKERY, "right", "j", "j", "c").question, question);
+    assert.deepEqual(after(families, ...TO_BAKERY, "k", "c").question, question);
     const step = press(asked, key("y"));
     assert.deepEqual(step.action, question);
     assert.equal(press(step.state, key("c")).state.question, null, "not twice");

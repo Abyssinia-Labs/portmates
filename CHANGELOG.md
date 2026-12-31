@@ -3,6 +3,23 @@
 What changes for people who use Portmates. Versions follow
 [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- Portmates can clean up after finished work once a day, in the projects that you choose with
+  `portmates setup <name> --clean-up on`. It looks up what was merged with `git fetch --prune`, and
+  then deletes worktrees and local branches whose work is in the main branch and that nobody used for
+  2 days. Worktrees that it never started count too. It is off until you choose it.
+- Everything can come back for 7 days, with `portmates restore` or in the dashboard: the folder at
+  the same commit, its branch, and files that only that worktree had, such as its `.env.local`.
+- Worktrees that need a decision are never deleted by themselves: those with unsaved files, commits
+  that aren't merged, or programs that were left running. The dashboard says so, and `v` shows them.
+- In the dashboard, `c` on a project cleans up its finished worktrees. It shows what would go first.
+  `a` has that happen once a day. This replaces `d`, which deleted folders for good.
+- `portmates done` is an agent's last step in a worktree whose work is merged. It checks that nothing
+  would be lost, and the worktree goes at the next clean-up. The agent skill says when.
+- `portmates clean-up` shows how it went, and `portmates clean-up run` does it now.
+- `portmates list --json` has `cleanUp`.
+
 ## 0.6.0
 
 - `portmates restart` stops a project and starts it again as it ran: the same command, folder and

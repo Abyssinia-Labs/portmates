@@ -14,7 +14,7 @@ import { programsIn } from "./working-folders.ts";
 
 /** Its folder can go. */
 export interface Deletable {
-  /** What deleting it frees, in bytes. */
+  /** What deleting it frees, in bytes, without its packages. */
   size: number;
   /**
    * The folders in it that git ignores and that are neither packages nor a cache, such as
@@ -39,7 +39,7 @@ export const stays = (look: Look): look is Stays => "why" in look;
 const TIME_LIMIT_MS = 60_000;
 
 /** Folders that an install fills. */
-const PACKAGES = new Set(["node_modules", ".pnpm-store"]);
+export const PACKAGES = new Set(["node_modules", ".pnpm-store"]);
 /** Folders that a tool makes again when they are missing, with nothing else in them. */
 const CACHES = new Set([
   ".angular",
@@ -136,7 +136,51 @@ export async function lookAtFolders(
   return looks;
 }
 
+/** The same, for whoever keeps the files that are only there somewhere else. */
+export interface Inspected extends Deletable {
+  /** Every file and folder that git ignores and no tool makes again, without what is in another. */
+  keep: string[];
+  /** Those files among them that the main checkout doesn't have. */
+  own: string[];
+}
+
+/** Like `lookAtFolder`, but files of its own don't keep the folder. */
+export async function inspectFolder(
+  checkout: Place,
+  known: Checkout[],
+  {
+    signal,
+    limit = TIME_LIMIT_MS,
+    allowsUnsaved = false,
+  }: LookOptions & { allowsUnsaved?: boolean } = {},
+): Promise<Inspected | Stays> {
+  const timeout = AbortSignal.timeout(limit);
+  const both = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    return await inspect(checkout, known, both, allowsUnsaved);
+  } catch (error) {
+    if (error instanceof Keeps) return error.reason;
+    const why = both.aborted ? "looking at it took too long" : "not all of it can be looked at";
+    return { why, about: "other" };
+  }
+}
+
+type Place = Pick<Checkout, "dir" | "mainDir">;
+
 async function look(checkout: Checkout, known: Checkout[], signal: AbortSignal): Promise<Look> {
+  const { size, ignored, own } = await inspect(checkout, known, signal);
+  const settings = ignored.find((path) => isSettings(basename(path)));
+  if (settings !== undefined) throw new Keeps(`${shown(settings)} in it may only be there`, "file");
+  if (own.length > 0) throw await ownFiles(own, checkout.mainDir as string);
+  return { size, ignored };
+}
+
+async function inspect(
+  checkout: Place,
+  known: Checkout[],
+  signal: AbortSignal,
+  allowsUnsaved = false,
+): Promise<Inspected> {
   const { dir } = checkout;
   const git = await findWorktree(checkout, known);
   // The slow part goes first, so that the rest is still true when the folder is deleted.
@@ -144,19 +188,19 @@ async function look(checkout: Checkout, known: Checkout[], signal: AbortSignal):
   const ask = await openGit(dir, signal);
   if (await exists(join(git.gitDir, "locked"))) throw new Keeps("git has it locked");
   await lookAtTracked(ask, git);
-  const { folders, files } = await findIgnored(ask, dir, found);
+  const { folders, files } = await findIgnored(ask, dir, found, allowsUnsaved);
   const own: string[] = [];
   const mainDir = git.mainDir as string;
   for (const file of files) {
     signal.throwIfAborted();
     if (!(await isInMain(file, dir, mainDir, signal))) own.push(file);
   }
-  if (own.length > 0) throw await ownFiles(own, mainDir);
-  return { size: found.size, ignored: folders };
+  const alone = files.filter((file) => !folders.some((folder) => isWithin(file, folder)));
+  return { size: found.size, ignored: folders, own, keep: [...folders, ...alone] };
 }
 
 /** Makes sure that the folder is a whole linked worktree, and no other project's. */
-async function findWorktree({ dir, mainDir }: Checkout, known: Checkout[]): Promise<Git> {
+async function findWorktree({ dir, mainDir }: Place, known: Checkout[]): Promise<Git> {
   const git = await findGit(dir);
   const isLinked =
     git?.mainDir !== undefined &&
@@ -173,7 +217,8 @@ async function findWorktree({ dir, mainDir }: Checkout, known: Checkout[]): Prom
   return git;
 }
 
-const isWithin = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`);
+export const isWithin = (path: string, dir: string): boolean =>
+  path === dir || path.startsWith(`${dir}/`);
 
 const isWritable = (dir: string): Promise<boolean> =>
   access(dir, constants.R_OK | constants.W_OK | constants.X_OK).then(
@@ -218,7 +263,9 @@ async function walk(top: string, signal: AbortSignal): Promise<Walked> {
       const name = names[i] as string;
       const at = path === "" ? name : `${path}/${name}`;
       if (stats.dev !== dev) throw new Keeps(`another disk is connected in it, at ${shown(at)}`);
-      found.size += freedBy(stats, links);
+      const space = freedBy(stats, links);
+      // On a Mac, packages share their space with the package manager's store.
+      if (!inPackages && !PACKAGES.has(name)) found.size += space;
       if (stats.isDirectory()) {
         // Git would delete the rest, and then fail.
         if (!(await isOwn(stats, join(top, at)))) {
@@ -280,15 +327,21 @@ const isThere = (path: string): Promise<boolean> =>
   );
 
 /** The folders to name, and the files to compare. */
-async function findIgnored(ask: Ask, dir: string, { folders, settings }: Walked) {
+async function findIgnored(
+  ask: Ask,
+  dir: string,
+  { folders, settings }: Walked,
+  allowsUnsaved: boolean,
+) {
   const { text } = await ask([
     "status",
     ...["--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames"],
     "--ignore-submodules=dirty",
   ]);
-  const entries = text.split("\0").slice(0, -1);
+  const all = text.split("\0").slice(0, -1);
+  const entries = all.filter((entry) => entry.startsWith("!! "));
   // It was finished, so this is new.
-  if (entries.some((entry) => !entry.startsWith("!! "))) {
+  if (!allowsUnsaved && entries.length < all.length) {
     throw new Keeps("something in it isn’t committed", "file");
   }
   const named: string[] = [];
@@ -308,7 +361,6 @@ async function findIgnored(ask: Ask, dir: string, { folders, settings }: Walked)
     }
     // Otherwise what is in it wasn't looked at.
     if (!folders.has(same(path))) throw new Error("It came after the look at the rest.");
-    if (isSettings(name)) throw new Keeps(`${shown(path)} in it may only be there`, "file");
     if (isPackages) continue;
     inside.push(same(path));
     if (!isKnown) named.push(path);
@@ -353,7 +405,11 @@ async function isInMain(
 
 const PIECE = 256 * 1024;
 
-async function hasSameContent(one: string, other: string, signal: AbortSignal): Promise<boolean> {
+export async function hasSameContent(
+  one: string,
+  other: string,
+  signal: AbortSignal,
+): Promise<boolean> {
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW;
   const files = [await open(one, flags)];
   try {
@@ -399,7 +455,7 @@ const shown = (path: string): string => path.replace(/\p{C}/gu, "?");
  * refuses when something in it is unsaved. The branch stays. Throws with what git said and what
  * is left, and then nothing else here deletes it.
  */
-export async function deleteFolder({ name, dir }: Checkout): Promise<void> {
+export async function deleteFolder({ name, dir }: Pick<Checkout, "name" | "dir">): Promise<void> {
   const failed = (said: string, left: string) =>
     new PortmatesError(`Git didn’t delete the folder of ${name}: ${said}\n${left}`);
   const untouched = `Nothing in it was changed, and ${name} wasn’t forgotten.`;
@@ -415,7 +471,7 @@ export async function deleteFolder({ name, dir }: Checkout): Promise<void> {
     const { program, begin } = await prepareGit(git.mainDir, signal, [dir]);
     // With another setting it would take what isn't committed along without a word.
     const always = ["-c", "status.showUntrackedFiles=all"];
-    result = await run(program, [...always, ...begin, "worktree", "remove", dir]);
+    result = await runWhole(program, [...always, ...begin, "worktree", "remove", dir]);
   } catch (error) {
     throw failed(error instanceof Error ? error.message : String(error), untouched);
   }
@@ -447,13 +503,18 @@ interface Ended {
 
 /**
  * Lets git do something that must not be cut off: a ctrl-c or a time limit would leave half a
- * folder. So it has none, and a process group of its own.
+ * folder. So it has none unless `signal` is given, and a process group of its own.
  */
-function run(program: string, args: string[]): Promise<Ended> {
+export function runWhole(
+  program: string,
+  args: string[],
+  { env = gitEnvironment(), signal }: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
+): Promise<Ended> {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, {
       cwd: "/",
-      env: gitEnvironment(),
+      env,
+      ...(signal && { signal }),
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
     });

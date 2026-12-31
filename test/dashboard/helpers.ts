@@ -3,6 +3,9 @@ import { PassThrough, Writable } from "node:stream";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ReadStream, WriteStream } from "node:tty";
+import type { KeptWorktree } from "../../src/clean-up/kept.ts";
+import type { NeedsYou } from "../../src/clean-up/records.ts";
+import type { Preview } from "../../src/dashboard/clean-up.ts";
 import type { Key } from "../../src/dashboard/keys.ts";
 import { type Page, withText } from "../../src/dashboard/output.ts";
 import type { SavedChoice } from "../../src/dashboard/setup.ts";
@@ -37,7 +40,9 @@ import type {
 import { Screen } from "./screen.ts";
 
 export const HOME = "/Users/someone";
+/** January 15, at 17:00 in the time zone below, so that a time on the screen is the same anywhere. */
 export const NOW = 1_800_000_000_000;
+process.env.TZ = "Etc/GMT-9";
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
@@ -690,6 +695,101 @@ export const families: DashboardStatus = {
   ports: [3000, 4519].map((port) => ({ port, holder: { kind: "proxy" } })),
   finished: finishedIn(bakeryWorktrees.slice(1)),
 };
+const SIZES = [268, 78, 37, 12];
+/** What cleaning up bakery would do then. */
+export const PREVIEW: Preview = {
+  worktrees: bakeryWorktrees.slice(1, 5).map(({ checkout: { name, dir } }, i) => ({
+    dir,
+    name,
+    size: (SIZES[i] ?? 1) * MB,
+    files: i === 0 ? ["infra/keys/dev.json", "infra/keys/test.json"] : [],
+    isFresh: false,
+  })),
+  staying: [{ name: "bakery-gift-cards", why: "a program works in it: zsh" }],
+  branches: Array.from({ length: 34 }, (_, i) => ({ name: `old-${i}`, commit: `${i}` })),
+  main: "main",
+};
+
+const MORNING = NOW - 8 * HOUR;
+const needs = (name: string, days: number, about: Partial<NeedsYou>): NeedsYou => ({
+  dir: `${HOME}/Projects/${name.replace("-", "/.claude/worktrees/")}`,
+  name,
+  usedAt: NOW - days * DAY,
+  unsaved: [],
+  missing: 0,
+  programs: [],
+  branch: `claude/${name}`,
+  main: "main",
+  ...about,
+});
+const kept = (name: string, size: number, about: Partial<KeptWorktree> = {}): KeptWorktree => ({
+  version: 1,
+  kind: "worktree",
+  id: `id-${name}`,
+  at: MORNING,
+  mainDir: `${HOME}/Projects/bakery`,
+  main: "bakery",
+  name: `bakery-${name}`,
+  dir: `${HOME}/Projects/bakery/.claude/worktrees/${name}`,
+  commit: "34c6cc6412345678",
+  isIn: "main",
+  branch: { name: `claude/${name}`, commit: "34c6cc6412345678" },
+  size: size * MB,
+  files: [],
+  own: [],
+  deleted: [],
+  ...about,
+});
+const chromes = [8344, 8345, 8346, 8347].map((pid) => ({
+  pid,
+  startedAt: MORNING,
+  name: "Google Chrome",
+}));
+
+/** The morning after clean-up was turned on for bakery, notes and travel. */
+export const cleaned: DashboardStatus = {
+  ...families,
+  projects: families.projects
+    .filter(({ checkout }) => !finishedIn(bakeryWorktrees.slice(1)).has(checkout.name))
+    .map((one) =>
+      ["bakery", "notes", "travel"].includes(one.checkout.name)
+        ? { ...one, checkout: { ...one.checkout, cleanUp: true as const } }
+        : one,
+    ),
+  finished: new Map(),
+  cleanUps: {
+    reports: [
+      { name: "bakery", worktrees: 3, branches: 37, freed: 383 * MB, needs: [] },
+      {
+        name: "notes",
+        needs: [
+          needs("notes-search", 8, {
+            unsaved: [{ path: "e2e/probe.spec.ts", how: "new" as const }],
+          }),
+          needs("notes-old-tags", 15, { missing: 2 }),
+        ],
+      },
+      { name: "travel", needs: [needs("travel-maps", 3, { programs: chromes })] },
+    ].map(({ name, ...report }) => ({
+      ...{ top: `${HOME}/Projects/${name}`, name, at: MORNING },
+      ...{ worktrees: 0, branches: 0, freed: 0, problems: [] },
+      ...report,
+    })),
+    kept: [
+      kept("order-form-82a02d", 268, {
+        files: ["infra/keys/dev.json", "infra/keys/test.json"],
+        own: ["infra/keys/dev.json", "infra/keys/test.json"],
+      }),
+      kept("delivery-dates-226ecf", 78),
+      kept("price-list-c27fd5", 37),
+      {
+        ...{ version: 1, kind: "branches", id: "id-branches", at: MORNING },
+        ...{ mainDir: `${HOME}/Projects/bakery`, main: "bakery", branches: PREVIEW.branches },
+      },
+    ],
+  },
+};
+
 /** The keys that select bakery in it. */
 export const TO_BAKERY = [..."jjjjjjj"];
 
@@ -837,6 +937,11 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
       checkout: { ...checkout, ...(autostart && { autostart }) },
     })),
   );
+  const saveSetup = note("saveSetup", (status, { name }: Checkout, _: SavedChoice) =>
+    changing(status, [name], (checkout) => ({
+      checkout: { ...checkout, setup: { extras: [CONVEX] } },
+    })),
+  );
   const dashboard: Dashboard = {
     screen,
     writes,
@@ -928,11 +1033,10 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
     })),
     readScripts: async () => SCRIPTS,
     readInstall: async () => null,
-    saveSetup: note("saveSetup", (status, { name }: Checkout, _: SavedChoice) =>
-      changing(status, [name], (checkout) => ({
-        checkout: { ...checkout, setup: { extras: [CONVEX] } },
-      })),
-    ),
+    async saveSetup(checkout, choice) {
+      await saveSetup(checkout, choice);
+      return [];
+    },
     resume: note("resume", (status, checkouts: Checkout[]) =>
       changing({ ...status, resume: [] }, namesOf(checkouts), (checkout) => ({
         checkout: { ...checkout, run: { pid: 4200, startedAt: Date.now(), background: true } },
@@ -948,8 +1052,11 @@ export function open(t: TestContext, { status: first, colors, ...options }: Fake
     clear: note("clear", ({ projects }, checkouts: Checkout[], _finished: Checkout[]) => ({
       projects: projects.filter(({ checkout }) => !namesOf(checkouts).includes(checkout.name)),
     })),
-    lookAtFolders: async () => [],
-    clearWithFolders: async () => [],
+    previewCleanUp: async () => ({ worktrees: [], staying: [], branches: [], main: "main" }),
+    cleanUp: async (action) => {
+      calls.push(["cleanUp", action]);
+      return [];
+    },
     errors: {
       write(text) {
         dashboard.errors += text;

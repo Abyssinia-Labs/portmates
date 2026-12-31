@@ -1,7 +1,12 @@
 import { StringDecoder } from "node:string_decoder";
 import type { ReadStream, WriteStream } from "node:tty";
 import { errorText } from "./commands/context.ts";
-import { toLookAt, withLooks } from "./dashboard/folders.ts";
+import {
+  type CleanUpAction,
+  type CleanUpQuestion,
+  type Preview,
+  withPreview,
+} from "./dashboard/clean-up.ts";
 import type { InstallAnswer, InstallOffer } from "./dashboard/install.ts";
 import { askInstall } from "./dashboard/install.ts";
 import { type Input, type Key, KeyReader, type Rgb } from "./dashboard/keys.ts";
@@ -10,11 +15,11 @@ import type { SavedChoice } from "./dashboard/setup.ts";
 import {
   type Action,
   actionIds,
-  type ClearAction,
   canHalfFail,
   type DashboardStatus,
   goingOn,
   initialState,
+  isCleanUp,
   type PortAction,
   pressAll,
   type State,
@@ -27,7 +32,6 @@ import { takeTerminal } from "./dashboard/terminal.ts";
 import { draw, isTooSmall, outputPage, paint, showsArt, tintCode } from "./dashboard/view.ts";
 import type { Script } from "./status.ts";
 import { type Checkout, PortmatesError, type Program, type StartCommand } from "./types.ts";
-import type { Look } from "./worktree-folder.ts";
 
 /** An action failed because something has to be run first. The dashboard makes that stand out. */
 export class CommandFirst extends PortmatesError {
@@ -91,8 +95,11 @@ export interface DashboardOptions {
   readScripts(checkout: Checkout): Promise<Script[]>;
   /** What installs the packages of its worktrees, or null when nothing says it. */
   readInstall(checkout: Checkout): Promise<string[] | null>;
-  /** Fails when the scripts aren't the ones of the choice any more. */
-  saveSetup(checkout: Checkout, choice: SavedChoice): Promise<void>;
+  /**
+   * Fails when the scripts aren't the ones of the choice any more. Resolves with what may still
+   * keep something of it from working.
+   */
+  saveSetup(checkout: Checkout, choice: SavedChoice): Promise<string[]>;
   // These are about several projects, side by side. One that fails doesn't keep the others
   // from going on, and the message in the end names it.
   /** Starts each as it ran last. */
@@ -101,10 +108,10 @@ export interface DashboardOptions {
   stopAll(checkouts: Checkout[]): Promise<void>;
   /** Forgets each that still is what it was: `finished`, or else its folder is gone. */
   clear(checkouts: Checkout[], finished: Checkout[]): Promise<void>;
-  /** Whether the folder of each can be deleted. In the same order. */
-  lookAtFolders(checkouts: Checkout[], signal: AbortSignal): Promise<Look[]>;
-  /** The same as `clear`, and deletes the folders that can go. Resolves with how it went. */
-  clearWithFolders(action: ClearAction): Promise<string[]>;
+  /** What cleaning up this project would do now. */
+  previewCleanUp(question: CleanUpQuestion, signal: AbortSignal): Promise<Preview>;
+  /** Does what was decided about clean-up. Resolves with how it went. */
+  cleanUp(action: CleanUpAction): Promise<string[]>;
   /** Where the reason goes when an action fails after quitting. process.stderr by default. */
   errors?: { write(text: string): unknown };
   /**
@@ -201,25 +208,25 @@ function run(
   const update = (next: State) => {
     state = next;
     show();
-    lookAtFolders();
+    previewCleanUp();
   };
 
-  // The folders of finished worktrees, only while the question about those is open
+  // What a clean-up would do, looked up only while the question about that is open
 
-  let looking: { at: Checkout[]; stop: AbortController } | null = null;
+  let looking: { asked: CleanUpQuestion; stop: AbortController } | null = null;
 
-  const lookAtFolders = () => {
-    const at = toLookAt(state);
-    if (at === (looking?.at ?? null)) return;
+  const previewCleanUp = () => {
+    const { question } = state;
+    const asked = question?.kind === "cleanUp" && question.preview === undefined ? question : null;
+    if (asked === (looking?.asked ?? null)) return;
     looking?.stop.abort();
     looking = null;
-    if (!at) return;
+    if (!asked) return;
     const stop = new AbortController();
-    looking = { at, stop };
-    attempt(() => options.lookAtFolders(at, stop.signal)).then(
-      guarded((looks) => update(withLooks(state, at, looks))),
-      // Then deleting them isn't offered.
-      () => {},
+    looking = { asked, stop };
+    attempt(() => options.previewCleanUp(asked, stop.signal)).then(
+      guarded((preview) => update(withPreview(state, asked, preview))),
+      guarded((error) => update(withPreview(state, asked, errorText(error)))),
     );
   };
 
@@ -311,7 +318,7 @@ function run(
 
   // The actions
 
-  const perform = (action: Exclude<Action, { kind: "setAutostart" }>): Promise<void> => {
+  const perform = (action: Exclude<Action, Saying | CleanUpAction>): Promise<void> => {
     switch (action.kind) {
       case "open":
         return options.openWindow(action.checkout);
@@ -336,8 +343,6 @@ function run(
         return options.setDefault(action.name, action.ports);
       case "forget":
         return options.forget(action.checkout);
-      case "saveSetup":
-        return options.saveSetup(action.checkout, action.choice);
       case "resume":
         return options.resume(action.checkouts);
       case "stopAll":
@@ -353,7 +358,8 @@ function run(
     if (action.kind === "setAutostart") {
       return options.setAutostart(action.checkout, action.autostart);
     }
-    if (action.kind === "clear" && action.deleting) return options.clearWithFolders(action);
+    if (action.kind === "saveSetup") return options.saveSetup(action.checkout, action.choice);
+    if (isCleanUp(action)) return options.cleanUp(action);
     await perform(action);
     return [];
   };
@@ -477,6 +483,9 @@ function run(
     read();
   })();
 }
+
+/** These can have something to say although they were done. */
+type Saying = Extract<Action, { kind: "setAutostart" | "saveSetup" }>;
 
 /** Calls it, and has it reject when it throws instead. */
 const attempt = async <T>(call: () => Promise<T>): Promise<T> => call();

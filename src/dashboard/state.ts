@@ -1,11 +1,26 @@
 import { isDeepStrictEqual } from "node:util";
+import { counted } from "../clean-up/worktrees.ts";
 import { joined, onLocalhost } from "../commands/context.ts";
 import type { Finished } from "../finished.ts";
 import { wasIdle } from "../registry.ts";
 import type { Script } from "../status.ts";
 import type { Checkout, Program, ProjectStatus, StartCommand, Status } from "../types.ts";
-import type { Look } from "../worktree-folder.ts";
-import { canSayYes, goingOf } from "./folders.ts";
+import {
+  answerCleanUp,
+  type CleanUpAction,
+  type CleanUpQuestion,
+  type CleanUpScreen,
+  type CleanUps,
+  cleanUpIds,
+  cleanUpOf,
+  doingCleanUp,
+  goingText,
+  hasCleanUps,
+  isStillAsked,
+  openCleanUp,
+  pressInCleanUp,
+  settleCleanUp,
+} from "./clean-up.ts";
 import { answerInstall, type InstallAnswer, type InstallOffer, installingText } from "./install.ts";
 import type { Key } from "./keys.ts";
 import { type Output, openOutput, type Page, scroll } from "./output.ts";
@@ -13,6 +28,7 @@ import {
   isCurrent,
   mainName,
   makeMain,
+  markCleansUp,
   markForWorktrees,
   markInstalls,
   moveInSetup,
@@ -24,6 +40,8 @@ import {
   withScripts,
 } from "./setup.ts";
 import { clean } from "./text.ts";
+
+export { counted };
 
 export interface StartAction {
   kind: "start";
@@ -73,7 +91,9 @@ export type Question =
   /** `gone`: its folder isn't there. */
   | { kind: "forget"; checkout: Checkout; gone?: true }
   | { kind: "stopAll"; checkouts: Checkout[] }
-  | ClearAction;
+  | ClearAction
+  | CleanUpQuestion
+  | Extract<CleanUpAction, { kind: "stopAndClean" | "dropKept" }>;
 
 /** Stops a project that runs and starts it again, as it runs now. */
 export interface RestartAction {
@@ -88,10 +108,6 @@ export interface ClearAction {
   checkouts: Checkout[];
   /** The ones among these that are finished. */
   finished: Checkout[];
-  /** Whether the folder of each of those can go. Missing until that is known. */
-  looks?: Look[];
-  /** Their folders go too, those that can. */
-  deleting?: true;
 }
 
 /** On which of the selected project's ports plain localhost goes to it, or no longer does. */
@@ -114,6 +130,7 @@ export type Action =
   | RestartAction
   /** `run` is the one that goes on without what was chosen, or null. */
   | { kind: "saveSetup"; checkout: Checkout; run: Checkout["run"]; choice: SavedChoice }
+  | CleanUpAction
   | Question;
 
 export interface Message {
@@ -137,6 +154,8 @@ export interface DashboardStatus extends Status {
   loginItemOff?: boolean;
   /** The finished worktrees, by name, as far as that is known. Missing: nothing is. */
   finished?: Map<string, Finished>;
+  /** How clean-up went, and what it kept. Missing when there is nothing to say. */
+  cleanUps?: CleanUps;
 }
 
 export interface State {
@@ -165,6 +184,8 @@ export interface State {
   output: Output | null;
   /** The choice of what starts, which covers the list too, or null. */
   setup: Setup | null;
+  /** The screen about clean-up, which covers it as well, or null. */
+  cleaning: CleanUpScreen | null;
   question: Question | null;
   message: Message | null;
   /** Ids of actions that haven't finished. The id of a stop holds the exact process. */
@@ -183,6 +204,7 @@ export const initialState: State = {
   search: null,
   output: null,
   setup: null,
+  cleaning: null,
   question: null,
   message: null,
   busy: [],
@@ -281,6 +303,14 @@ export function actionIds(action: Action): string[] {
       return action.checkouts.map(({ name }) => `start ${name}`);
     case "clear":
       return action.checkouts.map(({ name }) => `forget ${name}`);
+    case "cleanUp":
+    case "keepAndClean":
+    case "stopAndClean":
+    case "stopAsking":
+    case "bringBack":
+    case "dropKept":
+    case "showFolder":
+      return cleanUpIds(action);
     default:
       return [action.kind];
   }
@@ -288,7 +318,7 @@ export function actionIds(action: Action): string[] {
 
 /** Whether a part of it can fail while the rest was done. */
 export const canHalfFail = (action: Action): boolean =>
-  "checkouts" in action || ["move", "setPort", "restart"].includes(action.kind);
+  "checkouts" in action || ["move", "setPort", "restart", "cleanUp"].includes(action.kind);
 
 export const isStopping = (state: State, row: ProjectRow | ProgramRow): boolean =>
   state.busy.includes(row.kind === "program" ? row.id : stopId(row.project.checkout));
@@ -551,8 +581,13 @@ export interface Choices {
   /** The project whose setup can be opened. */
   setup: Checkout | null;
   stopAll: Question | null;
-  /** The finished and the gone ones. A single gone one has the question that f asks there. */
+  /**
+   * On a project with finished worktrees: cleans those up. Elsewhere it is about forgetting all
+   * finished and gone ones. A single gone one has the question that f asks there.
+   */
   clear: Question | null;
+  /** Whether there is anything on the screen about clean-up. */
+  cleanedUp: boolean;
   /** The family whose worktrees can all be listed, or no longer. */
   unfold: Family | null;
   fold: Family | null;
@@ -671,6 +706,7 @@ export function choices(state: State): Choices {
     setup: null,
     stopAll: null,
     clear: null,
+    cleanedUp: status !== null && hasCleanUps(status),
     unfold: null,
     fold: null,
     resume: status && resumable(state, status),
@@ -688,6 +724,9 @@ export function choices(state: State): Choices {
     found.clear = { kind: "forget", checkout: first, gone: true };
   }
   if (!row) return found;
+  const project = projectOf(row, status);
+  const own = project && cleanUpOf(status, project, finished);
+  if (own) found.clear = own;
   const running = stoppable(state, status);
   if (running.length > 1) found.stopAll = { kind: "stopAll", checkouts: running };
   if (row.kind === "program") {
@@ -760,6 +799,15 @@ export function choices(state: State): Choices {
   return found;
 }
 
+/** The main checkout of what is selected: its folder, and what to call it. */
+function projectOf(row: Row, status: Status): { dir: string; name: string } | null {
+  if (row.kind === "program") return null;
+  if (row.kind === "family") return row.family;
+  const { checkout } = row.project;
+  if (checkout.mainDir === undefined) return checkout;
+  return { dir: checkout.mainDir, name: mainName(checkout, status) };
+}
+
 /** Whether any of these isn't listed. */
 function hasFolded(state: State, { worktrees }: Family): boolean {
   const listed = new Set(rowsOf(state).map(({ id }) => id));
@@ -782,20 +830,13 @@ export function press(before: State, key: Key, page: Page): Step {
   const letter = key.kind === "text" ? key.text : null;
 
   if (state.question) {
-    if (state.question.kind === "clear") {
-      const { deleting, ...question } = state.question;
-      const isNo = key.kind === "escape" || letter === "n";
-      if (deleting && isNo) return only({ ...state, question });
-      // The page leaves out the four lines around it.
-      const screen = { ...page, rows: page.rows + 4 };
-      if (deleting && !canSayYes(question, state, screen)) return only(state);
-      if (letter === "d" && !deleting && goingOf(question).length > 0) {
-        return only({ ...state, question: { ...question, deleting: true } });
-      }
-    }
     if (key.kind === "escape" || letter === "n") return only({ ...state, question: null });
     if (state.question.kind === "start" && state.question.install) {
       const answered = answerInstall(state.question, letter);
+      return answered ? begin({ ...state, question: null }, answered) : only(state);
+    }
+    if (state.question.kind === "cleanUp") {
+      const answered = answerCleanUp(state.question, letter);
       return answered ? begin({ ...state, question: null }, answered) : only(state);
     }
     if (letter !== "y") return only(state);
@@ -803,6 +844,7 @@ export function press(before: State, key: Key, page: Page): Step {
   }
   if (state.output) return pressInOutput(state, state.output, key, page);
   if (state.setup) return pressInSetup(state, state.setup, key);
+  if (state.cleaning) return pressInCleanUp(state, key, begin);
   if (key.kind === "up") return only(move(state, -1));
   if (key.kind === "down") return only(move(state, 1));
   const found = choices(state);
@@ -861,6 +903,8 @@ export function press(before: State, key: Key, page: Page): Step {
       return ask(found.forget);
     case "c":
       return ask(found.clear);
+    case "v":
+      return only(found.cleanedUp ? openCleanUp(state) : state);
     case "e":
       return only(found.setup ? { ...state, setup: openSetup(found.setup) } : state);
     case "r":
@@ -915,6 +959,7 @@ function pressInSetup(state: State, setup: Setup, key: Key): Step {
   if (letter === " ") return only(toggle(setup));
   if (letter === "w") return only(markForWorktrees(setup));
   if (letter === "i") return only(markInstalls(setup));
+  if (letter === "c") return only(markCleansUp(setup));
   return { state, action: null };
 }
 
@@ -965,9 +1010,12 @@ export function pressAll(
 }
 
 /** Whether this letter is a key that only counts when it was pressed on its own. */
-function isDeliberate(letter: string, { question, output, setup, search }: State): boolean {
-  if (question || output || search !== null) return false;
-  return (setup ? "mwi " : "rRceXmil").includes(letter);
+function isDeliberate(letter: string, state: State): boolean {
+  const { question, output, setup, cleaning, search } = state;
+  if (question || output) return false;
+  if (setup) return "mwic ".includes(letter);
+  if (cleaning) return "cxnro".includes(letter);
+  return search === null && "rRceXmil".includes(letter);
 }
 
 function move(state: State, by: number): State {
@@ -987,6 +1035,19 @@ function fold(state: State, { dir }: Family): State {
 const isLineOf = ({ family, below }: ProjectRow, dir: string): boolean =>
   family?.dir === dir && below === undefined;
 
+const CLEAN_UPS = [
+  "cleanUp",
+  "keepAndClean",
+  "stopAndClean",
+  "stopAsking",
+  "bringBack",
+  "dropKept",
+  "showFolder",
+];
+
+export const isCleanUp = (action: Action): action is CleanUpAction =>
+  CLEAN_UPS.includes(action.kind);
+
 function begin(state: State, action: Action): Step {
   const started = { ...state, busy: [...state.busy, ...actionIds(action)] };
   let text = "";
@@ -995,10 +1056,7 @@ function begin(state: State, action: Action): Step {
   if (action.kind === "setAutostart" && action.autostart) {
     text = `Checking whether ${clean(action.checkout.name)} can start when you log in…`;
   }
-  // Git takes a while for a large one.
-  if (action.kind === "clear" && action.deleting) {
-    text = `Deleting ${counted(goingOf(action).length, "folder")}…`;
-  }
+  if (isCleanUp(action)) text = goingText(action);
   return { state: text ? { ...started, message: { text, error: false } } : started, action };
 }
 
@@ -1036,7 +1094,7 @@ export function withStatus(before: State, status: DashboardStatus, settled: stri
       state.selected = `project ${left.project}`;
     }
   }
-  const next = settle(state);
+  const next = settleCleanUp(settle(state));
   const { message } = next;
   if (!message?.failed) return next;
   // Written last, since what to press depends on what is selected by now.
@@ -1053,6 +1111,12 @@ function changed(question: Question): string {
         : "Which folders are gone changed";
     case "stopProgram":
       return `${clean(question.row.name)} ended or changed`;
+    case "cleanUp":
+      return `Something about the worktrees of ${clean(question.name)} changed`;
+    case "stopAndClean":
+      return `${clean(question.needs.name)} changed`;
+    case "dropKept":
+      return "That changed";
     default:
       return `${clean(question.checkout.name)} ended or changed`;
   }
@@ -1183,7 +1247,7 @@ function failedText(state: State, names: string[], action?: Action): string {
   const project = state.status?.projects.find(({ checkout }) => checkout.name === name);
   if (!project?.hasOutput || state.output?.checkout.name === name) return text;
   // There, o is a letter, goes back or does nothing.
-  if (state.search !== null || state.output || state.question || state.setup)
+  if (state.search !== null || state.output || state.question || state.setup || state.cleaning)
     return `${text} Its output says why.`;
   const isSelected = state.selected === projectRow(project).id;
   return `${text} ${isSelected ? "Press" : "Select it and press"} o to see why.`;
@@ -1199,6 +1263,9 @@ const OUTCOME = {
   setPort: "changed",
   forget: "forgotten",
   clear: "forgotten",
+  cleanUp: "cleaned up",
+  stopAndClean: "stopped",
+  dropKept: "deleted",
 };
 
 function stillThere(question: Question, state: State, status: Status): boolean {
@@ -1217,6 +1284,7 @@ function stillThere(question: Question, state: State, status: Status): boolean {
       ids(finished).every((id) => still.has(id))
     );
   }
+  if (isCleanUp(question)) return isStillAsked(question, status, finishedOnes(state, status));
   if (question.kind === "stopProgram" || question.kind === "move") {
     const { id, ports } = question.row;
     const row = programRows(status).find((other) => other.id === id);
@@ -1306,10 +1374,6 @@ function doing(action: Action): string {
     case "resume":
       return `starting ${countOf(action.checkouts)}`;
     case "clear":
-      if (action.deleting) {
-        const folders = counted(goingOf(action).length, "folder");
-        return `forgetting ${whatIsCleared(action)} and deleting ${folders}`;
-      }
       return `forgetting ${whatIsCleared(action)}`;
     case "saveSetup":
       return `saving what starts with ${clean(action.checkout.name)}`;
@@ -1319,6 +1383,8 @@ function doing(action: Action): string {
       return "changing where plain localhost goes";
     case "quit":
       return "quitting";
+    default:
+      return doingCleanUp(action);
   }
 }
 
@@ -1338,10 +1404,6 @@ export function whatIsCleared({ checkouts, finished }: ClearAction): string {
       : []),
   ]);
 }
-
-/** "1 worktree", "6 worktrees" */
-export const counted = (count: number, what: string): string =>
-  `${count} ${what}${count === 1 ? "" : "s"}`;
 
 function done(action: Action): string {
   switch (action.kind) {
@@ -1375,8 +1437,6 @@ function done(action: Action): string {
         `${action.checkouts.length === 1 ? "It keeps" : "They keep"} running when you quit.`
       );
     case "clear": {
-      // Only whoever deleted them knows how that went, and says it.
-      if (action.deleting) return "";
       const { length } = action.finished;
       const whose = length === 1 ? "Its folder and branch" : "Their folders and branches";
       const files = length > 0 ? ` ${whose} are still there.` : "";
@@ -1393,7 +1453,13 @@ function done(action: Action): string {
       const packages = isOther
         ? ` Its worktrees ${installs ? "install their packages when they start" : "no longer install their packages by themselves"}.`
         : "";
-      return `Saved what starts with ${clean(action.checkout.name)}${where}.${packages}${next}`;
+      const { cleansUp } = action.choice;
+      const isOtherClean =
+        cleansUp !== undefined && cleansUp !== (action.checkout.cleanUp === true);
+      const cleaning = isOtherClean
+        ? ` Its finished worktrees ${cleansUp ? "are cleaned up once a day from now on" : "stay until you delete them"}.`
+        : "";
+      return `Saved what starts with ${clean(action.checkout.name)}${where}.${packages}${cleaning}${next}`;
     }
     case "forget":
       if (action.gone) return `Forgot ${clean(action.checkout.name)}.`;
@@ -1417,7 +1483,8 @@ function done(action: Action): string {
       // How to start it again is in the details.
       return `${set}, which counts from ${isOwn ? "its next start" : `the next start of ${name}`}.`;
     }
-    case "quit":
+    // Whoever did it says how that went.
+    default:
       return "";
   }
 }

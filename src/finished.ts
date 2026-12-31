@@ -4,8 +4,9 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { lstat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { exists, findGit, readBranch } from "./config.ts";
+import { exists, findGit, type Git, readBranch } from "./config.ts";
 import { lastUsed } from "./status.ts";
 import type { Checkout, ProjectStatus } from "./types.ts";
 
@@ -154,7 +155,7 @@ const UNDER_WAY = [
   "sequencer",
 ];
 
-const MAIN_NAMES = ["main", "master"];
+export const MAIN_NAMES = ["main", "master"];
 
 /** Asks git with these arguments. Throws unless it ends with one of the codes in `ok`. */
 export type Ask = (args: string[], options?: { input?: string; ok?: number[] }) => Promise<Answer>;
@@ -166,17 +167,27 @@ interface Answer {
   bytes: string;
 }
 
-async function askGit(dir: string, signal: AbortSignal): Promise<Verdict> {
+/** A linked worktree that git can say something about, or why it can't. */
+type Opened = { git: Git; ask: Ask; head: string } | "unknown" | "under way";
+
+async function openWorktree(dir: string, signal: AbortSignal): Promise<Opened> {
   const git = await findGit(dir);
-  if (git?.mainDir === undefined) return null;
+  if (git?.mainDir === undefined) return "unknown";
   const ask = await openGit(git.top, signal);
 
   // A worktree whose .git file is gone would be taken for a folder of the repository around it.
   const [top, head] = lines((await ask(["rev-parse", "--show-toplevel", "HEAD^{commit}"])).text);
-  if (top !== git.top || head === undefined) return null;
+  if (top !== git.top || head === undefined) return "unknown";
   const underWay = await Promise.all(UNDER_WAY.map((name) => exists(join(git.gitDir, name))));
-  if (underWay.includes(true)) return false;
-  if (await hasSubmodules(ask, git.top)) return null;
+  if (underWay.includes(true)) return "under way";
+  return (await hasSubmodules(ask, git.top)) ? "unknown" : { git, ask, head };
+}
+
+async function askGit(dir: string, signal: AbortSignal): Promise<Verdict> {
+  const opened = await openWorktree(dir, signal);
+  if (opened === "unknown") return null;
+  if (opened === "under way") return false;
+  const { git, ask, head } = opened;
   // The settings that a repository can have for this don't count.
   const changes = ["--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"];
   if ((await ask(["status", ...changes])).text !== "") return false;
@@ -185,17 +196,72 @@ async function askGit(dir: string, signal: AbortSignal): Promise<Verdict> {
   const inMain = main ? await isAncestor(ask, head, main.ref) : false;
   if (main && inMain) return { main: main.name };
 
+  if (main && (await isSquashedInto(ask, head, main.ref))) return { main: main.name };
   const branch = await readBranch(git);
   if (branch === null || !(await isRemoteGone(ask, branch))) return false;
   // Git keeps nothing about the last push once the remote branch is gone. So whether all commits
   // were pushed shows only in where they are now.
-  if (main && (await isSquashedInto(ask, head, main.ref))) return { main: main.name };
   const missing = await ask(["rev-list", "--max-count=1", head, "--not", "--remotes"]);
   return missing.text === "" ? { main: null } : false;
 }
 
+/** A file that isn't committed as it is. */
+export interface Unsaved {
+  path: string;
+  how: "new" | "changed" | "deleted";
+}
+
+/** What git knows about the work in a worktree. */
+export interface Work {
+  head: string;
+  /** Null: no branch is checked out. */
+  branch: string | null;
+  unsaved: Unsaved[];
+  main: MainBranch | null;
+  /** How many commits aren't in the main branch. 0 also when one there makes the same change. */
+  missing: number;
+}
+
+/**
+ * The same questions as for a finished one, with all of the answers. A text says why git can't
+ * tell. Throws when git fails or takes too long.
+ */
+export async function lookAtWork(dir: string, signal: AbortSignal): Promise<Work | string> {
+  const opened = await openWorktree(dir, signal);
+  if (opened === "unknown") return "git can’t tell what is in it";
+  if (opened === "under way") return "a merge or a rebase is under way in it";
+  const { git, ask, head } = opened;
+  const options = ["--porcelain", "-z", "--untracked-files=all", "--no-renames"];
+  const { text } = await ask(["status", ...options, "--ignore-submodules=dirty"]);
+  const entries = text.split("\0").slice(0, -1);
+  const unsaved = await Promise.all(
+    entries.map(async (entry): Promise<Unsaved> => {
+      const path = entry.slice(3);
+      if (entry.startsWith("??")) return { path, how: "new" };
+      const isThere = await lstat(join(git.top, path)).then(
+        () => true,
+        () => false,
+      );
+      return { path, how: isThere ? "changed" : "deleted" };
+    }),
+  );
+  const main = await findMainBranch(ask);
+  let missing = Number.NaN;
+  if (main) {
+    missing = Number((await ask(["rev-list", "--count", head, `^${main.ref}`])).text);
+    if (missing > 0 && (await isSquashedInto(ask, head, main.ref))) missing = 0;
+  }
+  return { head, branch: await readBranch(git), unsaved, main, missing };
+}
+
+export interface MainBranch {
+  ref: string;
+  /** "main" */
+  name: string;
+}
+
 /** The main branch as it was last fetched, or else the local one. */
-async function findMainBranch(ask: Ask): Promise<{ ref: string; name: string } | null> {
+export async function findMainBranch(ask: Ask): Promise<MainBranch | null> {
   const remote = "refs/remotes/origin/";
   const refs = [
     `${remote}HEAD`,
@@ -225,7 +291,7 @@ async function isRemoteGone(ask: Ask, branch: string): Promise<boolean> {
  * Whether one commit in the main branch makes exactly the change that this one makes since it
  * left there, as after a squash merge. A commit that wasn't pushed makes that another change.
  */
-async function isSquashedInto(ask: Ask, head: string, main: string): Promise<boolean> {
+export async function isSquashedInto(ask: Ask, head: string, main: string): Promise<boolean> {
   const [base] = lines((await ask(["merge-base", main, head], { ok: [0, 1] })).text);
   if (base === undefined) return false;
   const names = await ask([...DIFF, "--name-only", "-z", base, head]);
@@ -297,11 +363,15 @@ export interface PreparedGit {
   begin: string[];
 }
 
-/** Git for the folder `top`. What the settings in `others` could run is turned off, too. */
+/**
+ * Git for the folder `top`. What the settings in `others` could run is turned off, too. Only
+ * with its filters does git write files as they were, such as those of Git LFS.
+ */
 export async function prepareGit(
   top: string,
   signal: AbortSignal,
   others: string[] = [],
+  { keepsFilters = false } = {},
 ): Promise<PreparedGit> {
   const program = await findProgram(signal);
   const settings = [
@@ -319,6 +389,7 @@ export async function prepareGit(
   const list = ["config", "--list", "--name-only", "-z", "--includes"];
   const names = new Set<string>();
   for (const dir of [top, ...others]) {
+    if (keepsFilters) break;
     const { text } = await execute(program, [...begin(dir), ...list], signal);
     for (const each of text.split("\0")) {
       const name = filter.exec(each)?.[1];

@@ -29,6 +29,7 @@ export class FakeRegistry implements Registry {
   async setSetup(): Promise<void> {}
   async setWorktreeScript(): Promise<void> {}
   async setInstallInWorktrees(): Promise<void> {}
+  async setCleanUp(): Promise<void> {}
   async noteInstalling(): Promise<boolean> {
     return true;
   }

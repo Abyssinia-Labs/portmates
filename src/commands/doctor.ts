@@ -1,6 +1,7 @@
 import { type Look, lookAt, type OwnerOf, publicPorts, whoListens } from "../status.ts";
 import type { Checkout, Listener } from "../types.ts";
 import { searchProblem } from "./autostart.ts";
+import { NOT_FOUND } from "./clean-up.ts";
 import { type Context, errorText, joined, printable } from "./context.ts";
 import { isGone } from "./forget.ts";
 
@@ -13,6 +14,7 @@ export async function doctor(context: Context): Promise<number> {
     ...ports.problems,
     ...(await folderProblems(context, checkouts)),
     ...(await loginProblems(context, checkouts)),
+    ...(await dailyProblems(context, checkouts)),
   ];
   for (const problem of problems) context.out(`- ${problem}`);
   if (problems.length === 0) context.out("No problems found.");
@@ -68,6 +70,17 @@ async function loginProblems({ loginItem }: Context, checkouts: Checkout[]): Pro
     return problem === null ? [] : [problem];
   } catch (error) {
     return [`The login item could not be checked: ${errorText(error)}`];
+  }
+}
+
+async function dailyProblems({ dailyItem }: Context, checkouts: Checkout[]): Promise<string[]> {
+  const isNeeded = checkouts.some(({ cleanUp }) => cleanUp);
+  try {
+    const problems = await dailyItem.problems(isNeeded);
+    if (problems.length > 0 || !isNeeded) return problems;
+    return (await dailyItem.check()) === "no" ? [NOT_FOUND] : [];
+  } catch (error) {
+    return [`The daily clean-up could not be checked: ${errorText(error)}`];
   }
 }
 

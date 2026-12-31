@@ -164,6 +164,8 @@ export interface Checkout {
    * `portmates setup --install-in-worktrees`.
    */
   installInWorktrees?: true;
+  /** This main checkout's finished worktrees are cleaned up once a day: see clean-up/. */
+  cleanUp?: true;
   /** Only of a worktree. */
   installed?: Installed;
   /** Chosen with `portmates setup --port`. Counts while no portmates.json names its ports: see portsOf. */
@@ -240,6 +242,8 @@ export interface Registry {
   setWorktreeScript(name: string, script: string | null): Promise<void>;
   /** Whether the worktrees of this main checkout install their packages when they start. */
   setInstallInWorktrees(name: string, install: boolean): Promise<void>;
+  /** Whether the finished worktrees of this main checkout are cleaned up once a day. */
+  setCleanUp(name: string, cleanUp: boolean): Promise<void>;
   /**
    * Notes that this run is about to install packages. False when another project's run is
    * doing that in the same folder: this one then has to wait, and ask again.
