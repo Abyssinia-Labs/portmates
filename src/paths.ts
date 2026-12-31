@@ -10,3 +10,5 @@ export const outputFile = (name: string): string => join(home(), "output", `${na
 export const proxyLogFile = (): string => join(home(), "proxy.log");
 /** The port hook's copies, one for each version of it. */
 export const hookDir = (): string => join(home(), "hook");
+/** What was cleaned up and can be brought back, and how the last clean-up of each project went. */
+export const cleanUpDir = (): string => join(home(), "clean-up");

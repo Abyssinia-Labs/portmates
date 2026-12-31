@@ -5,6 +5,7 @@ import { isBetween } from "../restart.ts";
 import { lastUsed } from "../status.ts";
 import { type Checkout, PortmatesError } from "../types.ts";
 import { dropUnusedItem } from "./autostart.ts";
+import { dropUnusedDaily } from "./clean-up.ts";
 import { type Context, errorText, findByName, printable, UsageError } from "./context.ts";
 
 export async function forget(
@@ -187,4 +188,5 @@ export async function forgetNow(context: Context, name: string): Promise<void> {
   await context.removeOutput(name);
   await context.registry.remove(name);
   if (checkout.autostart) await dropUnusedItem(context);
+  if (checkout.cleanUp) await dropUnusedDaily(context);
 }

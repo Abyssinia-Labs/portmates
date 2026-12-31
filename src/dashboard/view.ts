@@ -1,3 +1,4 @@
+import { KEPT_DAYS } from "../clean-up/kept.ts";
 import { address, joined, localhosts } from "../commands/context.ts";
 import { either } from "../elsewhere.ts";
 import type { Finished } from "../finished.ts";
@@ -13,7 +14,15 @@ import type {
   Usage,
 } from "../types.ts";
 import { ART_COLUMNS, artLines } from "./art.ts";
-import { canSayYes, goingOf, offerLines, offerWords, sureLines, sureWords } from "./folders.ts";
+import {
+  answerKeys,
+  cleaningLines,
+  cleanUpQuestionLines,
+  decisionLines,
+  needing,
+  noticeLines,
+  scheduleOf,
+} from "./clean-up-view.ts";
 import { installingWords, installWords } from "./install.ts";
 import type { Rgb } from "./keys.ts";
 import { type Output, type Page, plain, visible } from "./output.ts";
@@ -39,6 +48,7 @@ import {
   groups,
   hiddenGone,
   isBeingStarted,
+  isCleanUp,
   isRestarting,
   isRunning,
   isStopping,
@@ -138,14 +148,20 @@ export function draw(state: State, screen: Screen): Line[] {
       ? outputLines(state.output, state, screen)
       : state.setup
         ? setupLines(state.setup, state, screen)
-        : layOut(state, screen).lines;
+        : state.cleaning
+          ? cleaningLines(state, screen)
+          : layOut(state, screen).lines;
   while (lines.length < screen.rows) lines.push(BLANK);
   return lines.slice(0, screen.rows).map((each) => clip(each, screen.columns));
 }
 
 /** Whether the opening art is on the screen. Once it isn't, it shouldn't come back. */
 export const showsArt = (state: State, screen: Screen): boolean =>
-  !isTooSmall(screen) && !state.output && !state.setup && layOut(state, screen).art;
+  !isTooSmall(screen) &&
+  !state.output &&
+  !state.setup &&
+  !state.cleaning &&
+  layOut(state, screen).art;
 
 const needsRoom = (): Line[] => [
   line(bold("Portmates needs more room")),
@@ -193,7 +209,11 @@ function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
   const title = [titleLine("Portmates", [faint(running)], screen)];
   const tops =
     state.search === null
-      ? [...portLines(state, screen), ...loginItemLines(state, screen)]
+      ? [
+          ...portLines(state, screen),
+          ...loginItemLines(state, screen),
+          ...noticeLines(state, screen),
+        ]
       : [searchLine(state, screen)];
   const body = bodyLines(state, screen);
 
@@ -250,7 +270,7 @@ function layOut(state: State, screen: Screen): { lines: Line[]; art: boolean } {
   return { lines: [...above(), ...before, ...list, ...below()], art: parts.art };
 }
 
-function titleLine(title: string, right: Span[], { columns }: Screen): Line {
+export function titleLine(title: string, right: Span[], { columns }: Screen): Line {
   const room = columns - lineWidth(right) - 1;
   const left = cut(title, room);
   return line(bold(left), span(" ".repeat(room + 1 - width(left))), ...right);
@@ -323,7 +343,7 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
   const rule = line(faint("─".repeat(columns)));
   const message = state.message ? messageLines(state.message, screen) : [rule];
   const { makeMain, toggle, mark } = can(setup);
-  const { installs } = choice ?? {};
+  const { installs, cleansUp } = choice ?? {};
   let marks = "start in worktrees";
   if (choice?.worktrees === selected) {
     marks = choice.main === selected ? "let worktrees follow the main one" : "not in worktrees";
@@ -336,6 +356,9 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
     ...(installs
       ? [key("i", installs.isOn ? "don’t install in worktrees" : "install in worktrees")]
       : []),
+    ...(cleansUp === undefined
+      ? []
+      : [key("c", cleansUp ? "don’t clean up" : "clean up finished ones")]),
     ...(choice ? [key("enter", "save")] : []),
     key("esc", "cancel"),
   ];
@@ -354,7 +377,11 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
   while (about.length < Math.max(ABOUT_LINES, longest)) about.push(BLANK);
   const below = [...message, ...flow(keys, columns)];
   // What there is no room for goes in this order, until the list has a few lines.
-  let packages = installs ? [BLANK, installLine(installs, screen)] : [];
+  const aboutWorktrees = [
+    ...(installs ? [installLine(installs, screen)] : []),
+    ...(cleansUp === undefined ? [] : [cleanUpLine(cleansUp, screen)]),
+  ];
+  let packages = aboutWorktrees.length > 0 ? [BLANK, ...aboutWorktrees] : [];
   let middle = [rule, ...about];
   let above = [title, BLANK, ...intro.map((text) => line(span(`  ${text}`))), BLANK];
   const room = () => rows - above.length - packages.length - middle.length - below.length;
@@ -372,13 +399,30 @@ function setupLines(setup: Setup, state: State, screen: Screen): Line[] {
 }
 
 /** Whether the worktrees install their packages when they start. */
-function installLine({ isOn, command }: NonNullable<Choice["installs"]>, screen: Screen): Line {
+const installLine = ({ isOn, command }: NonNullable<Choice["installs"]>, screen: Screen): Line =>
+  switchLine(
+    "Packages of worktrees",
+    isOn,
+    isOn ? "✓ Install at start" : "Not installed",
+    command ? clean(typed(command)) : "nothing without a lockfile",
+    screen,
+  );
+
+/** Whether finished worktrees are cleaned up. */
+const cleanUpLine = (isOn: boolean, screen: Screen): Line =>
+  switchLine(
+    "Finished worktrees",
+    isOn,
+    isOn ? "✓ Clean up" : "Not cleaned up",
+    isOn ? `once a day, kept for ${KEPT_DAYS} days` : "they stay until you delete them",
+    screen,
+  );
+
+function switchLine(what: string, isOn: boolean, words: string, runs: string, screen: Screen) {
   const at = scriptColumns(screen, true);
-  const words = isOn ? "✓ Install at start" : "Not installed";
-  const spans = [span(`  ${cut("Packages of worktrees", at.starts - 3)}`.padEnd(at.starts))];
+  const spans = [span(`  ${cut(what, at.starts - 3)}`.padEnd(at.starts))];
   spans.push(isOn ? span(words, { color: "cyan" }) : faint(words));
   if (at.runs !== null) {
-    const runs = command ? clean(typed(command)) : "nothing without a lockfile";
     spans.push(span(" ".repeat(at.runs - lineWidth(spans))));
     spans.push(faint(cutEnd(runs, screen.columns - at.runs)));
   }
@@ -612,7 +656,7 @@ function searchLine(state: State, { columns }: Screen): Line {
 
 // The list
 
-interface Body {
+export interface Body {
   /** `heading` is what to show at the top for the lines below it, `rows` how many a line stands for. */
   lines: { line: Line; id?: string; heading?: Line; rows?: number }[];
   selected: string | null;
@@ -774,13 +818,13 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
     const below = row.kind === "project" ? row.below : undefined;
     if (below !== undefined) spans.push(span("  "));
     const notes = row.kind === "project" ? foldedNotes(row, state) : [];
-    const least = width(notes.at(-1) ?? "");
+    const least = noteWidth(notes.at(-1));
     const room = free() - least < NAME_ROOM ? free() : free() - least;
     spans.push(...nameSpans(clean(below ?? name), term, room, style));
     const starts = row.kind === "project" && row.project.checkout.autostart;
     if (starts && free() >= NOTE_ROOM + least) spans.push(faint("  at login"));
-    const note = notes.find((each) => width(each) <= free());
-    if (note !== undefined) spans.push(faint(note));
+    const note = notes.find((each) => noteWidth(each) <= free());
+    if (note) spans.push(...note);
   }
   const until = (column: number) =>
     spans.push(span(" ".repeat(Math.max(0, column - lineWidth(spans)))));
@@ -811,13 +855,33 @@ function rowLine(row: Row, state: State, at: Columns, screen: Screen): Line {
   return { spans, selected };
 }
 
-/** How many worktrees are folded into a project's line: all that can be said, or less. */
-function foldedNotes({ family, below }: ProjectRow, state: State): string[] {
-  if (!family || family.isOpen || below !== undefined) return [];
+const noteWidth = (note: Span[] = []): number => lineWidth(note);
+
+/**
+ * How many worktrees are folded into a project's line, and how many of all need a person: all
+ * that can be said, or less.
+ */
+function foldedNotes({ project, family, below }: ProjectRow, state: State): Span[][] {
+  const { dir, mainDir } = project.checkout;
+  if (below !== undefined || mainDir !== undefined) return [];
+  const needs = needsNote(needing(state, dir));
+  const isFolded = family !== undefined && !family.isOpen;
+  if (!isFolded) return needs ? [[faint("  "), needs]] : [];
   const all = `  ${counted(family.worktrees.length, "worktree")}`;
   const { length } = finishedIn(family, state);
-  return length > 0 ? [`${all}, ${length} finished`, all] : [all];
+  const finished = length > 0 ? `${all}, ${length} finished` : all;
+  const notes = [[faint(finished)], [faint(all)]];
+  if (!needs) return length > 0 ? notes : notes.slice(1);
+  return [
+    [faint(`${finished}, `), needs],
+    [faint(`${all}, `), needs],
+    [faint("  "), needs],
+    [faint(all)],
+  ];
 }
+
+const needsNote = (count: number): Span | null =>
+  count === 0 ? null : span(`${count} ${count === 1 ? "needs" : "need"} you`, { color: "yellow" });
 
 /** "8 worktrees of shop  3 finished" */
 function familySpans(family: Family, state: State, room: number, style: Style): Span[] {
@@ -826,9 +890,13 @@ function familySpans(family: Family, state: State, room: number, style: Style): 
   // The number says more than a piece of the name.
   const name = left < NAME_ROOM ? "" : ` of ${cut(clean(family.name), left)}`;
   const { length } = finishedIn(family, state);
-  const note = length > 0 ? `  ${length} finished` : "";
+  const finished = length > 0 ? [faint(`  ${length} finished`)] : [];
+  const needs = needsNote(needing(state, family.dir));
+  const asks = needs ? [faint(length > 0 ? ", " : "  "), needs] : [];
   const text = all + name;
-  return [span(text, style), ...(width(text + note) <= room ? [faint(note)] : [])];
+  const fits = (note: Span[]) => width(text) + lineWidth(note) <= room;
+  const note = [[...finished, ...asks], finished].find(fits) ?? [];
+  return [span(text, style), ...note];
 }
 
 const finishedIn = ({ worktrees }: Family, state: State) =>
@@ -932,7 +1000,7 @@ function portsIn(row: Row): number[] {
  * The part of the list that fits, with the selected row in it. It says how many
  * rows are above and below, and keeps the title of the group at the top.
  */
-function listLines({ lines, selected }: Body, room: number): Line[] {
+export function listLines({ lines, selected }: Body, room: number): Line[] {
   if (lines.length <= room) return lines.map((each) => each.line);
   const at = Math.max(
     0,
@@ -958,12 +1026,12 @@ function listLines({ lines, selected }: Body, room: number): Line[] {
 
 // The details, the questions and the keys
 
-const tilde = (dir: string, homeDir: string): string => {
+export const tilde = (dir: string, homeDir: string): string => {
   if (dir === homeDir) return "~";
   return clean(dir.startsWith(`${homeDir}/`) ? `~${dir.slice(homeDir.length)}` : dir);
 };
 
-function cut(text: string, room: number): string {
+export function cut(text: string, room: number): string {
   const parts = ends(text, Math.max(1, room));
   return parts ? `${parts[0]}…${parts[1]}` : text;
 }
@@ -1022,6 +1090,7 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
       ...(row.family && row.below === undefined
         ? [worktreesLine(row.family, state, detail, room)]
         : worktreeLines(checkout, detail)),
+      ...scheduleLines(checkout, state, screen, detail),
       ...finishedLines(row.project, state, detail, room),
       ...loginLines(checkout, state, detail, room),
     ];
@@ -1078,6 +1147,7 @@ function detailLines(row: Row, state: State, screen: Screen, extra: Extra): Line
     ...alongsideLines(row.project, state, detail, room),
     ...(extra.uses ? usageLines(row.project, state, screen, detail, room) : []),
     ...(extra.branch ? worktreeLines(checkout, detail) : []),
+    ...(extra.branch ? scheduleLines(checkout, state, screen, detail) : []),
     ...loginLines(checkout, state, detail, room),
     ...idleLines(row.project, state, screen, detail),
   ];
@@ -1129,6 +1199,18 @@ function whereWorkIs(finished: Finished[]): string | null {
   return main === null
     ? `${whose} work was pushed and ${whose} remote ${finished.length === 1 ? "branch is" : "branches are"} gone`
     : `${whose} work is in ${clean(main)}`;
+}
+
+/** That its finished worktrees are cleaned up by themselves, and when that was. */
+function scheduleLines(
+  { dir, mainDir }: Checkout,
+  state: State,
+  { now }: Screen,
+  detail: Detail,
+): Line[] {
+  const schedule = mainDir === undefined ? scheduleOf(state, dir, now) : null;
+  if (!schedule) return [];
+  return [detail("Clean up", schedule.words, "", schedule.isBroken ? { color: "yellow" } : {})];
 }
 
 /** Why it counts as finished. */
@@ -1431,6 +1513,8 @@ function questionLines(question: Question, state: State, screen: Screen): Line[]
   if (question.kind === "move") return moveQuestion(question, screen, text);
   if (question.kind === "setAutostart") return loginQuestion(question, text);
   if (question.kind === "setPort") return portQuestion(question, text);
+  if (question.kind === "cleanUp") return cleanUpQuestionLines(question, screen);
+  if (isCleanUp(question)) return decisionLines(question, screen);
   if (question.kind === "clear") return clearQuestion(question, state, screen, text, red);
   if (question.kind === "forget") {
     const { name, dir } = question.checkout;
@@ -1463,7 +1547,6 @@ function clearQuestion(
   text: (words: string, style?: Style) => Line[],
   red: Style,
 ): Line[] {
-  if (question.deleting) return sureLines(question, state, screen);
   const { checkouts, finished } = question;
   const gone = checkouts
     .filter((checkout) => !finished.includes(checkout))
@@ -1499,7 +1582,6 @@ function clearQuestion(
           `${one ? "Its folder and branch" : "Their folders and branches"} stay.`,
       ),
       BLANK,
-      ...offerLines(question, screen),
       ...text(capital(reason), { faint: true }),
     ];
   }
@@ -1507,13 +1589,8 @@ function clearQuestion(
     ...title,
     ...names.flatMap((each) => text(`Finished, of ${each}`)),
     ...text(`Folder gone: ${goneNames}`),
-    ...text(
-      goingOf(question).length > 0
-        ? "Portmates deletes their sign-ins and kept output. Folders and branches stay."
-        : "Portmates deletes their sign-ins and kept output. It never touches a folder or a branch.",
-    ),
+    ...text("Portmates deletes their sign-ins and kept output. Folders and branches stay."),
     BLANK,
-    ...offerLines(question, screen),
     ...text(`The finished ${one ? "one" : "ones"}: ${reason}`, { faint: true }),
     ...text(IF_UNPLUGGED, { faint: true }),
   ];
@@ -1667,14 +1744,10 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     return asked(words, { bold: true }, [key("y", "start it"), key("esc", "cancel")], screen);
   }
   if (question?.kind === "clear") {
-    if (question.deleting) {
-      const yes = canSayYes(question, state, screen) ? [key("y", sureWords(question))] : [];
-      return flow([...yes, key("esc", "back")], columns);
-    }
     const which = question.checkouts.length === 1 ? "it" : "them";
-    const both = goingOf(question).length > 0 ? [key("d", offerWords(question))] : [];
-    return flow([key("y", `forget ${which}`), ...both, key("esc", `keep ${which}`)], columns);
+    return flow([key("y", `forget ${which}`), key("esc", `keep ${which}`)], columns);
   }
+  if (question && isCleanUp(question)) return answerKeys(question, columns);
   if (question?.kind === "setAutostart") {
     return flow([key("y", "start it at login"), key("esc", "not now")], columns);
   }
@@ -1723,6 +1796,7 @@ function keyLines(state: State, screen: Screen, withDetails: boolean): Line[] {
     const which = found.fold.isOpen ? whichWorktrees(row, found.fold) : "this worktree";
     keys.push(key("←", `hide ${which}`));
   }
+  if (found.cleanedUp) keys.push(key("v", "cleaned up"));
   if (found.keepOn && row?.kind === "project" && !isRunning(row.project)) {
     keys.push(key("i", found.keepOn.keepOn ? "keep it on from now on" : KEEPS_OFF));
   }
@@ -1769,6 +1843,7 @@ function whichWorktrees(row: Row | null, { worktrees, isOpen }: Family): string 
 }
 
 function clearWords(question: Question): string {
+  if (question.kind === "cleanUp") return `clean up ${question.finished.length} finished`;
   if (question.kind !== "clear") return "forget 1 gone";
   const { checkouts, finished } = question;
   if (finished.length === 0) return `forget ${allOf(checkouts)} gone`;
@@ -1776,7 +1851,7 @@ function clearWords(question: Question): string {
   return `clear ${finished.length} finished${gone > 0 ? ` and ${gone} gone` : ""}`;
 }
 
-const key = (name: string, does: string): Span[] => [bold(name), faint(` ${does}`)];
+export const key = (name: string, does: string): Span[] => [bold(name), faint(` ${does}`)];
 
 /** A question with its answers: next to it, or below it when that is too long. */
 function asked(words: string, style: Style, answers: Span[][], { columns, rows }: Screen): Line[] {
@@ -1790,7 +1865,7 @@ function asked(words: string, style: Style, answers: Span[][], { columns, rows }
 }
 
 /** Puts the parts next to each other, and on a new line when they don't fit. */
-function flow(parts: Span[][], columns: number): Line[] {
+export function flow(parts: Span[][], columns: number): Line[] {
   const lines: Span[][][] = [];
   let used = 0;
   for (const part of parts) {
@@ -1814,7 +1889,7 @@ function flow(parts: Span[][], columns: number): Line[] {
   );
 }
 
-function messageLines({ text, error, command }: Message, screen: Screen): Line[] {
+export function messageLines({ text, error, command }: Message, screen: Screen): Line[] {
   const limit = Math.max(1, Math.floor(screen.rows / 3));
   if (command !== undefined) return commandLines(text, clean(command), limit, screen);
   const lines = shorten(wrap(plain(text), screen.columns - 2), limit, screen.columns);

@@ -20,6 +20,7 @@ change it there instead of working around it, and look at every part that uses i
 | Packages of worktrees | `src/dependencies.ts`, `src/install.ts`, `src/installer.ts`, `src/dashboard/install.ts`               | `test/runner/`, `test/cli/`   |
 | Memory and CPU        | `src/usage.ts`                                                                                        | `test/cli/`                   |
 | Finished worktrees    | `src/finished.ts`                                                                                     | `test/finished/`, `test/cli/` |
+| Cleaning up           | `src/clean-up/`, `src/commands/clean-up.ts`, `src/commands/clean-up-on-screen.ts`                     | `test/clean-up/`, `test/cli/` |
 | Deleting folders      | `src/worktree-folder.ts`, `src/working-folders.ts`, `src/commands/delete-folders.ts`                  | `test/folders/`, `test/cli/`  |
 | All parts together    | everything else in `src/`                                                                             | `test/e2e/`                   |
 
@@ -489,7 +490,7 @@ go. A wrong yes costs somebody their sign-ins, so whatever can't be told is a no
   commit in the main branch makes exactly the same change, as after a squash merge, or all of
   them are on another branch of the remote. A branch with several commits that was rebased onto
   main, or a squash merge that was edited, isn't recognised, and is not finished.
-- **Git only reads.** No fetch and no network, `--no-optional-locks`, no pager. A folder can hold
+- **Git only reads** here. No fetch and no network, `--no-optional-locks`, no pager. A folder can hold
   anything, so what its settings could run is turned off: hooks, fsmonitor and filters. One with
   submodules that are there can't be told, because git would use their settings. Everything
   about one worktree has 10 seconds together, and three are looked at side by side.
@@ -502,7 +503,7 @@ go. A wrong yes costs somebody their sign-ins, so whatever can't be told is a no
 
 ### Deleting the folders of finished worktrees
 
-`forget --finished --delete-folders`, and `d` after `c` in the dashboard, also delete the folders. A
+`forget --finished --delete-folders` also deletes the folders, and keeps nothing of them. A
 wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lookAtFolder` in
 `src/worktree-folder.ts` decides that, and only for a linked worktree in the registry.
 
@@ -522,9 +523,10 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
 - **Ignored folders** are packages (`node_modules`, `.pnpm-store`, Yarn's), caches that a tool makes
   again (`.next`, `.turbo` and the like), or anything else, such as `.convex`. The last kind is
   named in the question, since it goes for good.
-- **The size** is what the files take on the disk. A file with several names (hard links) only counts
-  when all of them are in the folder. Copies that share their space on APFS can't be seen, so less
-  may be freed than it says.
+- **The size** is what the files take on the disk, without packages: pnpm and bun share those with
+  their store, so deleting them frees little, and that can't be seen. A file with several names (hard
+  links) only counts when all of them are in the folder. Other copies that share their space on APFS
+  can't be seen either, so less may be freed than it says.
 - **Links are never followed**, neither when measuring nor when deleting.
 - **Right before each one goes** all of this is looked at again, after `whyKept`. One that isn't
   finished any more is neither forgotten nor deleted. One whose folder has something new to name
@@ -538,6 +540,57 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
 - **The record goes last**, once the folder is gone. When git fails, the message has what it said and
   what is left, and the worktree stays in the list. Portmates never deletes with its own code what
   git refused to.
+
+### Cleaning up
+
+`src/clean-up/` does this once a day where somebody chose it, and when somebody asks for it. It
+goes by git's own list of worktrees, so it also finds those that Portmates never started. The parts:
+`worktrees.ts` judges and `branches.ts` finds, and both only read; `kept.ts` holds what can come
+back; `git.ts` is git for changes; `records.ts` has the small files; `index.ts` does the work.
+
+- **Chosen** with `cleanUp` on a main checkout in the registry. It counts for the whole repository.
+- **Goes**: a worktree whose last commit is in the main branch, or made exactly its change as after
+  a squash merge; with nothing uncommitted; that nobody used for 2 days; in which no program works;
+  and that `inspectFolder` in `src/worktree-folder.ts` finds nothing against. That is the same look as
+  above, except that files of its own don't keep the folder: they are kept elsewhere.
+  - **Used** is the latest of its last run, when it was registered, and when git's `HEAD`, `index`
+    and `logs/HEAD` of that worktree changed.
+  - Never one that runs, starts at login or is locked.
+  - Git settings of its own (`config.worktree`), which some apps write into each worktree that they
+    make, don't keep it. They are kept with it and come back.
+- **Needs a person**: it has something uncommitted and rested 7 days, or commits that aren't in
+  main and rested 14 days, or all that keeps it are programs that were left running. **Left
+  running** means that the topmost one in the folder has process 1 as its parent: what started it
+  has ended. A terminal or an agent that still runs never looks like that.
+- **Stays** is everything else, and whatever can't be told.
+- **Branches**: local ones that are merged or squashed into the main branch and whose reflog has
+  nothing newer than 2 days. Never the main branch, `main` or `master`, or one that is checked out.
+  Comparing them has 2 minutes. What is left over waits for the next day.
+- **The fetch**, only in the daily one, `clean-up run` and `done`: `git fetch --prune origin` with a
+  minute of time. It gets the person's keys and credential helpers, but nothing can ask for a
+  password. Without an answer it goes by what was fetched last, and says so.
+- **The order for one worktree:** judge it again; copy the files that git ignores and no tool makes
+  again into `clean-up/kept/<id>/files` (0700, clones on APFS); hold its commit with
+  `refs/portmates/kept/<id>`; write `item.json`; look once more who works there; `git worktree remove`
+  without `--force`; forget the project; `git branch -D`, which is needed after a squash merge and
+  safe because the commit was just compared and is held. When git refuses, everything is put back.
+- **Restoring** makes the branch again with what it followed, adds the worktree at the same place and
+  commit, and copies the files back. When something is in its place, it says so and changes nothing.
+  A branch that moved on isn't touched: the worktree then comes back without one.
+- **After 7 days** what was kept is deleted, by the next clean-up or the next `portmates` that reads
+  it. The refs go too, and git tidies away the commits in its own time.
+- **One at a time**: `clean-up/lock`, held with the same kind of lock as the registry.
+- **`done`** notes the commit in `clean-up/marks`. It counts for the next clean-up in place of the
+  2 days, as long as the worktree is still at that commit. It never deletes, since whoever says it
+  works in that folder.
+- **The daily item** is a LaunchAgent like the one for logins, made by the same code:
+  `com.portmates.clean-up`, which runs the script `portmates-clean-up`. It has
+  `StartCalendarInterval` for 9:00, which macOS makes up for after sleep, and `RunAtLoad` for a Mac
+  that was off. `clean-up/last-day` keeps that to one run a day. Unlike the login item it is loaded
+  right away. It goes once nobody has clean-up on and nothing is kept.
+- **In the dashboard** the status only reads the small files. The look at what would go
+  begins with the question, and stops with it. `y` hands over exactly the folders, and the
+  branches with their commits, that were shown.
 
 ## Setup and extras
 
@@ -739,7 +792,8 @@ wrong yes loses somebody's work, so whatever can't be told keeps its folder. `lo
   `missingScript` (the script chosen for all worktrees that this one doesn't have; `start` is null
   then, and nothing starts without a command), `worktreeScript` (on a main checkout, what was
   chosen for its worktrees), `installInWorktrees` (on a main checkout, whether those install their
-  packages when they start), `elsewhere` (the
+  packages when they start), `cleanUp` (on a main checkout, whether its finished worktrees and merged
+  branches are cleaned up), `elsewhere` (the
   ports it answers on instead of its own), `keepOn` (never stopped for being unused),
   `autostart` (starts at login), `idleStopped` (its last run was stopped for being unused),
   `restarting` (it was stopped to start again, and doesn't answer yet; `state` is `starting` then) and

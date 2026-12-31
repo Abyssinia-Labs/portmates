@@ -26,6 +26,35 @@ const WITHOUT_SHELL = 3;
 /** "no shell": Portmates starts, but without what the person's shell sets up, such as PATH. */
 export type Found = "yes" | "no shell" | "no";
 
+/** What macOS runs for Portmates: this at login, and clean-up once a day. */
+export interface Agent {
+  label: string;
+  itemName: string;
+  /** What the script says about itself. */
+  about: string;
+  /** What it runs, and the command that shows whether this Portmates knows that. */
+  command: string;
+  knows: string;
+  log: string;
+  /** What goes without the PATH when the person's shell doesn't start. */
+  whatRuns: string;
+  /** Further lines of the plist: when it runs. */
+  when: string;
+}
+
+const LOGIN: Agent = {
+  label: LABEL,
+  itemName: ITEM_NAME,
+  about: `# Portmates' login item. macOS runs it once when you log in. It starts the projects that you
+# chose with "portmates autostart on", and ends. Portmates wrote this file, and removes it
+# together with the last of those projects.`,
+  command: "autostart run",
+  knows: "autostart --help",
+  log: "login.log",
+  whatRuns: "the projects go",
+  when: "",
+};
+
 /** The one macOS login item, there only while a project is marked to start at login. */
 export interface LoginItem {
   /** Puts it in place, or renews it. Starts nothing: macOS runs it from the next login on. */
@@ -74,11 +103,11 @@ export function openLoginItem(options: LoginItemOptions = {}): LoginItem {
       }
       try {
         await mkdir(folder, { recursive: true, mode: 0o700 });
-        await write(script, scriptText(placesFor(options)), 0o700);
+        await write(script, scriptText(LOGIN, placesFor(options)), 0o700);
         // What it says is about the item that this one replaces.
         await rm(log, { force: true });
         await mkdir(agents, { recursive: true });
-        await write(plist, plistText(script), 0o644);
+        await write(plist, plistText(LOGIN, script), 0o644);
       } catch (error) {
         throw new PortmatesError(
           `The login item can't be written, so nothing was changed: ${(error as Error).message}`,
@@ -111,10 +140,10 @@ export function openLoginItem(options: LoginItemOptions = {}): LoginItem {
       }
       const text = await textOf(script);
       if (text === null) return [`Nothing starts at login: ${script} is missing. ${renew}`];
-      if (there !== plistText(script) || !isCurrent(text)) {
+      if (there !== plistText(LOGIN, script) || !isCurrent(LOGIN, text)) {
         return [`The login item was changed, or is another version's. ${renew}`];
       }
-      if (await isTurnedOff(launchctl)) {
+      if (await isTurnedOff(launchctl, LABEL)) {
         return [
           `Nothing starts at login: ${ITEM_NAME} is turned off. Turn it on in ${SETTINGS}. If it ` +
             `is on there, run: launchctl enable ${domain()}/${LABEL}`,
@@ -139,35 +168,38 @@ export function openLoginItem(options: LoginItemOptions = {}): LoginItem {
       return [`Your projects weren't started at the last login:\n${said || "It didn't say why."}`];
     },
 
-    async check() {
-      const { username, shell } = userInfo();
-      const child = spawn("/bin/sh", [script, "check"], {
-        // In a session of its own, or an interactive shell would reach for this terminal.
-        detached: true,
-        stdio: "ignore",
-        cwd: "/",
-        // No more than what macOS gives a login item.
-        env: {
-          HOME: homedir(),
-          USER: username,
-          LOGNAME: username,
-          SHELL: options.shell ?? shell ?? "/bin/zsh",
-          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-        },
-      });
-      const code = await new Promise<number | null>((resolve) => {
-        child.once("error", () => resolve(null));
-        child.once("exit", resolve);
-      });
-      return code === 0 ? "yes" : code === WITHOUT_SHELL ? "no shell" : "no";
-    },
+    check: () => checkScript(script, options.shell),
   };
 }
 
-const domain = (): string => `gui/${process.getuid?.()}`;
+/** Whether the script would find Portmates when macOS runs it. */
+export async function checkScript(script: string, ownShell?: string): Promise<Found> {
+  const { username, shell } = userInfo();
+  const child = spawn("/bin/sh", [script, "check"], {
+    // In a session of its own, or an interactive shell would reach for this terminal.
+    detached: true,
+    stdio: "ignore",
+    cwd: "/",
+    // No more than what macOS gives a login item.
+    env: {
+      HOME: homedir(),
+      USER: username,
+      LOGNAME: username,
+      SHELL: ownShell ?? shell ?? "/bin/zsh",
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    },
+  });
+  const code = await new Promise<number | null>((resolve) => {
+    child.once("error", () => resolve(null));
+    child.once("exit", resolve);
+  });
+  return code === 0 ? "yes" : code === WITHOUT_SHELL ? "no shell" : "no";
+}
+
+export const domain = (): string => `gui/${process.getuid?.()}`;
 
 /** When macOS doesn't say, it isn't. What happened after the last restart tells then. */
-async function isTurnedOff(launchctl: string): Promise<boolean> {
+export async function isTurnedOff(launchctl: string, label: string): Promise<boolean> {
   const listed = await new Promise<string>((resolve) => {
     execFile(launchctl, ["print-disabled", domain()], { timeout: 5000 }, (error, stdout) =>
       resolve(error ? "" : stdout),
@@ -176,7 +208,7 @@ async function isTurnedOff(launchctl: string): Promise<boolean> {
   // Older versions of macOS say "true" instead of "disabled".
   return listed
     .split("\n")
-    .some((line) => line.includes(`"${LABEL}"`) && /=> (disabled|true)\b/.test(line));
+    .some((line) => line.includes(`"${label}"`) && /=> (disabled|true)\b/.test(line));
 }
 
 interface Places {
@@ -187,7 +219,7 @@ interface Places {
   shellSeconds: number;
 }
 
-function placesFor({ nodes, cli, shellSeconds = SHELL_SECONDS }: LoginItemOptions): Places {
+export function placesFor({ nodes, cli, shellSeconds = SHELL_SECONDS }: LoginItemOptions): Places {
   // cli.ts next to this file, or cli.js in the build.
   const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
   return {
@@ -219,10 +251,10 @@ function ownNodes(): string[] {
 }
 
 /** Whether this version of Portmates would write the same, with the places that are in it. */
-function isCurrent(text: string): boolean {
+export function isCurrent(agent: Agent, text: string): boolean {
   try {
     const line = text.split("\n").find((line) => line.startsWith(PLACES)) ?? "";
-    return text === scriptText(JSON.parse(line.slice(PLACES.length)));
+    return text === scriptText(agent, JSON.parse(line.slice(PLACES.length)));
   } catch {
     return false;
   }
@@ -237,11 +269,12 @@ const PLACES = "# places: ";
  * that moment, so they can be updated or moved. The places written down here are for when that
  * shell doesn't lead to them. Nothing else from the environment is written down.
  */
-function scriptText({ nodes, cli, home, shellSeconds }: Places): string {
+export function scriptText(
+  { about, command, knows, log, whatRuns }: Agent,
+  { nodes, cli, home, shellSeconds }: Places,
+): string {
   return `#!/bin/sh
-# Portmates' login item. macOS runs it once when you log in. It starts the projects that you
-# chose with "portmates autostart on", and ends. Portmates wrote this file, and removes it
-# together with the last of those projects.
+${about}
 ${PLACES}${JSON.stringify({ nodes, cli, home, shellSeconds })}
 
 # $1: the exit code of a check that finds Portmates.
@@ -252,10 +285,10 @@ go_on() {
 ${home === null ? "" : `  export PORTMATES_HOME=${quoted(home)}\n`}
   # One that is there can still be too old, or have a Node that is.
   set -- portmates
-  if ! "$@" autostart --help >/dev/null 2>&1; then
+  if ! "$@" ${knows} >/dev/null 2>&1; then
     set --
     for node in ${nodes.map(quoted).join(" ")}; do
-      if "$node" ${quoted(cli)} autostart --help >/dev/null 2>&1; then
+      if "$node" ${quoted(cli)} ${knows} >/dev/null 2>&1; then
         # The projects need it too, and npm, which is beside it.
         export PATH="$PATH:\${node%/*}"
         set -- "$node" ${quoted(cli)}
@@ -270,13 +303,13 @@ ${home === null ? "" : `  export PORTMATES_HOME=${quoted(home)}\n`}
     exit 1
   fi
   [ "$mode" = check ] && exit "$found"
-  exec "$@" autostart run
+  exec "$@" ${command}
 }
 
 if [ -n "\${PORTMATES_LOGIN_TURN-}" ]; then
   # Inside the person's shell now, unless that took too long.
   mkdir "$PORTMATES_LOGIN_TURN" 2>/dev/null || exit 1
-  [ "$PORTMATES_LOGIN_MODE" = check ] || exec >>"\${0%/*}/login.log" 2>&1
+  [ "$PORTMATES_LOGIN_MODE" = check ] || exec >>"\${0%/*}/${log}" 2>&1
   go_on 0
 fi
 
@@ -284,8 +317,8 @@ export PORTMATES_LOGIN_MODE="\${1-login}" PORTMATES_LOGIN_FILE="$0" PORTMATES_LO
 if [ "$PORTMATES_LOGIN_MODE" = check ]; then
   exec >/dev/null 2>&1 </dev/null
 else
-  (umask 077 && : >"\${0%/*}/login.log")
-  exec >>"\${0%/*}/login.log" 2>&1 </dev/null
+  (umask 077 && : >"\${0%/*}/${log}")
+  exec >>"\${0%/*}/${log}" 2>&1 </dev/null
 fi
 [ -n "\${SHELL-}" ] ||
   SHELL=$(dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null | sed 's/^UserShell: //')
@@ -305,7 +338,7 @@ done
 if mkdir "$PORTMATES_LOGIN_TURN" 2>/dev/null; then
   { kill -9 $shell; wait $shell; } 2>/dev/null
   rmdir "$PORTMATES_LOGIN_TURN"
-  echo "Your shell ($SHELL) didn't start as in a terminal, so the projects go without its PATH."
+  echo "Your shell ($SHELL) didn't start as in a terminal, so ${whatRuns} without its PATH."
   go_on ${WITHOUT_SHELL}
 fi
 wait $shell
@@ -316,12 +349,15 @@ exit $code
 }
 
 /** ProcessType: without it, macOS slows down everything that a login item starts. */
-const plistText = (script: string): string => `<?xml version="1.0" encoding="UTF-8"?>
+export const plistText = (
+  { label, when }: Agent,
+  script: string,
+): string => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>${LABEL}</string>
+	<string>${label}</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>${xml(script)}</string>
@@ -332,7 +368,7 @@ const plistText = (script: string): string => `<?xml version="1.0" encoding="UTF
 	<string>Interactive</string>
 	<key>AbandonProcessGroup</key>
 	<true/>
-</dict>
+${when}</dict>
 </plist>
 `;
 
@@ -342,7 +378,7 @@ const xml = (text: string): string =>
 /** One word for a shell, whatever is in it. */
 const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
-async function textOf(file: string): Promise<string | null> {
+export async function textOf(file: string): Promise<string | null> {
   try {
     return await readFile(file, "utf8");
   } catch (error) {
@@ -352,7 +388,7 @@ async function textOf(file: string): Promise<string | null> {
 }
 
 /** In one step, so that a login never finds half a file. */
-async function write(file: string, text: string, mode: number): Promise<void> {
+export async function write(file: string, text: string, mode: number): Promise<void> {
   const temp = `${file}.${randomUUID()}`;
   try {
     await writeFile(temp, text, { mode });

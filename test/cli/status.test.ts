@@ -64,6 +64,7 @@ function sources(checkouts: Checkout[], overrides: Partial<StatusSources> = {}):
       setSetup: never("setSetup"),
       setWorktreeScript: never("setWorktreeScript"),
       setInstallInWorktrees: never("setInstallInWorktrees"),
+      setCleanUp: never("setCleanUp"),
       noteInstalling: never("noteInstalling"),
       noteInstalled: never("noteInstalled"),
       setPort: never("setPort"),

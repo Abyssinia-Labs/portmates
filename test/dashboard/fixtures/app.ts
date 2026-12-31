@@ -169,12 +169,15 @@ const code = await runDashboard({
     const chosen = extras.map((each) => ({ name: each, command: ["bun", "run", each] }));
     const found = find(name);
     if (found) found.checkout.setup = { extras: chosen };
+    return [];
   },
   async resume() {
     throw new Error("Nothing is ever offered here.");
   },
-  lookAtFolders: async () => [],
-  async clearWithFolders() {
+  async previewCleanUp() {
+    throw new Error("Nothing is ever offered here.");
+  },
+  async cleanUp() {
     throw new Error("Nothing is ever offered here.");
   },
   async stopAll(checkouts) {

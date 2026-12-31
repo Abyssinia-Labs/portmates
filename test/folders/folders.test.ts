@@ -166,13 +166,15 @@ test("a file that is linked from elsewhere frees nothing", async (t) => {
   const before = await sizeOf();
   const large = join(root, "store");
   writeFileSync(large, Buffer.alloc(4_000_000, 1));
-  linkSync(large, join(dir, "node_modules/react/a"));
-  linkSync(large, join(dir, "node_modules/react/b"));
+  mkdirSync(join(dir, ".next"));
+  linkSync(large, join(dir, ".next/a"));
+  linkSync(large, join(dir, ".next/b"));
   assert.equal(await sizeOf(), before);
   rmSync(large);
   const both = (await sizeOf()) - before;
   assert.ok(both >= 4_000_000 && both < 5_000_000, `counted once: ${both}`);
-  put("node_modules/react/index.js");
+  put("node_modules/large.js", "x".repeat(1_000_000));
+  assert.equal((await sizeOf()) - before, both, "packages don't count");
 });
 
 test("changes that git was told to overlook keep it", async (t) => {
@@ -328,7 +330,7 @@ test("a program that can't be looked into counts only when it was given the fold
     });
     return program;
   };
-  const unsure = { name: "vim", isSure: false };
+  const unsure = { pid, name: "vim", isSure: false };
   assert.deepEqual(await found("/usr/bin/vim /code/shop-fix/page.txt"), unsure);
   assert.deepEqual(await found("/usr/bin/vim /Code/Shop-Fix"), unsure);
   assert.equal(await found("/usr/bin/vim /code/shop-fix-2/page.txt"), null);

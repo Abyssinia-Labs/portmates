@@ -1,7 +1,10 @@
 import { type ParseArgsConfig, parseArgs } from "node:util";
+import { DAILY_NAME, HOUR } from "../clean-up/daily.ts";
+import { KEPT_DAYS } from "../clean-up/kept.ts";
 import { ITEM_NAME } from "../login-item.ts";
 import { IDLE_HOURS, PortmatesError } from "../types.ts";
 import { autostart } from "./autostart.ts";
+import { cleanUpNow, done, restore } from "./clean-up.ts";
 import { type Context, errorText, printable, UsageError } from "./context.ts";
 import { dashboard } from "./dashboard.ts";
 import { forgetWithFolders } from "./delete-folders.ts";
@@ -47,6 +50,10 @@ Usage: portmates [command]
   forget --gone     Do that for every project whose folder is gone
   forget --finished Do that for every worktree whose work is in main
                     --delete-folders deletes their folders too
+  clean-up          Show what is cleaned up by itself, and what needs you
+  clean-up run      Clean up now, in the projects that you chose
+  done              Say that this worktree's work is merged, so that it can go
+  restore [name]    Bring back what was cleaned up in the last ${KEPT_DAYS} days
   update            Install the latest version of Portmates
   update --check    Only say whether there is one
 
@@ -114,6 +121,7 @@ checkout, they are installed first. That has 15 minutes, and --timeout counts af
        portmates setup [name] --worktrees <script>
        portmates setup [name] --worktrees none
        portmates setup [name] --install-in-worktrees on|off
+       portmates setup [name] --clean-up on|off
        portmates setup [name] --port <port>
        portmates setup [name] --port none
 
@@ -138,6 +146,10 @@ when it starts without them, with the package manager of its lockfile, such as
 packages. It installs again when the lockfile changed since. The main checkout is never
 installed, and no \`.env.local\` is copied. It is off until you choose it.
 
+--clean-up on has Portmates delete finished worktrees of this main checkout once a day,
+without asking, and local branches that are merged. \`portmates clean-up --help\` says
+which, and what is kept. It is off until you choose it.
+
 --port is the port that the project is usually on, when that isn't 3000: the one that
 its sign-in callback names. Worktrees follow the choice for their main checkout until
 they have their own. It also works before the first start, and --port none goes back.
@@ -151,6 +163,7 @@ Without a name, it is the project of the current folder.`,
       worktrees: { type: "string", multiple: true },
       port: { type: "string", multiple: true },
       "install-in-worktrees": { type: "string", multiple: true },
+      "clean-up": { type: "string", multiple: true },
     },
     maxNames: 1,
     start: (context, [name], flags) =>
@@ -161,6 +174,7 @@ Without a name, it is the project of the current folder.`,
         worktrees: (flags.worktrees as string[] | undefined) ?? [],
         ports: (flags.port as string[] | undefined) ?? [],
         installs: (flags["install-in-worktrees"] as string[] | undefined) ?? [],
+        cleanUps: (flags["clean-up"] as string[] | undefined) ?? [],
       }),
   },
   output: {
@@ -296,8 +310,8 @@ has now. Other ports stay as they are, so each port can have its own project.
     help: `Usage: portmates doctor
 
 Looks for a missing browser, ports held by other programs, servers that don't
-listen on their private port, projects whose folder is gone, and a login item that
-doesn't work. It only reports. The exit code is 1 when it finds a problem. A proxy that still runs from
+listen on their private port, projects whose folder is gone, and a login item or a daily
+clean-up that doesn't work. It only reports. The exit code is 1 when it finds a problem. A proxy that still runs from
 another build of Portmates is only mentioned.`,
     maxNames: 0,
     start: (context) => doctor(context),
@@ -330,10 +344,10 @@ Portmates only looks at what was fetched last, and never connects to the remote.
 The project's own files and branches are not touched, unless --finished comes with
 --delete-folders. Then git also deletes the folders of those worktrees, with their
 packages and all else that git ignores in them, such as local test data. That
-can't be undone. The question names each folder, how much space it frees, and what
-goes with it. Branches always stay. A folder stays when a program works in it,
-when it has a file of its own that git ignores, such as another .env.local, or
-when anything about it can't be told.
+can't be undone. The question names each folder, how much space it frees without
+the packages, and what goes with it. Branches always stay. A folder stays when a
+program works in it, when it has a file of its own that git ignores, such as
+another .env.local, or when anything about it can't be told.
 
 --yes skips the question.`,
     options: {
@@ -349,6 +363,58 @@ when anything about it can't be told.
         ? forgetWithFolders(context, { ...(name && { name }), ...which, yes: yes === true })
         : forget(context, name, yes === true, which);
     },
+  },
+  "clean-up": {
+    help: `Usage: portmates clean-up
+       portmates clean-up run
+
+Cleans up after finished work in the projects that you chose with
+\`portmates setup <name> --clean-up on\`. No other project is touched. Once a day, at ${HOUR}:00 or
+when the Mac wakes after that, macOS runs it, as the item ${DAILY_NAME}. It ends when it is
+through. Alone, the command shows how that went, what needs you, and what can come back.
+run does it now.
+
+First it asks the remote what was merged, with \`git fetch --prune\`. Then these go:
+- Worktrees that nobody used for 2 days, with nothing unsaved and all commits in the main
+  branch. Those that Portmates never started count too. git deletes the folder.
+- Local branches whose commits are all in the main branch, also after a squash merge, and
+  that nobody changed for 2 days. Never the main branch or one that is checked out.
+A worktree stays while a program works in it, and when anything about it can't be told.
+
+Everything is kept for ${KEPT_DAYS} days, and \`portmates restore\` brings it back: the commits, and files
+that only the worktree had, such as its .env.local or a local database. Packages aren't kept.
+
+A worktree needs you when it has unsaved files and nobody used it for 7 days, when its
+commits aren't in main after 14 days, or when a program was left running in it. Nothing
+happens to it until you decide, on the dashboard.`,
+    options: { daily: { type: "boolean" } },
+    maxNames: 1,
+    start: (context, [action], { daily }) => cleanUpNow(context, action, daily === true),
+  },
+  done: {
+    help: `Usage: portmates done
+
+Say this in a git worktree as the last step, once its work is merged. It stops the dev
+server that Portmates runs there and looks whether anything would be lost. If not, the
+folder and its branch go at the next clean-up, without waiting 2 days. If something would, it
+says what, changes nothing else, and the exit code is 1.
+
+It only does that in projects where clean-up is on. Elsewhere it says so and does nothing.
+It never deletes anything itself, so an agent can go on in its folder until it ends.`,
+    maxNames: 0,
+    start: (context) => done(context),
+  },
+  restore: {
+    help: `Usage: portmates restore
+       portmates restore <name>
+       portmates restore <project> --branch <branch>
+
+Brings back a worktree that was cleaned up in the last ${KEPT_DAYS} days: the same folder at the same
+commit, on its branch, with the files that only it had. Its packages have to be installed
+again. --branch brings back one local branch of a project. Alone, it shows what there is.`,
+    options: { branch: { type: "string" } },
+    maxNames: 1,
+    start: (context, [name], { branch }) => restore(context, name, branch as string | undefined),
   },
   update: {
     help: `Usage: portmates update [--check]

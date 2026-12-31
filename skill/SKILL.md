@@ -238,6 +238,21 @@ project yourself. Leave it running if the person wants to look at it next, and s
 so. If it was running before you came, leave it running too. Never stop another
 project or worktree: it belongs to the person or to another agent.
 
+## When the work is merged
+
+If you worked in a git worktree and its work is merged, run `portmates done` there as your very last
+step, also when you never started a server. It stops the worktree's dev server and checks that
+nothing would be lost.
+
+- When it says that the worktree is done, leave the folder where it is. Portmates deletes it later,
+  and it can come back for 7 days. If you were told to remove your worktree yourself, that
+  comes first: do so, and skip this.
+- When it says that it can't go yet, it names what is in the way. Commit or stop only what is yours,
+  and run it again. Otherwise tell the person what it said.
+- When it says that clean-up is off, it did nothing, so stop your server as above. Don't turn it on:
+  that is the person's choice.
+- Never say it for a worktree that somebody else works in, or whose work isn't merged.
+
 ## Ask the person first
 
 - **Extras**, such as `dev:convex`, which `portmates setup` can start along with a
@@ -248,5 +263,7 @@ project or worktree: it belongs to the person or to another agent.
   the page and why, and ask.
 - **`portmates use`, `forget`, `stop --all`, `resume` and `idle` with a value** change
   things for everybody on this Mac. Run them only when the person asks for it.
+- **`portmates setup --clean-up on` and `portmates clean-up run`** delete worktrees and branches of
+  others too. Run them only when the person asks for that.
 - **`portmates forget --finished --delete-folders`** deletes the folders of worktrees, and that
   can't be undone. Never run it, with or without `--yes`, unless the person asks for exactly that.

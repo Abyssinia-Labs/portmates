@@ -120,9 +120,10 @@ Every running project has a boat in the port. The art makes way when your list n
 - **`enter`** also sets the port of a project that turns out to be on another one. It asks first.
 - **`→`** lists the stopped worktrees of a project, which share its line until then. **`←`** folds
   them again.
-- **`c`** forgets the worktrees whose work is finished, and the projects whose folder is gone. It
-  names them and asks first. **`d`** in that question also deletes the folders of the finished ones,
-  after a second question that says what goes with them.
+- **`c`** on a project cleans up its finished worktrees. It says what would go and asks first. **`a`**
+  in that question has Portmates do it [once a day](#cleaning-up-finished-work). Elsewhere `c`
+  only forgets the finished worktrees, and the projects whose folder is gone.
+- **`v`** shows what was cleaned up, brings it back, and has the worktrees that need you.
 
 ## Other ports and servers
 
@@ -215,11 +216,49 @@ its own, made from the repository's name and the worktree's folder: `shop-fix-lo
   A worktree is finished when it wasn't started for 2 days, git sees nothing unsaved in it, and
   its commits are in the main branch, or were pushed before its remote branch was deleted. Only
   what Portmates keeps goes. Its folder and its branch stay.
-- To delete their folders too, press `d` after `c`, or run
-  `portmates forget --finished --delete-folders`. It shows how much space that frees and what git
-  doesn't keep, such as local test data, and asks first: this can't be undone. Git deletes the
-  folders, and the branches stay. A folder stays when a program works in it, when it has a file of
-  its own that git ignores, such as another `.env.local`, or when anything about it can't be told.
+- To have the folders and branches of finished worktrees go too, let Portmates
+  [clean up](#cleaning-up-finished-work). That can be undone for 7 days.
+  `portmates forget --finished --delete-folders` deletes only the folders, for good. It asks first.
+
+## Cleaning up finished work
+
+Worktrees and local branches pile up when several people or agents work side by side. Portmates can
+clean up after them once a day, in the projects that you choose:
+
+```sh
+portmates setup shop --clean-up on
+```
+
+Or press `a` after `c` in the dashboard, which first shows what would go. It is off until you choose
+it. It then runs at 9:00, or when the Mac wakes after that, and ends when it is through.
+
+**First it looks up what was merged**, with `git fetch --prune`. That downloads what changed on
+GitHub, or wherever your `origin` is, and forgets the branches that were deleted there. It changes
+no files and no local branches, and never anything on GitHub.
+
+**Then these go:**
+
+- Worktrees that nobody used for 2 days, with nothing unsaved in them and all commits in the main
+  branch, also after a squash merge. Those that Portmates never started count too.
+- Local branches whose work is in the main branch, and that nobody changed for 2 days. Never the main
+  branch, or one that is checked out.
+
+**For 7 days you can bring everything back**, with `v` in the dashboard or `portmates restore`. A
+worktree comes back in the same folder, on its branch, with the files that only it had, such as its
+`.env.local` or a local database. They are kept in `~/.portmates`, where only you can read them.
+Packages aren't kept. After 7 days all of it is deleted for good.
+
+**A worktree stays** while a program works in it, such as an agent or an editor's terminal, while
+its project window is open, and when anything about it can't be told.
+
+**Some need you**: those with unsaved files that nobody used for 7 days, those whose commits aren't in
+the main branch after 14 days, and those in which a program was left running, such as a browser from
+a test. Nothing happens to them until you decide in the dashboard: keep the files and clean up, stop
+those programs, or never be asked about that one again.
+
+**Agents can say when they are done**: `portmates done` in a worktree checks that nothing would be
+lost. The worktree then goes at the next clean-up, without waiting 2 days. The
+[agent skill](#coding-agents) tells them to.
 
 ## Coding agents
 
@@ -352,6 +391,10 @@ Without a name, commands with `[name]` mean the project of the current folder.
 | `portmates doctor`             | Looks for port conflicts and other problems, and changes nothing  |
 | `portmates skill`              | Prints the instructions for coding agents                         |
 | `portmates skill install`      | Installs them for Claude Code and Codex                           |
+| `portmates clean-up`           | Shows what was cleaned up, what needs you and what can come back  |
+| `portmates clean-up run`       | Cleans up now, in the projects where you chose that               |
+| `portmates done`               | Says that this worktree's work is merged, so that it can go       |
+| `portmates restore [name]`     | Brings back a worktree that was cleaned up, with its own files    |
 | `portmates forget <name>`      | Removes a project's record, kept output and browser profile       |
 | `portmates forget --gone`      | Does that for every project whose folder is gone                  |
 | `portmates forget --finished`  | For finished worktrees. `--delete-folders`: their folders go too  |
@@ -388,6 +431,9 @@ failed, and `portmates output shop` says why.
 - **A project stopped by itself**: nobody had used it for a while. The last line of
   `portmates output` says so, and the page at its address. Start it again there. In the dashboard,
   `i` keeps it on from then on. See also `portmates idle`.
+- **Nothing is cleaned up**: `portmates clean-up` says when it ran last and what went wrong, and
+  `portmates doctor` checks whether macOS can run it. In the dashboard, `c` on the project says why a
+  finished worktree stays.
 - **A project didn't start when you logged in**: `portmates doctor` checks the login item, and
   says how to put it right. `portmates autostart run` does now what a login does.
 - **Portmates itself was killed**, by `kill -9` for example: what the project had left running
@@ -423,9 +469,14 @@ failed, and `portmates output shop` says why.
 ## Privacy and security
 
 **Nothing about you or your projects leaves your Mac.** Portmates has no telemetry and no account,
-and never looks for a new version by itself. It only connects to this Mac, with one exception:
-when you run `portmates update`, with or without `--check`, your package manager asks its registry
-for Portmates, as it does for any package. That is npm's, unless you chose another. Portmates has no
+and never looks for a new version by itself. It only connects to this Mac, with two exceptions:
+
+- When you run `portmates update`, with or without `--check`, your package manager asks its registry
+  for Portmates, as it does for any package. That is npm's, unless you chose another.
+- In projects that you have it clean up, git asks their `origin` once a day what is new there, as
+  your own `git fetch` does.
+
+Portmates has no
 dependencies: what runs is Node's own library and the code in this repository. Project windows are
 your ordinary browser, which talks to its maker as it always does.
 
@@ -437,6 +488,8 @@ your ordinary browser, which talks to its maker as it always does.
 | `profiles/`     | The browser profile of each project window, with its cookies and sign-ins                          |
 | `output/`       | Everything that projects in the background print, about 2 MB of each at most, until the next start |
 | `login.log`     | What Portmates said when it started your projects at the last login                                |
+| `clean-up/`     | What was cleaned up in the last 7 days, with the files that only those worktrees had, keys too     |
+| `clean-up.log`  | What Portmates said at the last daily clean-up                                                     |
 | `proxy.log`     | When the proxy and projects started and stopped, and errors. Nothing of what was in a request      |
 | `hook/`         | The small file that your projects load, see below                                                  |
 
@@ -445,6 +498,11 @@ that macOS runs when you log in, and one file outside that folder that tells mac
 `~/Library/LaunchAgents/com.portmates.login.plist`. The script runs once and ends. It opens your own
 shell to find your programs, and has none of your variables in it. Both files go when no project
 is marked any more.
+
+If you have it clean up, there are two more like these: `portmates-clean-up`, which macOS runs once
+a day, and `~/Library/LaunchAgents/com.portmates.clean-up.plist`. They go when no project is cleaned
+up any more and nothing is kept. The commits that can still come back are held in the repository
+itself, under `refs/portmates/kept`.
 
 Two more files there, `registry.json.lock` and `proxy.lock`, keep processes out of each
 other's way.
@@ -486,12 +544,13 @@ with any dev server.
    npm uninstall -g portmates
    ```
 
-4. Remove what it stored. This also deletes the sign-ins in your project windows. The second file
-   is only there if you had a project start at login:
+4. Remove what it stored. This also deletes the sign-ins in your project windows, and the files of
+   worktrees that were cleaned up in the last 7 days. The files in `LaunchAgents` are only there if
+   you had a project start at login or cleaned up:
 
    ```sh
    rm -rf ~/.portmates
-   rm -f ~/Library/LaunchAgents/com.portmates.login.plist
+   rm -f ~/Library/LaunchAgents/com.portmates.{login,clean-up}.plist
    ```
 
 5. If you installed the skill, remove it from both places:

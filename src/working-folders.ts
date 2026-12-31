@@ -4,6 +4,7 @@ import { workingFolders } from "./listeners.ts";
 import { isAlive } from "./registry.ts";
 
 export interface FoundProgram {
+  pid: number;
   name: string;
   /** False when macOS doesn't say where it works, but its command line names the folder. */
   isSure: boolean;
@@ -14,8 +15,21 @@ const TIME_LIMIT_MS = 15_000;
 /** A program that works in each of these folders or below it, or null. In the same order. */
 export async function programsIn(
   dirs: string[],
-  { listCommands = commandLines, listFolders = workingFolders } = {},
+  options: ListOptions = {},
 ): Promise<(FoundProgram | null)[]> {
+  return (await allProgramsIn(dirs, options)).map(([first = null]) => first);
+}
+
+interface ListOptions {
+  listCommands?: typeof commandLines;
+  listFolders?: typeof workingFolders;
+}
+
+/** The same with all of them. One that isn't sure stands alone. */
+export async function allProgramsIn(
+  dirs: string[],
+  { listCommands = commandLines, listFolders = workingFolders }: ListOptions = {},
+): Promise<FoundProgram[][]> {
   // In this order, what has no folder either ended meanwhile or can't be looked into.
   const processes = await listCommands();
   const working = await listFolders(AbortSignal.timeout(TIME_LIMIT_MS));
@@ -23,19 +37,20 @@ export async function programsIn(
   if (!working.has(process.pid)) throw new Error("lsof doesn't see the programs that run.");
   return dirs.map((dir) => {
     const place = comparable(dir);
-    for (const { command, dir: at } of working.values()) {
-      if (`${comparable(at)}/`.startsWith(`${place}/`)) {
-        return { name: printable(command), isSure: true };
-      }
-    }
+    const sure = [...working].flatMap(([pid, { command, dir: at }]) =>
+      `${comparable(at)}/`.startsWith(`${place}/`)
+        ? [{ pid, name: printable(command), isSure: true }]
+        : [],
+    );
+    if (sure.length > 0) return sure;
     // Another user's program is never shown to us, and most of them are macOS' own. Only one
     // that was given the folder is in question.
     const named = processes.find(
       ({ pid, line }) => !working.has(pid) && names(line, place) && isAlive(pid),
     );
-    if (!named) return null;
+    if (!named) return [];
     const program = named.line.trim().split(/\s/)[0] ?? "";
-    return { name: printable(program.split("/").at(-1) ?? ""), isSure: false };
+    return [{ pid: named.pid, name: printable(program.split("/").at(-1) ?? ""), isSure: false }];
   });
 }
 

@@ -1,3 +1,4 @@
+import { isOnFor } from "../clean-up/worktrees.ts";
 import { findGit, findProject, isPublicPort, PRIVATE_PORTS, portsOf } from "../config.ts";
 import { strangePorts } from "../elsewhere.ts";
 import {
@@ -9,8 +10,16 @@ import {
   type Start,
 } from "../status.ts";
 import { type Checkout, type Extra, PortmatesError, type Setup } from "../types.ts";
+import { turnOffCleanUp, turnOnCleanUp } from "./clean-up.ts";
 import { asTyped, type Context, joined, printable, UsageError } from "./context.ts";
-import { describeInstall, readInstall, refuseInstall, sayInstallChoice } from "./setup-install.ts";
+import {
+  describeCleanUp,
+  describeInstall,
+  readSwitch,
+  refuseSwitch,
+  sayCleanUpChoice,
+  sayInstallChoice,
+} from "./setup-switches.ts";
 import { findKnown } from "./start.ts";
 
 export interface Choice {
@@ -25,17 +34,20 @@ export interface Choice {
   ports: string[];
   /** As typed: whether the worktrees install their packages, "on" or "off". Also on its own. */
   installs: string[];
+  /** As typed: whether finished worktrees are cleaned up, "on" or "off". Also on its own. */
+  cleanUps: string[];
 }
 
 /** Shows what starts for a project and in its worktrees, and its port, or chooses them. What is given replaces an earlier choice. */
 export async function setup(
   context: Context,
   name: string | undefined,
-  { start, extras, none, worktrees, ports, installs }: Choice,
+  { start, extras, none, worktrees, ports, installs, cleanUps }: Choice,
 ): Promise<number> {
   const port = readPort(ports);
   const script = readWorktrees(worktrees);
-  const install = readInstall(installs);
+  const install = readSwitch("--install-in-worktrees", installs);
+  const cleans = readSwitch("--clean-up", cleanUps);
   const isChoosing = start !== undefined || extras.length > 0;
   if (none && isChoosing) throw new UsageError("Give --none, or --start and --with, not both.");
 
@@ -44,22 +56,31 @@ export async function setup(
   // All of it is checked before any of it is saved.
   const chosen = isChoosing ? choose(dir, await readScripts(dir), start, extras) : null;
   if (script !== undefined) await refuseForWorktrees(context, dir, script);
-  if (install !== undefined) await refuseInstall(context, dir, install);
+  if (install !== undefined) await refuseSwitch(context, dir, "--install-in-worktrees", install);
+  if (cleans !== undefined) await refuseSwitch(context, dir, "--clean-up", cleans);
   if (typeof port === "number") await refuseBesideFile(dir, port);
-  if (chosen || typeof script === "string" || typeof port === "number" || install) {
+  if (chosen || typeof script === "string" || typeof port === "number" || install || cleans) {
     checkout ??= await context.registry.ensure(context.cwd);
   }
+  const problems: string[] = [];
   if (checkout) {
     const { registry } = context;
     if (chosen || none) await registry.setSetup(checkout.name, chosen ?? { extras: [] });
     if (script !== undefined) await registry.setWorktreeScript(checkout.name, script);
     if (port !== undefined) await registry.setPort(checkout.name, port);
     if (install !== undefined) await registry.setInstallInWorktrees(checkout.name, install);
+    if (cleans) problems.push(...(await turnOnCleanUp(context, checkout.name)));
+    else if (cleans === false) await turnOffCleanUp(context, checkout);
   }
 
-  const isOnlyInstall = !isChoosing && !none && script === undefined && port === undefined;
-  if (install === undefined || !isOnlyInstall) await show(context, name);
-  else await sayInstallChoice(context, checkout ?? (await findProject(dir)), install);
+  const isOnlySwitch = !isChoosing && !none && script === undefined && port === undefined;
+  if ((install === undefined && cleans === undefined) || !isOnlySwitch) await show(context, name);
+  else {
+    const which = checkout ?? (await findProject(dir));
+    if (install !== undefined) await sayInstallChoice(context, which, install);
+    if (cleans !== undefined) sayCleanUpChoice(context, which, cleans);
+  }
+  for (const problem of problems) context.err(problem);
   if (!checkout) return 0;
   if (typeof port === "number") await sayWhoElse(context, checkout, port);
   const again = port === undefined ? null : await commandWithPort(context, checkout);
@@ -284,6 +305,7 @@ async function show(context: Context, typed: string | undefined): Promise<void> 
     out(`  Worktrees  ${sayWorktrees(known?.worktreeScript, scripts)}`);
     const packages = await describeInstall(dir, known?.installInWorktrees);
     if (packages !== null) out(`  Packages   ${packages}`);
+    out(`  Finished   ${describeCleanUp(isOnFor(git.top, checkouts))}`);
   }
   if (project) out(`  Port       ${sayPorts(portsOf(project, checkouts), project, known)}`);
   if (scripts.length > 0) {

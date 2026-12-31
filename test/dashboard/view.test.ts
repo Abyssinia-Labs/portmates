@@ -6,6 +6,7 @@ import { ago, duration, shellPath, typed, width } from "../../src/dashboard/text
 import { draw, paint, showsArt, tintCode } from "../../src/dashboard/view.ts";
 import type { Status, WrongPort } from "../../src/types.ts";
 import {
+  accounting,
   after,
   atLogin,
   backAtLogin,
@@ -216,13 +217,13 @@ describe("the screens in docs/dashboard.md", () => {
     assert.deepEqual(lines(after(withGone, "s", "down", "down")), example(30));
   });
 
-  it("stopped worktrees: folded, open, forgetting the finished ones, and 80 columns", () => {
+  it("stopped worktrees: folded, open, and 80 columns", () => {
     const main = after(families, ...TO_BAKERY);
     assert.deepEqual(lines(main, 100, 34), example(43));
     const open = after(families, ...TO_BAKERY, "right", ..."jjjjjj");
     assert.deepEqual(lines(open, 100, 36), example(44));
-    assert.deepEqual(lines(press(main, key("c")).state, 100, 34).slice(-10), example(45));
     assert.deepEqual(lines(main, 80), example(46));
+    assert.deepEqual(lines(after(families, "c"), 100, 34).slice(-10), example(47));
   });
 
   it("choosing what starts, also in a worktree", () => {
@@ -512,7 +513,7 @@ describe("worktrees, setup and extras", () => {
     assert.match(setup("dev:convex"), /dev:convex +\+ Alongside ◆ /);
     const gone = setup("gone", "k");
     assert.match(gone, /› gone +◆ In worktrees +not in this package\.json\n/);
-    assert.match(gone, /choose {3}w not in worktrees {3}enter save/, "and nothing else");
+    assert.match(gone, /choose {3}w not in worktrees {3}c clean up finished ones {3}enter save/);
     assert.doesNotMatch(shown(inSetup(after(bothChosen), SCRIPTS, "j", "w")), /◆|In worktrees/);
     assert.doesNotMatch(shown(inSetup(after(bothChosen, "down"), SCRIPTS, "j", "w")), /◆/);
   });
@@ -1192,8 +1193,8 @@ describe("stopped worktrees", () => {
       const what = `${columns} × ${rows}`;
       assert.match(at, /\n› ○ bakery {2}6 worktrees +3000 +Stopped, unused/, what);
       assert.match(at, /→ show its worktrees/, what);
-      assert.match(at, /c clear 5 finished/, what);
-      const asked = shown(press(main, key("c")).state, columns, rows);
+      assert.match(at, /c clean up 5 finished/, what);
+      const asked = shown(after(families, "c"), columns, rows);
       assert.match(asked, /Forget 5 finished worktrees\?[\s\S]*gift-cards\n/, what);
       assert.match(asked, /folders\s+and\s+branches\s+stay\./, what);
       assert.match(asked, /y forget them {3}esc keep them$/, what);
@@ -1226,8 +1227,8 @@ describe("stopped worktrees", () => {
     assert.match(shown(state), /\n {2}1 worktree of bakery\n {2}Name {6}gift-cards\n/);
     assert.match(shown(state), /Worktrees 1 stopped\. 1 is finished: its work is in main\n/);
     assert.match(shown(state), /→ show this worktree {3}/);
-    assert.match(shown(state), /c clear 1 finished/);
-    const asked = shown(press(state, key("c")).state);
+    assert.match(shown(state), /c clean up 1 finished/);
+    const asked = shown(after(known, "c"));
     assert.match(asked, /Forget 1 finished worktree\?\n {2}bakery: gift-cards\n/);
     assert.match(asked, /deletes its sign-ins and kept output\. Its folder and branch stay\./);
     assert.match(asked, /y forget it {3}esc keep it$/);
@@ -1253,12 +1254,12 @@ describe("stopped worktrees", () => {
     assert.match(asked, /Forget 5 finished worktrees and 2 projects whose folders are gone\?\n/);
     assert.match(asked, /\n {2}Finished, of bakery: order-form/);
     assert.match(asked, /\n {2}Folder gone: x and y\n/);
-    assert.match(asked, /It never touches a folder or a branch\./);
+    assert.match(asked, /Folders and branches stay\./);
   });
 
   it("names as many of them as there is room for, and says how many more there are", () => {
     const names = Array.from({ length: 300 }, (_, i) => ranBefore(`shop-fix-${i}`, { of: "shop" }));
-    const read = { ...status(names), finished: finishedIn(names) };
+    const read = { ...status([accounting, ...names]), finished: finishedIn(names) };
     for (const [columns, rows] of [
       [100, 34],
       [80, 24],

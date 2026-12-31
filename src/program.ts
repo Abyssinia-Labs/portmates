@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { readOutput, removeOutput, replaceOutput, startInBackground } from "./background.ts";
+import { openDailyItem } from "./clean-up/daily.ts";
 import { main } from "./commands/index.ts";
 import { confirm, currentFolder, parents } from "./commands/system.ts";
 import { runDashboard } from "./dashboard.ts";
@@ -60,6 +61,7 @@ process.exitCode = await main(process.argv.slice(2), {
   findListeners,
   findBrowser,
   loginItem: openLoginItem(),
+  dailyItem: openDailyItem(),
   parents,
   confirm: stdin.isTTY && stdout.isTTY ? confirm : null,
   terminal: stdin.isTTY && stdout.isTTY ? { input: stdin, output: stdout } : null,

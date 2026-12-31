@@ -27,10 +27,9 @@ to storage that allows only `http://localhost:3000`, don't work. That is expecte
 
 1. **The project stays as it is.** Portmates never writes into a project's folder. When a
    `portmates.json` is needed, it shows the file, and a person adds it. What somebody chose for
-   themselves is kept outside, in Portmates' own folder. The one exception is deleting the whole
-   folder of a finished worktree, when somebody asks for that. Git does it, never with force, and
-   the question names what goes. A folder stays when anything in it may be lost or in use, or when
-   that can't be told. A main checkout and a branch are never touched.
+   themselves is kept outside, in Portmates' own folder. The one exception is deleting
+   finished worktrees and merged local branches, where a person chose that. The section about
+   clean-up says how. A main checkout is never touched.
 2. **It asks before it guesses.** A command that ran here before starts at once. One that comes
    from `package.json`, or from the main checkout, is a guess, so the dashboard asks first.
 3. **Ready means reachable.** `start --wait` prints an address only when it leads to this
@@ -42,8 +41,8 @@ to storage that allows only `http://localhost:3000`, don't work. That is expecte
    needs is much worse than leaving something on.
 6. **Nothing shared changes by itself.** See the next section.
 7. **It keeps little and sends nothing.** No query strings, cookies, codes, tokens or bodies are
-   logged or stored. The one exception is what a project in the background prints, which
-   stays on this Mac.
+   logged or stored. There are two exceptions, and both stay on this Mac: what a project in the
+   background prints, and for 7 days the files that only a cleaned up worktree had.
 8. **It has no dependencies.** It sits between people and their sign-ins, so what runs should be
    short enough to read: Node's own library and this repository.
 
@@ -100,6 +99,30 @@ when they log in, within these limits:
 - **Nothing from the environment is kept.** The login item starts the person's own shell to find
   their programs, as a terminal does.
 
+## Cleaning up finished work
+
+People and agents who work side by side make a worktree for each task, and nobody takes them away.
+They cost space, and nobody can tell which are still needed. So Portmates can do it once a day, within
+these limits:
+
+- **Off by default, and chosen per repository.** Nothing is installed until somebody chooses it.
+  Then it doesn't ask each time, since nobody is there to answer at 9:00.
+- **Only what is certainly done.** Its work is in the main branch, nothing in it is unsaved, nobody
+  used it for 2 days, and no program works in it. What can't be told stays.
+- **Git deletes it, never with force.**
+- **Everything can come back for 7 days**, with the files that only that worktree had. What is a
+  mistake usually shows within a day or two, and a longer time would keep keys around for nothing.
+- **The rest is a question for a person**, and never answered by waiting. An agent can only say that
+  its own worktree is done.
+- **It asks the remote what was merged, and changes nothing there.** Most work is merged on GitHub,
+  so without that nothing would ever be finished here. It is the one time Portmates has git connect.
+- **It runs once a day and ends.** The daily item goes when nobody needs it any more.
+- **A main checkout, the main branch and what is checked out are never touched.**
+
+It doesn't make worktrees smaller. Package managers share packages between them already: pnpm and
+bun do that by themselves, and one folder of packages for several branches would have them
+run with versions that aren't theirs.
+
 ## Known limits
 
 - A project started in the background has no terminal: it can't ask questions, and it gets the
@@ -133,7 +156,8 @@ when they log in, within these limits:
   places: to find who holds a port, to see whether a project is used, to lock its files and to
   open the browser.
 - **A graphical app.** The dashboard is in the terminal, where dev servers are started anyway.
-- **Anything that runs all the time.** What starts projects at login runs once and ends. The
+- **Anything that runs all the time.** What starts projects at login runs once and ends, and so
+  does the daily clean-up. The
   proxy ends by itself after a person stopped the last project. It stays only after the last one was
   stopped because nobody used it, so that it can be started from its address. Nothing starts the
   proxy after a restart of the Mac.

@@ -216,6 +216,13 @@ export function openRegistry(): Registry {
         else delete checkout.installInWorktrees;
       }),
 
+    setCleanUp: (name, cleanUp) =>
+      change((state) => {
+        const checkout = find(state, name);
+        if (cleanUp) checkout.cleanUp = true;
+        else delete checkout.cleanUp;
+      }),
+
     noteInstalling: (name, pid, install, background) =>
       change((state) => {
         const checkout = find(state, name);
@@ -642,7 +649,7 @@ const isCheckout = (value: unknown): value is Checkout =>
  */
 function dropNonsense(checkout: Checkout): void {
   const { mainDir, setup, worktreeScript, chosenPort, lastRun, run, keepOn, autostart } = checkout;
-  const { registeredAt, installInWorktrees, installed } = checkout;
+  const { registeredAt, installInWorktrees, cleanUp, installed } = checkout;
   if (registeredAt !== undefined && !isTime(registeredAt)) delete checkout.registeredAt;
   if (mainDir !== undefined && !isFolder(mainDir)) delete checkout.mainDir;
   if (setup !== undefined && !isSetup(setup)) delete checkout.setup;
@@ -660,6 +667,7 @@ function dropNonsense(checkout: Checkout): void {
   if (installInWorktrees !== undefined && installInWorktrees !== true) {
     delete checkout.installInWorktrees;
   }
+  if (cleanUp !== undefined && cleanUp !== true) delete checkout.cleanUp;
   if (installed !== undefined && !isInstalled(installed)) delete checkout.installed;
   if (run === null) return;
   if (run.install !== undefined && !isRunInstall(run.install)) delete run.install;
@@ -763,7 +771,7 @@ const isMapping = (value: unknown): value is PortMapping =>
 async function change<T>(edit: (state: RegistryState) => T | Promise<T>): Promise<T> {
   await mkdir(home(), { recursive: true, mode: 0o700 });
   if ((await stat(home())).mode & 0o077) await chmod(home(), 0o700);
-  const lock = await takeLock();
+  const lock = await takeLock(`${registryFile()}.lock`, LOCK_TIMEOUT_MS, lockedFor);
   try {
     const state = await readState();
     const before = JSON.stringify(state);
@@ -793,19 +801,25 @@ async function writeState(state: RegistryState): Promise<void> {
 /** From macOS' <fcntl.h>: lock the file while opening it. Node passes it on but doesn't name it. */
 const O_EXLOCK = 0x20;
 const LOCK_TIMEOUT_MS = 10_000;
+const lockedFor = (file: string): string =>
+  `Another Portmates process has been changing the registry for ${LOCK_TIMEOUT_MS / 1000} seconds. ` +
+  `Find it with \`lsof ${file}\`, stop it, and try again.`;
 
 /**
  * The kernel holds the lock for as long as the file is open, and lets go when
  * the process ends, however it ends. So the lock file stays in place, and there
  * is no stale lock to recognise or break.
  */
-async function takeLock(): Promise<FileHandle> {
+export async function takeLock(
+  file: string,
+  patience: number,
+  whenLocked: (file: string) => string,
+): Promise<FileHandle> {
   if (process.platform !== "darwin") {
     throw new PortmatesError("Portmates only works on macOS for now.");
   }
-  const file = `${registryFile()}.lock`;
   const flags = constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | O_EXLOCK;
-  const deadline = performance.now() + LOCK_TIMEOUT_MS;
+  const deadline = performance.now() + patience;
   for (;;) {
     try {
       return await open(file, flags, 0o600);
@@ -813,10 +827,7 @@ async function takeLock(): Promise<FileHandle> {
       if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
     }
     if (performance.now() > deadline) {
-      throw new PortmatesError(
-        `Another Portmates process has been changing the registry for ${LOCK_TIMEOUT_MS / 1000} seconds. ` +
-          `Find it with \`lsof ${file}\`, stop it, and try again.`,
-      );
+      throw new PortmatesError(whenLocked(file));
     }
     await sleep(5 + Math.random() * 20);
   }

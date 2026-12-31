@@ -215,6 +215,7 @@ test("list --json has every field for every project", async (t) => {
         missingScript: null,
         worktreeScript: null,
         installInWorktrees: false,
+        cleanUp: false,
       },
       {
         name: "shop-fix",
@@ -236,6 +237,7 @@ test("list --json has every field for every project", async (t) => {
         missingScript: null,
         worktreeScript: null,
         installInWorktrees: false,
+        cleanUp: false,
       },
     ],
   });

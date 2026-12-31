@@ -12,9 +12,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import type { DashboardOptions } from "../../src/dashboard.ts";
 import { registryFile } from "../../src/paths.ts";
-import { type Checkout, PortmatesError, type RegistryState } from "../../src/types.ts";
+import type { RegistryState } from "../../src/types.ts";
 import { commit, repositories } from "../finished/helpers.ts";
 import { folder, git } from "../registry/helpers.ts";
 import { fake, proxyOn3000 } from "./fakes.ts";
@@ -27,6 +26,9 @@ async function setUp(t: TestContext, ...names: string[]) {
   const place = repositories(t);
   const { root, shop, worktree } = place;
   commit(shop, ".gitignore", "node_modules\n.env*\n.convex/\n.wrangler/\n");
+  // Packages don't count, since they share their space with the package manager's store.
+  writeFileSync(join(shop, "photo.raw"), Buffer.alloc(3 * 1024 * 1024, 1));
+  commit(shop, "photo.txt", "photo\n");
   git(shop, "push", "-q");
   const tools = fake(root, proxyOn3000);
   const { registry } = tools.context;
@@ -233,71 +235,6 @@ test("forget --finished alone still leaves every folder", async (t) => {
   const { portmates, left, there } = await setUp(t, "a", "b");
   assert.equal((await portmates("forget", "--finished", "--yes")).code, 0);
   assert.deepEqual([there(), await left()], [["a", "b"], ["shop"]]);
-});
-
-test("the dashboard looks at the folders, and says how deleting went", async (t) => {
-  const { portmates, context, put, left, there, root, dir } = await setUp(t, "a", "own", "c");
-  await context.registry.ensure(folder(root, "lost"));
-  rmSync(join(root, "lost"), { recursive: true });
-  put("a", "packages/web/.convex/data");
-  put("own", ".env.local");
-  Object.assign(context, { terminal: { input: process.stdin, output: process.stdout } });
-  const use = async (act: (options: DashboardOptions) => Promise<void>) => {
-    context.runDashboard = async (options) => {
-      await act(options);
-      return 0;
-    };
-    assert.equal((await portmates()).code, 0);
-  };
-  const { checkouts } = await context.registry.read();
-  const finished = checkouts.filter(({ name }) => /-(a|own|c)$/.test(name));
-  const gone = checkouts.filter(({ name }) => name === "lost");
-  const signal = new AbortController().signal;
-  const clear = (
-    of: Checkout[],
-    looks: Awaited<ReturnType<DashboardOptions["lookAtFolders"]>>,
-  ) => ({
-    kind: "clear" as const,
-    checkouts: [...of, ...gone],
-    finished: of,
-    looks,
-    deleting: true as const,
-  });
-  await use(async ({ lookAtFolders, clearWithFolders }) => {
-    const looks = await lookAtFolders(finished, signal);
-    assert.deepEqual(
-      looks.map((look) => ("why" in look ? look.about : look.ignored)),
-      [["packages/web/.convex"], "file", []],
-    );
-    put("c", "notes.txt");
-    await assert.rejects(clearWithFolders(clear(finished, looks)), (error: Error) => {
-      assert.ok(error instanceof PortmatesError);
-      assert.equal(
-        error.message,
-        "Forgot 2 worktrees and deleted 1 of their folders. That freed 3 MB.\n" +
-          "The folder of own is still there.\n" +
-          "Forgot 1 project whose folder was gone.\n" +
-          "shop-c was kept, because it changed, and isn't finished any more.",
-      );
-      return true;
-    });
-    assert.deepEqual(
-      [there(), await left()],
-      [
-        ["own", "c"],
-        ["shop", "shop-c"],
-      ],
-    );
-  });
-  rmSync(join(dir("c"), "notes.txt"));
-  await use(async ({ lookAtFolders, clearWithFolders }) => {
-    const one = finished.slice(2);
-    const action = { ...clear(one, await lookAtFolders(one, signal)), checkouts: one };
-    assert.deepEqual(await clearWithFolders(action), [
-      "Forgot 1 worktree and deleted its folder. That freed 3 MB.",
-    ]);
-  });
-  assert.deepEqual(there(), ["own"]);
 });
 
 test("a link in place of the packages is no reason to keep a folder", async (t) => {

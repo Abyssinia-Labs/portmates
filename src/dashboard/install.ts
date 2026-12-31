@@ -31,7 +31,8 @@ export function answerInstall(question: StartAction, letter: string | null): Sta
  */
 export function askInstall(state: State, action: Action, install: InstallOffer): State | null {
   if (action.kind !== "start" || action.install) return null;
-  if (state.question || state.output || state.setup || state.search !== null) return null;
+  if (state.question || state.output || state.setup || state.cleaning) return null;
+  if (state.search !== null) return null;
   const busy = state.busy.filter((id) => id !== `start ${action.checkout.name}`);
   return { ...state, busy, message: null, question: { ...action, install } };
 }
