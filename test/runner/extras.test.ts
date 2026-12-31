@@ -121,12 +121,10 @@ describe("extras", { concurrency: true }, () => {
     await startInBackground(p.checkout, start);
     const { pid } = (await p.run()) ?? { pid: 0 };
     await until("both", async () => (await readOutput(p.name)).includes("extra │ here"));
-    const began = performance.now();
     await until("the end", async () => {
       await fetchText(p.privatePort);
       return (await p.run()) === null;
     });
-    assert.ok(performance.now() - began < 5_000, "it was asked at once");
     await until("the run itself to end", () => !isAlive(pid));
     assert.deepEqual(await left(pid), []);
     assert.equal((await p.recorded()).lastRun?.failed, true);
@@ -139,6 +137,22 @@ describe("extras", { concurrency: true }, () => {
       ),
       "asked once, and given time",
     );
+  });
+
+  it("are asked at once when the project ends by itself, and again before they are killed", async (t) => {
+    const p = project(t);
+    const main = `require("node:http").createServer(() => process.exit(3)).listen(${p.publicPort})`;
+    // Without the first time, it would only be asked once: when its time is over. How long that
+    // takes on this computer says nothing.
+    const extra = `process.on("SIGTERM", () => console.log("asked")); console.log("here"); ${WAITS}`;
+    const start = { ...p.starting("node", "-e", main), extras: p.beside({ extra }).extras };
+    await startInBackground(p.checkout, start);
+    await until("both", async () => (await readOutput(p.name)).includes("extra │ here"));
+    await until("the end", async () => {
+      await fetchText(p.privatePort);
+      return (await p.run()) === null;
+    });
+    assert.equal((await readOutput(p.name)).match(/^extra │ asked$/gm)?.length, 2);
   });
 
   it("are stopped too when the project ends at once", async (t) => {
